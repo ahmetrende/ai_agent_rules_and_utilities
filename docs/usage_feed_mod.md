@@ -36,7 +36,7 @@ Testler: `claude plugin validate local-mods/usage-feed` ve `claude plugin test l
 | `~/.claude/local-mods/usage-feed/` | Kurulum (FILES) | Mod: `plugin.json`, `hooks/hooks.json`, `hooks/register.ts`, `hooks/register.test.ts`, `README.md`. |
 | `~/.claude/settings.json` | `claude plugin` komutları | İki anahtar: `extraKnownMarketplaces."local-mods"` ve `enabledPlugins."usage-feed@local-mods"`. |
 | `~/.claude/plugins/` | `claude plugin` komutları | `known_marketplaces.json`, `installed_plugins.json`, `cache/`. |
-| `~/.claude/usage-feed/` | Mod, çalışırken | Okuma dosyaları. Kurulum bu dizine yazmaz. |
+| `~/.claude/usage-feed/` | Mod, çalışırken | Okuma dosyaları. Kurulum dosya yazmaz. Yalnız izinleri ayarlar: dizin 700, dosyalar 600. Dizin yoksa 700 izniyle oluşturur. |
 
 Ön koşullar:
 - Claude Code CLI (`claude`) PATH'te olmalı. Kurulum `claude plugin` komutlarını kullanır. `claude` yoksa prompt durur ve kurulum rehberini gösterir: https://code.claude.com/docs/en/setup
@@ -184,7 +184,7 @@ Kurallar:
 Açık noktalar:
 
 - **+1 payının alternatifi (uygulanmadı):** mod okuması `STOP1_PCT - 2` üstündeyse tek bir `get_usage` doğrulaması iste. Bu, eşik yakınında birkaç okumayı geri getirir.
-- **Dosya izinleri:** mod motorun umask'ıyla yazar: dizin 775, dosya 664. İçerik yüzdeler, oturum kimliği ve context yüzdesidir.
+- **Dosya izinleri (2026-11-28):** motor yeni dosyayı 600 izniyle yazar (2.1.330 ve 2.1.331'de görüldü). Var olan dosyanın izni yeniden yazılınca değişmez. Motor dizini umask ile oluşturur (umask 002 ise 775). Eski feed ve history dosyaları bu yüzden 664 kalmıştı. Kurulum dizini 700, dosyaları 600 yapar. `--check` farklı izni "NOT in sync" sayar. İçerik yüzdeler, oturum kimliği ve context yüzdesidir.
 
 ## 7. Kaynaklar
 

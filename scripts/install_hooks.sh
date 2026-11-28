@@ -32,7 +32,8 @@
 #   usage-feed  Copy the mod files. When a file differs: stage, run
 #               "claude plugin validate" and "claude plugin test", then move the
 #               files in place. Register the marketplace and the plugin when they
-#               are missing.
+#               are missing. Set mode 700 on <config>/usage-feed (the readings of
+#               the mod) and mode 600 on its files.
 #
 # The files are copied, not linked. The repo path is never written to settings.json.
 # When nothing differs, the script changes nothing and runs no tests.
@@ -348,6 +349,8 @@ resolve_config() {
   HOOKS_DIR="${CONFIG_DIR}/hooks"
   MODS_DIR="${CONFIG_DIR}/local-mods"
   SETTINGS="${CONFIG_DIR}/settings.json"
+  # The usage-feed mod writes its readings here (register.ts, place()).
+  FEED_DIR="${CONFIG_DIR}/usage-feed"
 }
 
 # Print the claude binaries to look at, one path in each line.
@@ -853,6 +856,71 @@ check_dir_modes() {
       out_of_sync
     fi
   done
+}
+
+# The readings of the usage-feed mod: only the user may read them. The engine
+# writes a new file with mode 600 (seen with claude 2.1.330 and 2.1.331), but a
+# file keeps its mode when the mod writes it again, and the engine makes the
+# directory with the umask (775 with umask 002). So the installer sets the modes.
+# The number of files in FEED_DIR whose mode is not 600.
+count_feed_files() {
+  find "${FEED_DIR}" -maxdepth 1 -type f ! -perm 600 | wc -l | tr -d ' '
+}
+
+# Make FEED_DIR with mode 700, or set mode 700 on it and mode 600 on its files.
+fix_feed_modes() {
+  local mode count
+  if [[ -L "${FEED_DIR}" ]]; then
+    say "  NOTE      usage-feed/ is a symlink: its modes are not changed"
+    return 0
+  fi
+  if [[ ! -d "${FEED_DIR}" ]]; then
+    mkdir -m 700 "${FEED_DIR}"
+    say "  created     usage-feed (mode 700)"
+    changed "usage-feed/: created (mode 700)"
+    return 0
+  fi
+  mode="$(mode_of "${FEED_DIR}")"
+  if [[ "${mode}" != "700" ]]; then
+    chmod 700 "${FEED_DIR}"
+    say "  mode fixed  usage-feed/ (${mode} -> 700)"
+    changed "usage-feed/: mode ${mode} -> 700"
+  fi
+  count="$(count_feed_files)"
+  if [[ "${count}" -gt 0 ]]; then
+    find "${FEED_DIR}" -maxdepth 1 -type f ! -perm 600 -exec chmod 600 {} +
+    say "  mode fixed  usage-feed/: ${count} files -> 600"
+    changed "usage-feed/: ${count} files mode -> 600"
+  fi
+}
+
+# Report the modes of FEED_DIR. Check mode.
+# check_feed_modes USABLE: USABLE is "no" when the installer would skip the mod step.
+check_feed_modes() {
+  local usable="$1" mode count
+  if [[ -L "${FEED_DIR}" ]]; then
+    say "  NOTE      usage-feed/ is a symlink: the installer does not change its modes"
+    return 0
+  fi
+  if [[ ! -d "${FEED_DIR}" ]]; then
+    if [[ "${usable}" == "no" ]]; then
+      say "  NOTE      usage-feed/ is missing. The installer makes it when it installs the mod."
+    else
+      say "  missing   usage-feed/ (directory, mode 700)"
+      out_of_sync
+    fi
+    return 0
+  fi
+  mode="$(mode_of "${FEED_DIR}")"
+  if [[ "${mode}" != "700" ]]; then
+    say "  mode ${mode} (want 700)  usage-feed/"
+    out_of_sync
+  fi
+  count="$(count_feed_files)"
+  if [[ "${count}" -gt 0 ]]; then
+    say "  mode not 600 (want 600)  usage-feed/: ${count} files"
+    out_of_sync
+  fi
 }
 
 # Put the old files back after a failed move.
@@ -1406,6 +1474,7 @@ install_usage_feed() {
   fi
   install_mod_files
   fix_dir_modes "local-mods" "${MODS_DIR}" "${MOD_DIRS}"
+  fix_feed_modes
   register_mod
   if [[ "${CHANGES}" -ne "${before}" ]]; then
     say "  Open sessions load the mod after /reload-plugins or a restart."
@@ -1556,6 +1625,7 @@ check_mode() {
     say "local mods (${MOD_PLUGINS}): ${MODS_DIR}"
     check_files "local-mods" "${REPO_DIR}/local-mods" "${MODS_DIR}" 644 "${MOD_FILES}"
     check_dir_modes "local-mods" "${MODS_DIR}" "${MOD_DIRS}"
+    check_feed_modes "${usable}"
     local reg_ok=1 market_path plugin
     for plugin in ${MOD_PLUGINS}; do
       use_plugin "${plugin}"
