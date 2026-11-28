@@ -1474,12 +1474,13 @@ install_usage_feed() {
   fi
   install_mod_files
   fix_dir_modes "local-mods" "${MODS_DIR}" "${MOD_DIRS}"
-  fix_feed_modes
   register_mod
   if [[ "${CHANGES}" -ne "${before}" ]]; then
     say "  Open sessions load the mod after /reload-plugins or a restart."
     note "usage-feed: open sessions load the mod after /reload-plugins or a restart"
   fi
+  # After the note above: a mode change of the readings needs no reload.
+  fix_feed_modes
   say ""
 }
 
