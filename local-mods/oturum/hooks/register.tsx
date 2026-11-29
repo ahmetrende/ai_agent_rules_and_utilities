@@ -18,7 +18,7 @@ import type {
 // the bulk handoff button: each picked live session gets a request to write its handoff note
 // (marker [oturum:toplu-devir]). The command answers the Markdown the script made (data.text).
 // The pane lists the sessions that have a handoff, with search, account and machine filters
-// and a sort order.
+// and a sort order. A time select sets how many days back the script looks (default 7).
 
 const PANE = 'oturum'
 const TITLE = 'Oturumlar'
@@ -41,10 +41,19 @@ const SORT_OPTIONS = [
   { value: SORT_NAME, label: 'Ada göre' },
 ]
 
+// The time window: sessions whose transcript changed in the last N days (sessions.py --days).
+// Measured 2026-11-29 with --all on three machines: 3 days 0.9 s, 7 days 5 s, 14 days 15 s,
+// 30 days 23 s.
+const DAY_OPTIONS = [3, 7, 14, 30]
+const DEFAULT_DAYS = 7
+const DAYS_SELECT = DAY_OPTIONS.map(n => ({ value: String(n), label: `Son ${n} gün` }))
+
 // The last refresh. Change the shape tag when OturumData changes: state outlives a reload.
 const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData | null, {
-  shape: 'oturum-3',
+  shape: 'oturum-4',
 })
+// The chosen time window in days. The next /oturum and Yenile use it too.
+const days = atom({ plugin: 'oturum', key: 'days' } as const, DEFAULT_DAYS, { shape: 'oturum-days-1' })
 // The pane controls.
 const query = atom({ plugin: 'oturum', key: 'query' } as const, '', { shape: 'oturum-query-1' })
 const account = atom({ plugin: 'oturum', key: 'account' } as const, ALL, { shape: 'oturum-account-1' })
@@ -280,14 +289,24 @@ const commandText = (d: OturumData): string => {
   return d.text ?? 'Oturumlar okunamadı: sessions.py çıktısında text yok'
 }
 
+// The chosen time window; a stored value that is not an option counts as the default.
+const daysOf = async ($: EngineInterface): Promise<number> => {
+  const n = await read($, days)
+  return typeof n === 'number' && DAY_OPTIONS.includes(n) ? n : DEFAULT_DAYS
+}
+
 // Runs the script, keeps the result in $.state and answers the command text. It never throws.
 const refresh = async ($: EngineInterface): Promise<string> => {
   let at = 0
+  let n = DEFAULT_DAYS
   let result: OturumData
   try {
     at = await $.clock.now()
+    n = await daysOf($)
     const script = `${$.plugin.root}/bin/sessions.py`
-    const run = await $.process.run(['python3', script, '--all', '--json'], { timeoutMs: TIMEOUT_MS })
+    const run = await $.process.run(['python3', script, '--all', '--json', '--days', String(n)], {
+      timeoutMs: TIMEOUT_MS,
+    })
     result =
       run.exitCode === 0
         ? parse(at, run.stdout)
@@ -295,6 +314,7 @@ const refresh = async ($: EngineInterface): Promise<string> => {
   } catch (err) {
     result = failed(at, String(err).slice(0, 200))
   }
+  result = { ...result, days: n }
   try {
     await update($, data, () => result)
   } catch (err) {
@@ -432,6 +452,16 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
   }
 }
 
+// The time select: keep the choice and run the script again. A value that is not an option
+// changes nothing.
+const pickDays = async ($: EngineInterface, value: string): Promise<void> => {
+  const n = Number(value)
+  if (!DAY_OPTIONS.includes(n)) return
+  await update($, days, () => n)
+  $.ui.toast(`Son ${n} günün oturumları yükleniyor`)
+  await refresh($)
+}
+
 // The sessions.py data, the live peers and the archived list, one after the other.
 // It answers the command text.
 // The three loads run at the same time. None of them throws.
@@ -497,6 +527,7 @@ export const register: Register = on => {
     const acc = (await read($, account)) ?? ALL
     const mach = (await read($, machine)) ?? ALL
     const order = (await read($, sort)) ?? SORT_NEW
+    const dayN = await daysOf($)
 
     const pe = (await read($, peers)) ?? null
     const pickedKeys = (await read($, picked)) ?? []
@@ -630,6 +661,13 @@ export const register: Register = on => {
         />
         <Box flexDirection="row" gap={1} flexWrap="wrap">
           <Select
+            key="days"
+            label="Zaman"
+            options={DAYS_SELECT}
+            value={String(dayN)}
+            onSelect={v => pickDays($, v)}
+          />
+          <Select
             key="account"
             label="Hesap"
             options={accountOptions(d)}
@@ -661,7 +699,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (

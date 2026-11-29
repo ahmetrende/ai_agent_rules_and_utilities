@@ -198,7 +198,7 @@ test('/oturum runs the script with the flags, opens the pane and returns data.te
   const run = w.runs[0]!
   expect(run.argv[0]).toBe('python3')
   expect(run.argv[1]).toMatch(/\/bin\/sessions\.py$/)
-  expect(run.argv.slice(2)).toEqual(['--all', '--json'])
+  expect(run.argv.slice(2)).toEqual(['--all', '--json', '--days', '7'])
   expect(run.timeoutMs).toBe(90000)
   expect(w.opened).toEqual([{ id: 'oturum', title: 'Oturumlar' }])
   expect(result.text).toBe('ÖZET METNİ')
@@ -227,6 +227,7 @@ test('the pane lists only sessions with a handoff: bold line, warnings, path, pr
     expect(await ui.find({ type: 'Select', key: 'account' })).toBeDefined()
     expect(await ui.find({ type: 'Select', key: 'machine' })).toBeDefined()
     expect(await ui.find({ type: 'Select', key: 'sort' })).toBeDefined()
+    expect(await ui.find({ type: 'Select', key: 'days' })).toBeDefined()
 
     // Numbered titles, newest handoff first, and the small line under each.
     expect((await ui.findAll({ type: 'Text', text: /^\d+\. / })).map(f => f.text)).toEqual([
@@ -390,13 +391,40 @@ test('the footer shows the counts, a failed machine and the notes', async ($, on
   await $.command.run(RUN)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
 
-  expect((await ui.find({ type: 'Text', text: /^Gösterilen:/ }))?.text).toBe(
-    'Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
   )
   expect(
     (await ui.find({ type: 'Text', text: /^Hata: broken:/ }))?.text,
   ).toBe('Hata: broken: Permission denied (publickey).')
   expect((await ui.find({ type: 'Text', text: /^Not: / }))?.text).toBe('Not: ubuntu eski sürüm')
+  await ui.unmount()
+})
+
+test('the time select runs the script again with the chosen days and keeps them', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(w.runs.length).toBe(1)
+
+  await ui.select({ key: 'days', value: '30' })
+  await ui.redraw()
+  expect(w.runs.length).toBe(2)
+  expect(w.runs.at(-1)!.argv.slice(2)).toEqual(['--all', '--json', '--days', '30'])
+  expect(w.toasts).toContain('Son 30 günün oturumları yükleniyor')
+  expect((await ui.find({ type: 'Text', text: /^Son \d+ gün · Gösterilen:/ }))?.text).toBe(
+    'Son 30 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
+  )
+
+  // The choice stays for the next /oturum.
+  await $.command.run(RUN)
+  expect(w.runs.at(-1)!.argv.slice(2)).toEqual(['--all', '--json', '--days', '30'])
+
+  // A value that is not an option changes nothing and runs nothing.
+  await ui.select({ key: 'days', value: '5' })
+  await ui.redraw()
+  expect(w.runs.length).toBe(3)
   await ui.unmount()
 })
 
@@ -427,7 +455,7 @@ test('the refresh button runs the script again and redraws', async ($, on) => {
 
     expected += 1
     expect(w.runs.length).toBe(expected)
-    expect(w.runs.at(-1)!.argv.slice(2)).toEqual(['--all', '--json'])
+    expect(w.runs.at(-1)!.argv.slice(2)).toEqual(['--all', '--json', '--days', '7'])
     expect(await headings(ui)).toContain('Yeni ad')
     await ui.unmount()
   }
@@ -618,7 +646,7 @@ test('a session without a handoff becomes a row when a live peer pairs with it',
   expect(await ui.findAll({ type: 'Text', text: /^devir notu yok$/ })).toHaveLength(1)
   // No handoff, so no copy buttons.
   expect(await ui.find({ type: 'Button', key: 'prompt:cccccccc-3333' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Gösterilen: 5 oturum · açık 3 · devir notu olmayan kapalı 0 oturum/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen: 5 oturum · açık 3 · devir notu olmayan kapalı 0 oturum/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -844,8 +872,8 @@ test('an archived closed session is hidden by default and counted in the footer'
   const ui = await openBulk($, on)
 
   expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Kart akışı', 'bbbbbbbb'])
-  expect((await ui.find({ type: 'Text', text: /^Gösterilen:/ }))?.text).toBe(
-    'Gösterilen: 2 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi · arşivlenen 1 gizli',
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 2 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi · arşivlenen 1 gizli',
   )
   expect(await ui.find({ type: 'Button', key: 'archived:toggle' })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'archived:toggle' }))?.text).toBe('☐ Arşivlenenleri göster')
@@ -861,8 +889,8 @@ test('the toggle shows the archived session with "arşivlendi"', async ($, on) =
   await ui.redraw()
   expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
   expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket 2026-11-23 12:50 · arşivlendi$/ })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /^Gösterilen:/ }))?.text).toBe(
-    'Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
   )
   expect((await ui.find({ type: 'Button', key: 'archived:toggle' }))?.text).toBe('☑ Arşivlenenleri göster')
 

@@ -56,6 +56,8 @@ export type OturumData = {
   error?: string
   // Ready Markdown of the slash command, made by the script.
   text?: string
+  // The time window of this refresh: sessions active in the last N days (sessions.py --days).
+  days?: number
   machines: OturumMachine[]
   notes: string[]
 }
@@ -79,11 +81,12 @@ declare module 'claude-code' {
   interface PluginState {
     oturum: {
       data: Shaped<OturumData | null>
-      // Pane controls: search text, account filter, machine filter, sort order.
+      // Pane controls: search text, account filter, machine filter, sort order, time window.
       query: Shaped<string>
       account: Shaped<string>
       machine: Shaped<string>
       sort: Shaped<string>
+      days: Shaped<number>
       // Bulk handoff: live peers, the picked keys, and the last send result per key.
       peers: Shaped<OturumPeers | null>
       picked: Shaped<string[]>

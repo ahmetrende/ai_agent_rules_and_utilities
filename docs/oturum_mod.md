@@ -22,7 +22,13 @@ Prompt: "Önceki oturumun işine devam ediyorum. <yol> devir notunu ve bağlı d
 
 Komut cevabındaki liste devir notu en yeni olan üstte olacak biçimde sıralanır. Panel son harekete göre sıralar. Komut cevabı en çok 15 oturum gösterir. Yan panel hepsini gösterir.
 
-Yan panelin üstünde son yenileme saati ve "Yenile" düğmesi, altında arama kutusu (oturum adı, yol veya hesap), onun altında yan yana üç açılır menü vardır: hesap, makine ve sıralama (yeniden eskiye, eskiden yeniye, ada göre).
+Yan panelin üstünde son yenileme saati ve "Yenile" düğmesi, altında arama kutusu (oturum adı, yol veya hesap), onun altında yan yana dört açılır menü vardır: zaman, hesap, makine ve sıralama (yeniden eskiye, eskiden yeniye, ada göre).
+
+### Zaman
+
+Zaman menüsü listenin kaç gün geriye gideceğini seçer: son 3, 7, 14 veya 30 gün. Varsayılan 7 gündür. Bu pencerede hareket eden oturumlar listelenir. Seçim değişince script o gün sayısıyla yeniden çalışır ve "Son N günün oturumları yükleniyor" bildirimi çıkar. Seçim `/oturum` ve "Yenile" için de geçerlidir. Alt satır pencereyi yazar: "Son 7 gün · Gösterilen: ...".
+
+Pencere büyüdükçe tarama uzar. 2026-11-29'da üç makinede ölçülen süreler: 3 gün 0,9 sn, 7 gün 5 sn, 14 gün 15 sn, 30 gün 23 sn.
 
 ### Hesap
 
@@ -59,7 +65,7 @@ Sınırlar:
 
 Veri `local-mods/oturum/bin/sessions.py` script'inden gelir. Python 3 kurulu olmalı. Başka paket gerekmez.
 
-- Oturumlar: `<config>/projects/*/*.jsonl`. `<config>` değeri `CLAUDE_CONFIG_DIR` veya `~/.claude`. Alt klasörlerdeki subagent dosyaları sayılmaz. Son 3 günde değişen dosyalar alınır (`--days N` ile değişir).
+- Oturumlar: `<config>/projects/*/*.jsonl`. `<config>` değeri `CLAUDE_CONFIG_DIR` veya `~/.claude`. Alt klasörlerdeki subagent dosyaları sayılmaz. Script tek başına çalışınca son 3 günde değişen dosyaları alır (`--days N` ile değişir). Panel `--days` değerini Zaman menüsünden verir, varsayılan 7.
 - Devir notu: oturumun cwd klasöründeki `.claude/` içinde `*-handoff-<oturum kimliği>.md` veya `handoff-<oturum kimliği>.md`. Cwd bir worktree ise (`/.claude/worktrees/` içeriyorsa) ana repo'nun `.claude/` klasörüne de bakılır. Birden çok dosya varsa en yenisi seçilir.
 - Döküm: `<config>/handoff-dumps/<devir notu adı>.transcript.md`.
 
@@ -111,10 +117,10 @@ Kurulumdan önce repo'nun kökünde şunları çalıştır:
 ## Sınırlar
 
 - Tarama oturum başına transcript dosyasını baştan sona okur. 10 MB üstü dosyalar taramayı yavaşlatır. Tarama için süre sınırı 90 sn (komut) ve makine başına 120 sn (SSH).
-- Yalnız son N günde değişen oturumlar listelenir. Daha eski oturum görünmez.
+- Yalnız son N günde değişen oturumlar listelenir. Daha eski oturum görünmez. Panelde en çok 30 gün seçilebilir.
 - Devir notu cwd'ye göre aranır. Not başka bir klasöre yazıldıysa "devir notu yok" görünür.
 - Oturum adı ve cwd transcript içindeki en yeni kayıttan okunur. Biçim değişirse alan boş kalır.
 - `$.process.run` komutu Claude Code motorunun çalıştığı makinede çalıştırır. Tip dosyasında "CLI only" yazıyor. Desktop yerel oturumunda çalıştığı 2026-11-23 doğrulandı.
 - Komut cevabı en çok 15 oturum yazar. Panelde sınır yoktur.
-- Mod sonucu `$.state` içinde tutar. Oturum kapanınca veri gider. Panel ilk açılışta boştur, "Yenile" veya `/oturum` gerekir.
+- Mod sonucu `$.state` içinde tutar. Oturum kapanınca veri gider. Panel ilk açılışta boştur, "Yenile" veya `/oturum` gerekir. Zaman seçimi de oturum kapanınca 7 güne döner.
 - Mac'te `/home/...` yollarının her kontrolü ~20 ms sürer. sessions.py klasör kontrollerini önbelleğe alır: var olmayan bir üst klasörün altındaki yollara bakmaz.
