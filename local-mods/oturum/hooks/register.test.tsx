@@ -154,7 +154,7 @@ const world = (
   const registered: { name: string; description: string }[] = []
   const opened: { id: string; title?: string }[] = []
   const runs: Run[] = []
-  mock.clock(on, { now: NOW })
+  const clock = mock.clock(on, { now: NOW })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => (registered.push(e), { value: { command: e.name } }))
   on('ui.open', (_, e) => (opened.push(e), { value: { isPlaced: true } }))
@@ -171,7 +171,7 @@ const world = (
       value: { ...make(), isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
-  return { registered, opened, runs, copied, toasts }
+  return { registered, opened, runs, copied, toasts, clock }
 }
 
 const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(output), stderr: '' })
@@ -605,6 +605,32 @@ test('open sessions get a check box, offline and closed ones do not', async ($, 
   // Zeta is listed but offline: not "kapalı", and the hint says what to do.
   expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok \(Yenile'yi dene\)$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /"bağlantı yok" yazan oturum için Yenile'ye bas\./ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an offline peer makes the pane read ListAgents once more after 10 s, only once', async ($, on) => {
+  const w = bulkWorld(on, AGENTS)
+  const ui = await openBulk($, on)
+  const before = w.calls.agents
+
+  await w.clock.advance(9_000)
+  expect(w.calls.agents).toBe(before)
+  await w.clock.advance(1_000)
+  expect(w.calls.agents).toBe(before + 1)
+  // Zeta is still offline at the second read, but no third read follows.
+  await w.clock.advance(30_000)
+  expect(w.calls.agents).toBe(before + 1)
+  await ui.unmount()
+})
+
+test('without an offline peer there is no second read', async ($, on) => {
+  const live = { sections: [{ kind: 'peers', total: 1, rows: [{ name: 'Kart akışı', ref: 'k1', type: 'remote_control', status: 'idle' }] }] }
+  const w = bulkWorld(on, live)
+  const ui = await openBulk($, on)
+  const before = w.calls.agents
+
+  await w.clock.advance(30_000)
+  expect(w.calls.agents).toBe(before)
   await ui.unmount()
 })
 

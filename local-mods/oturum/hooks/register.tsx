@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type {
   OturumArchived,
@@ -393,9 +393,17 @@ const refresh = async ($: EngineInterface): Promise<string> => {
 
 type ListAgentsRows = { name?: string; ref?: string; type?: string; status?: string }[]
 
+// When ListAgents lists an offline peer, the pane reads it once more after this delay: a Remote
+// Control session on an SSH machine was offline at one refresh and idle a few minutes later
+// (2026-11-30). How long such a gap lasts is not known. A ListAgents call costs no plan usage.
+const OFFLINE_RETRY_MS = 10_000
+// The pending second read; a new refresh cancels it. A reload drops it with the old module.
+let retryTimer: Timer | undefined
+
 // Lists the live peers (ListAgents) into the peers atom. Offline rows go to peers.offline (no
-// check box), and picked keys that are no longer listed live are dropped. It never throws.
-const loadPeers = async ($: EngineInterface): Promise<void> => {
+// check box), and picked keys that are no longer listed live are dropped. With canRetry, an
+// offline row starts one more read after OFFLINE_RETRY_MS (that read does not retry). It never throws.
+const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => {
   let at = 0
   let result: OturumPeers
   try {
@@ -432,6 +440,18 @@ const loadPeers = async ($: EngineInterface): Promise<void> => {
     await update($, picked, keys => (keys ?? []).filter(k => listed.has(k)))
   } catch (err) {
     $.ui.log(`oturum: peers not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
+  try {
+    retryTimer?.cancel()
+    retryTimer = undefined
+    if (canRetry && (result.offline ?? []).length > 0) {
+      retryTimer = $.clock.after(OFFLINE_RETRY_MS, () => {
+        retryTimer = undefined
+        loadPeers($, false).catch(() => undefined)
+      })
+    }
+  } catch (err) {
+    $.ui.log(`oturum: retry not started: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
 }
 
