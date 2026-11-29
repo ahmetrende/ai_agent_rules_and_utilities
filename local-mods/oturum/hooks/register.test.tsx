@@ -966,3 +966,61 @@ test('the pane shows the last usage reading of each account under the refresh li
   )
   await ui.unmount()
 })
+
+// A /clear chain: the Desktop app goes on in a new transcript in the same folder with the same
+// title. `gap` is the seconds between the end of the old transcript (Kart akışı, ACTIVE) and the
+// first record of the new one.
+const withNext = (gap: number, cwd = '/w/cards') => {
+  const mac = OUTPUT.machines[0]!
+  const next = {
+    ...mac.sessions[2]!,
+    sessionId: 'eeeeeeee-5555',
+    title: 'Kart akışı',
+    cwd,
+    lastActivity: ACTIVE + 600,
+    firstActivity: ACTIVE + gap,
+    handoff: null,
+  }
+  return { ...OUTPUT, machines: [{ ...mac, sessions: [...mac.sessions, next] }, ...OUTPUT.machines.slice(1)] }
+}
+
+test('a transcript that goes on after /clear in a newer one is hidden and counted', async ($, on) => {
+  world(on, [ok(withNext(5))])
+  const ui = await openBulk($, on)
+
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'bbbbbbbb'])
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 2 oturum · açık 0 · devir notu olmayan kapalı 2 oturum gösterilmedi · /clear öncesi 1 gizli',
+  )
+  expect((await ui.find({ type: 'Button', key: 'cleared:toggle' }))?.text).toBe('☐ /clear öncesini göster')
+  await ui.unmount()
+})
+
+test('the /clear toggle shows the old transcript with "/clear öncesi"', async ($, on) => {
+  world(on, [ok(withNext(5))])
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'cleared:toggle' })
+  await ui.redraw()
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
+  expect(await ui.find({ type: 'Text', text: /^mac · work · son hareket 2026-11-23 11:00 · \/clear öncesi$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'cleared:toggle' }))?.text).toBe('☑ /clear öncesini göster')
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 2 oturum gösterilmedi',
+  )
+  await ui.unmount()
+})
+
+for (const [name, out] of [
+  ['a start more than 60 s later', withNext(61)],
+  ['an overlap', withNext(-5)],
+  ['another folder', withNext(5, '/w/elsewhere')],
+] as const) {
+  test(`${name} is not a /clear chain`, async ($, on) => {
+    world(on, [ok(out)])
+    const ui = await openBulk($, on)
+    expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
+    expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).not.toContain('/clear')
+    await ui.unmount()
+  })
+}

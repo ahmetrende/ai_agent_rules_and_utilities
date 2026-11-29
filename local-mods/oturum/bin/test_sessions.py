@@ -88,6 +88,20 @@ class ScanTests(Base):
         bad = [item for item in data["sessions"] if item["sessionId"] == "bad"][0]
         self.assertEqual(bad["cwd"], "/good")
 
+    def test_first_activity_is_the_first_timestamp(self):
+        self.session_file(
+            "s1",
+            {"type": "queue-operation", "timestamp": "2026-11-28T21:57:19.109Z"},
+            {"type": "user", "cwd": "/x", "timestamp": "2026-11-28T22:00:00.000Z"},
+        )
+        self.session_file("s2", {"cwd": "/y"})
+        self.session_file("s3", {"cwd": "/z", "timestamp": "not a time"})
+        by_id = {s["sessionId"]: s for s in sessions.collect_local(3)["sessions"]}
+        # 2026-11-28 21:57:19 UTC.
+        self.assertEqual(by_id["s1"]["firstActivity"], 1795903039)
+        self.assertIsNone(by_id["s2"]["firstActivity"])
+        self.assertIsNone(by_id["s3"]["firstActivity"])
+
     def test_days_widens_the_window_and_sorts_newest_first(self):
         self.session_file("older", {"cwd": "/x"}, mtime=time.time() - 5 * 86400)
         self.session_file("newer", {"cwd": "/x"})

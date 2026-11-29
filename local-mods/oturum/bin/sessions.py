@@ -16,6 +16,7 @@ Exit code is 0 even when one machine fails. The failure is in the output.
 """
 
 import argparse
+import calendar
 import concurrent.futures
 import datetime
 import glob
@@ -39,6 +40,8 @@ MACHINE_PATTERN = re.compile(r"^- (.+): `ssh ([^`]+)`, repo yolu `([^`]+)`")
 CUSTOM_TITLE = re.compile(rb'"customTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
 AI_TITLE = re.compile(rb'"aiTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
 CWD = re.compile(rb'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
+# The UTC time of a record, to the second. The first one is the start of the transcript.
+TIMESTAMP = re.compile(rb'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 BRANCH = re.compile(rb'"gitBranch"\s*:\s*"((?:[^"\\]|\\.)*)"')
 # The organization (Claude account) the session was started with.
 ORG = re.compile(rb'"credential_org"\s*,\s*"organizationUuid"\s*:\s*"([A-Za-z0-9-]{8,64})"')
@@ -98,11 +101,21 @@ def decode(raw):
 
 
 def scan_transcript(path):
-    """Return (customTitle, aiTitle, cwd, gitBranch, organization id), each the newest value or None."""
-    custom = ai = cwd = branch = org = None
+    """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity).
+    The first five are the newest value or None. First activity is the epoch of the first
+    record time or None. After /clear the Desktop app goes on in a new transcript: the panel
+    pairs the old one with the new one by this time."""
+    custom = ai = cwd = branch = org = first = None
     try:
         with open(path, "rb") as handle:
             for line in handle:
+                if first is None and b'"timestamp"' in line:
+                    match = TIMESTAMP.search(line)
+                    if match:
+                        try:
+                            first = calendar.timegm(time.strptime(match.group(1).decode(), "%Y-%m-%dT%H:%M:%S"))
+                        except ValueError:
+                            pass
                 if b'"customTitle"' in line:
                     match = CUSTOM_TITLE.search(line)
                     if match:
@@ -124,8 +137,8 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None
-    return custom, ai, cwd, branch, org
+        return None, None, None, None, None, None
+    return custom, ai, cwd, branch, org, first
 
 
 # ---------------------------------------------------------------- handoffs
@@ -258,7 +271,7 @@ def collect_local(days):
             if info.st_mtime < cutoff:
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org = scan_transcript(path)
+            custom, ai, cwd, branch, org, first = scan_transcript(path)
             if AGENT_TITLE.match(custom or ai or ""):
                 continue
             handoff = None
@@ -276,6 +289,7 @@ def collect_local(days):
                     "gitBranch": branch,
                     "orgId": org,
                     "lastActivity": int(info.st_mtime),
+                    "firstActivity": first,
                     "sizeBytes": info.st_size,
                     "handoff": handoff,
                     # False for a remote session whose transcript the app keeps here too.

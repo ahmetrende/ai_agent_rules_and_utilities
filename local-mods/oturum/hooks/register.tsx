@@ -73,6 +73,10 @@ const archived = atom({ plugin: 'oturum', key: 'archived' } as const, null as Ot
 const showArchived = atom({ plugin: 'oturum', key: 'showArchived' } as const, false, {
   shape: 'oturum-show-archived-1',
 })
+// The toggle that shows the closed transcripts that went on after /clear.
+const showCleared = atom({ plugin: 'oturum', key: 'showCleared' } as const, false, {
+  shape: 'oturum-show-cleared-1',
+})
 const sent = atom({ plugin: 'oturum', key: 'sent' } as const, {} as Record<string, OturumSent>, {
   shape: 'oturum-sent-1',
 })
@@ -171,6 +175,36 @@ type Row = {
   last: number | null
   // True for a closed row whose session the Desktop app archived (shown only by the toggle).
   isArchived: boolean
+  // True for a closed row that went on after /clear in a newer transcript (shown only by the toggle).
+  isCleared: boolean
+}
+
+// After /clear the Desktop app goes on in a new transcript with the same title and folder.
+// The new transcript starts within seconds after the old one ends (2026-11-29: 3 to 30 s on
+// Platform and the Mac). A start later than this, or before the old end, is another session.
+const CLEAR_GAP_S = 60
+
+// The sessions that went on after /clear in a newer transcript on the same machine.
+const clearedSessions = (all: { machine: string; session: OturumSession }[]): Set<OturumSession> => {
+  const groups = new Map<string, OturumSession[]>()
+  for (const x of all) {
+    if (!x.session.title || !x.session.cwd) continue
+    const key = `${x.machine}\n${x.session.cwd}\n${x.session.title}`
+    groups.set(key, [...(groups.get(key) ?? []), x.session])
+  }
+  const out = new Set<OturumSession>()
+  for (const list of groups.values()) {
+    for (const old of list) {
+      const end = old.lastActivity ?? 0
+      const next = list.some(s => {
+        if (s === old || typeof s.firstActivity !== 'number') return false
+        const gap = s.firstActivity - end
+        return gap >= 0 && gap <= CLEAR_GAP_S
+      })
+      if (next) out.add(old)
+    }
+  }
+  return out
 }
 
 // Key of a session in the archived list: its title and folder.
@@ -180,14 +214,17 @@ const archiveKey = (s: OturumSession): string => `${s.title}\n${s.cwd}`
 // the sessions with that title (newest activity first) meet the peers of that name in list order.
 // A session without a handoff and without a peer is not a row; it is only counted (hidden).
 // A closed session the Desktop app archived is left out unless showAll, and counted in
-// archivedHidden. A row with a live peer is never left out.
+// archivedHidden. A closed session that went on after /clear is left out unless showCleared,
+// and counted in clearedHidden. A row with a live peer is never left out.
 const buildRows = (
   d: OturumData,
   pe: OturumPeers | null,
   archivedKeys: ReadonlySet<string>,
   showAll: boolean,
-): { rows: Row[]; hidden: number; archivedHidden: number } => {
+  showCleared = false,
+): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number } => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
+  const cleared = clearedSessions(all)
   const byTitle = new Map<string, typeof all>()
   for (const x of all) {
     if (!x.session.title) continue
@@ -206,16 +243,32 @@ const buildRows = (
     if (hit) {
       pairs.set(hit.session, peer)
     } else {
-      peerOnly.push({ machine: null, session: null, handoff: null, peer, title: peer.name, account: null, last: null, isArchived: false })
+      peerOnly.push({
+        machine: null,
+        session: null,
+        handoff: null,
+        peer,
+        title: peer.name,
+        account: null,
+        last: null,
+        isArchived: false,
+        isCleared: false,
+      })
     }
   }
   const rows: Row[] = []
   let hidden = 0
   let archivedHidden = 0
+  let clearedHidden = 0
   for (const x of all) {
     const peer = pairs.get(x.session) ?? null
     if (!peer && !x.session.handoff) {
       hidden += 1
+      continue
+    }
+    const isCleared = !peer && cleared.has(x.session)
+    if (isCleared && !showCleared) {
+      clearedHidden += 1
       continue
     }
     const isArchived = !peer && !!x.session.title && !!x.session.cwd && archivedKeys.has(archiveKey(x.session))
@@ -225,6 +278,7 @@ const buildRows = (
     }
     rows.push({
       isArchived,
+      isCleared,
       machine: x.machine,
       session: x.session,
       handoff: x.session.handoff,
@@ -234,7 +288,7 @@ const buildRows = (
       last: x.session.lastActivity ?? 0,
     })
   }
-  return { rows: [...rows, ...peerOnly], hidden, archivedHidden }
+  return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden }
 }
 
 const lower = (text: string): string => text.toLocaleLowerCase('tr')
@@ -534,7 +588,8 @@ export const register: Register = on => {
     const sentMap = (await read($, sent)) ?? {}
     const arch = (await read($, archived)) ?? null
     const showAll = (await read($, showArchived)) ?? false
-    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll)
+    const showClr = (await read($, showCleared)) ?? false
+    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr)
     const shown = view(built.rows, q, acc, mach, order)
     const liveShown = shown.filter(r => r.peer)
     const n = pickedKeys.length
@@ -547,7 +602,13 @@ export const register: Register = on => {
       const sendInfo = peer ? sentMap[peer.key] : undefined
       const gap = ho && r.last !== null ? r.last - ho.writtenAt : 0
       const id = String(s?.sessionId ?? peer?.key ?? i)
-      const durum = peer ? (STATUS_TR[peer.status] ?? peer.status) : r.isArchived ? 'arşivlendi' : 'kapalı'
+      const durum = peer
+        ? (STATUS_TR[peer.status] ?? peer.status)
+        : r.isArchived
+          ? 'arşivlendi'
+          : r.isCleared
+            ? '/clear öncesi'
+            : 'kapalı'
       const head = `${i + 1}. ${r.title}`
       const caption = s
         ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}`
@@ -691,6 +752,9 @@ export const register: Register = on => {
           <Button key="archived:toggle" onPress={() => update($, showArchived, v => !v).then(() => undefined)}>
             {`${showAll ? '☑' : '☐'} Arşivlenenleri göster`}
           </Button>
+          <Button key="cleared:toggle" onPress={() => update($, showCleared, v => !v).then(() => undefined)}>
+            {`${showClr ? '☑' : '☐'} /clear öncesini göster`}
+          </Button>
         </Box>
         {!!arch?.error && (
           <Text dimColor size="caption">{`Arşiv listesi okunamadı: ${arch.error}. Arşivlenenler de görünüyor.`}</Text>
@@ -699,7 +763,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (

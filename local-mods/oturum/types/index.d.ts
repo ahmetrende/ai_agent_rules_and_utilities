@@ -25,6 +25,8 @@ export type OturumSession = {
   orgId: string | null
   account: string | null
   lastActivity: number
+  // Epoch seconds of the first record, or null. Older output has none.
+  firstActivity?: number | null
   sizeBytes: number
   cwdExists: boolean
   handoff: OturumHandoff | null
@@ -94,6 +96,8 @@ declare module 'claude-code' {
       // Archived sessions (Desktop app list) and the toggle that shows them anyway.
       archived: Shaped<OturumArchived | null>
       showArchived: Shaped<boolean>
+      // The toggle that shows the closed transcripts that went on after /clear.
+      showCleared: Shaped<boolean>
     }
   }
 }

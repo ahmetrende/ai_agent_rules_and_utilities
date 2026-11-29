@@ -47,6 +47,8 @@ Eşleştirme oturum adıyla yapılır. `ListAgents` satırında yalnız ad, ref,
 
 Desktop uygulamasında arşivlenen oturumlar varsayılan olarak gizlenir. Arşiv bilgisi transcript dosyalarında değil, uygulamanın kendi oturum listesindedir. Mod bu listeyi `ccd_session_mgmt` MCP sunucusunun `list_sessions` aracıyla (`include_archived`) okur. `/oturum` ve "Yenile" bunu da yeniler. Eşleştirme oturum adı ve klasörle yapılır. Aynı ad ve klasördeki oturumlardan biri arşivli değilse hiçbiri gizlenmez. Açık oturumlar hiçbir zaman gizlenmez. Filtrelerin yanındaki "☐ Arşivlenenleri göster" düğmesi gizlenenleri "arşivlendi" durumuyla gösterir. Alt bilgide "arşivlenen N gizli" yazar. MCP sunucusuna ulaşılamazsa veya cevap JSON liste değilse hiçbir oturum gizlenmez. Panel "Arşiv listesi okunamadı: ... Arşivlenenler de görünüyor." satırını yazar. Bu sunucunun bir modden erişilebildiği doğrulanmadı.
 
+/clear öncesi kayıtlar da varsayılan olarak gizlenir. /clear, Desktop'ta aynı oturumu yeni bir transcript ile sürdürür. Eski transcript ayrı bir kapalı satır gibi görünür ama bağlamı yeni transcript'tedir. Kapalı bir satır şu koşullarda /clear öncesi sayılır: aynı makinede, aynı klasörde ve aynı başlıkta başka bir transcript, bu satırın son hareketinden 0-60 sn sonra başlamış (`firstActivity`). 2026-11-29 ölçümünde bu fark 3-30 sn idi. Daha geç veya önce başlayan transcript ayrı oturum sayılır. Açık oturum hiçbir zaman gizlenmez. Alt bilgide "/clear öncesi N gizli" yazar. "☐ /clear öncesini göster" düğmesi bunları "/clear öncesi" durumuyla gösterir.
+
 Her satırın ikinci satırında makine, hesap, son hareket saati ve durum (boşta, çalışıyor, kapalı) yazar. Sıralama son harekete göredir. Gönderimden sonra satırda "devir isteği gönderildi HH:MM TR" veya "gönderilemedi: sebep" yazar.
 
 Mesajda `[oturum:toplu-devir]` işareti vardır. Alıcı oturumdaki `hooks/context-pressure.sh` bu işareti görünce tam devir notu isteğini (kurallar ve dosya yolu) o tura ekler. Hook notu gelmezse mesajın kendisi kısa kuralları da taşır.
@@ -119,7 +121,7 @@ Kurulumdan önce repo'nun kökünde şunları çalıştır:
 - Tarama oturum başına transcript dosyasını baştan sona okur. 10 MB üstü dosyalar taramayı yavaşlatır. Tarama için süre sınırı 90 sn (komut) ve makine başına 120 sn (SSH).
 - Yalnız son N günde değişen oturumlar listelenir. Daha eski oturum görünmez. Panelde en çok 30 gün seçilebilir.
 - Devir notu cwd'ye göre aranır. Not başka bir klasöre yazıldıysa "devir notu yok" görünür.
-- Oturum adı ve cwd transcript içindeki en yeni kayıttan okunur. Biçim değişirse alan boş kalır.
+- Oturum adı ve cwd transcript içindeki en yeni kayıttan okunur. `firstActivity` ilk `timestamp` alanından okunur. Biçim değişirse alan boş kalır.
 - `$.process.run` komutu Claude Code motorunun çalıştığı makinede çalıştırır. Tip dosyasında "CLI only" yazıyor. Desktop yerel oturumunda çalıştığı 2026-11-23 doğrulandı.
 - Komut cevabı en çok 15 oturum yazar. Panelde sınır yoktur.
 - Mod sonucu `$.state` içinde tutar. Oturum kapanınca veri gider. Panel ilk açılışta boştur, "Yenile" veya `/oturum` gerekir. Zaman seçimi de oturum kapanınca 7 güne döner.
