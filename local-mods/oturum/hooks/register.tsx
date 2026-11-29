@@ -189,9 +189,11 @@ type Row = {
 }
 
 // After /clear the Desktop app goes on in a new transcript with the same title and folder.
-// The new transcript starts within seconds after the old one ends (2026-11-29: 3 to 30 s on
-// Platform and the Mac). A start later than this, or before the old end, is another session.
-const CLEAR_GAP_S = 60
+// The new transcript starts soon after the old file was last written (its cost record): 3 to
+// 30 s on 2026-11-29, 3 min twice on 2026-11-30 (one with an account switch). A start later
+// than this, or before the old end, is another session. Risk: a separate session with the same
+// title and folder opened within this time is taken as the same chain (the old row is hidden).
+const CLEAR_GAP_S = 600
 
 // The /clear chains on each machine: `cleared` holds the sessions that went on in a newer
 // transcript, and `prev` maps a session to the transcripts it went on from.
@@ -381,7 +383,8 @@ const buildRows = (
       peer,
       title: titleOf(x.session),
       account: x.session.account,
-      last: x.session.lastActivity ?? 0,
+      // The last real record: the file time can be later (a cost record at the end).
+      last: x.session.lastRecord ?? x.session.lastActivity ?? 0,
     })
   }
   return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden }

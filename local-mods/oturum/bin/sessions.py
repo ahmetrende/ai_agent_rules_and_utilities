@@ -102,26 +102,31 @@ def decode(raw):
 
 def scan_transcript(path):
     """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt,
-    start cwd). The first five are the newest value or None. Start cwd is the first cwd: the
+    start cwd, last record). The first five are the newest value or None. Last record is the
+    epoch of the last record time: a session end or /clear appends a cost record without a time,
+    so the file time can be minutes or days later than the last real activity. Start cwd is the first cwd: the
     folder the session was opened in. A session can move to a subfolder (for example .claude),
     and the handoff is still in the start folder. First activity is the epoch of the first
     record time or None. After /clear the Desktop app goes on in a new transcript: the panel
     pairs the old one with the new one by this time. Has prompt is True when the user typed at
     least one prompt: a session without one has nothing to write a handoff about."""
-    custom = ai = cwd = branch = org = first = start = None
+    custom = ai = cwd = branch = org = first = start = last = None
     prompt = False
     try:
         with open(path, "rb") as handle:
             for line in handle:
                 if not prompt and b'"user"' in line and b'"tool_result"' not in line:
                     prompt = is_prompt(line.decode("utf-8", "replace"))
-                if first is None and b'"timestamp"' in line:
+                if b'"timestamp"' in line:
                     match = TIMESTAMP.search(line)
                     if match:
                         try:
-                            first = calendar.timegm(time.strptime(match.group(1).decode(), "%Y-%m-%dT%H:%M:%S"))
+                            stamp = calendar.timegm(time.strptime(match.group(1).decode(), "%Y-%m-%dT%H:%M:%S"))
                         except ValueError:
-                            pass
+                            stamp = None
+                        if stamp is not None:
+                            first = first if first is not None else stamp
+                            last = stamp
                 if b'"customTitle"' in line:
                     match = CUSTOM_TITLE.search(line)
                     if match:
@@ -144,8 +149,8 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None, None, False, None
-    return custom, ai, cwd, branch, org, first, prompt, start
+        return None, None, None, None, None, None, False, None, None
+    return custom, ai, cwd, branch, org, first, prompt, start, last
 
 
 # User records that are not something the user typed: command output and caveats.
@@ -304,7 +309,10 @@ def collect_local(days):
             if info.st_mtime < cutoff:
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org, first, prompt, start = scan_transcript(path)
+            custom, ai, cwd, branch, org, first, prompt, start, last = scan_transcript(path)
+            # The window counts the last real activity, not a later cost record.
+            if last is not None and last < cutoff:
+                continue
             if AGENT_TITLE.match(custom or ai or ""):
                 continue
             handoff = None
@@ -324,6 +332,7 @@ def collect_local(days):
                     "orgId": org,
                     "lastActivity": int(info.st_mtime),
                     "firstActivity": first,
+                    "lastRecord": last,
                     "hasPrompt": prompt,
                     "sizeBytes": info.st_size,
                     "handoff": handoff,
@@ -574,7 +583,7 @@ def warnings_of(session):
     """Warnings for one session with a handoff: an old handoff, a missing detail note."""
     handoff = session.get("handoff") or {}
     out = []
-    gap = session.get("lastActivity", 0) - handoff.get("writtenAt", 0)
+    gap = (session.get("lastRecord") or session.get("lastActivity", 0)) - handoff.get("writtenAt", 0)
     if handoff.get("writtenAt") and gap > STALE_AFTER:
         out.append("⚠ nottan sonra %s daha çalıştı" % duration(gap))
     if not (handoff.get("detail") or {}).get("exists"):

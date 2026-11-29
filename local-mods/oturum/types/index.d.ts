@@ -27,6 +27,8 @@ export type OturumSession = {
   lastActivity: number
   // Epoch seconds of the first record, or null. Older output has none.
   firstActivity?: number | null
+  // Epoch seconds of the last record with a time; the file time can be later. Older output has none.
+  lastRecord?: number | null
   // The first cwd: the folder the session was opened in. Older output has none.
   startCwd?: string | null
   // True when the user typed at least one prompt. Older output has none (counts as true).

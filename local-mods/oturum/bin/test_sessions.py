@@ -127,6 +127,24 @@ class ScanTests(Base):
         self.assertEqual(item["cwd"], "/p/proj/.claude")
         self.assertEqual(item["folder"], "/p/proj")
 
+    def test_last_record_is_the_last_timestamp_not_the_file_time(self):
+        self.session_file(
+            "s1",
+            {"cwd": "/x", "timestamp": "2026-11-28T21:57:19.000Z"},
+            {"type": "user", "timestamp": "2026-11-28T22:00:00.000Z"},
+            {"type": "cost-state", "totalCostUSD": 1},
+        )
+        item = sessions.collect_local(3)["sessions"][0]
+        # 2026-11-28 22:00:00 UTC; the file time is now.
+        self.assertEqual(item["lastRecord"], 1795903200)
+        self.assertGreater(item["lastActivity"], item["lastRecord"])
+
+    def test_the_window_uses_the_last_record(self):
+        old = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 10 * 86400))
+        self.session_file("stale", {"cwd": "/x", "timestamp": old + ".000Z"}, {"type": "cost-state"})
+        self.session_file("fresh", {"cwd": "/y"})
+        self.assertEqual([s["sessionId"] for s in sessions.collect_local(3)["sessions"]], ["fresh"])
+
     def test_days_widens_the_window_and_sorts_newest_first(self):
         self.session_file("older", {"cwd": "/x"}, mtime=time.time() - 5 * 86400)
         self.session_file("newer", {"cwd": "/x"})

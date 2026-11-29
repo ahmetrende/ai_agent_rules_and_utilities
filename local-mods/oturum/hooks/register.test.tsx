@@ -1073,7 +1073,7 @@ test('the /clear toggle shows the old transcript with "/clear öncesi"', async (
 })
 
 for (const [name, out] of [
-  ['a start more than 60 s later', withNext(61)],
+  ['a start more than 10 min later', withNext(601)],
   ['an overlap', withNext(-5)],
   ['another folder', withNext(5, '/w/elsewhere')],
 ] as const) {
@@ -1168,5 +1168,26 @@ test('two Desktop sessions of one title and folder: only a close last activity m
 
   expect(await ui.find({ type: 'Button', key: 'pick:desk:local_a' })).toBeUndefined()
   expect(await ui.find({ type: 'Button', key: 'pick:desk:local_b' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a start 3 min after the end of the old transcript is still a /clear chain', async ($, on) => {
+  world(on, [ok(withNext(180))])
+  const ui = await openBulk($, on)
+
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toContain('/clear öncesi 1 gizli')
+  await ui.unmount()
+})
+
+test('the last record time is the last activity: no warning for a note at the last record', async ($, on) => {
+  const mac = OUTPUT.machines[0]!
+  // The file changed at ACTIVE (a cost record), the last real record is the handoff time.
+  const kart = { ...mac.sessions[0]!, lastRecord: WRITTEN }
+  const out = { ...OUTPUT, machines: [{ ...mac, sessions: [kart, mac.sessions[1]!, mac.sessions[2]!] }, ...OUTPUT.machines.slice(1)] }
+  world(on, [ok(out)])
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Text', text: /^mac · work · son hareket 2026-11-23 10:30 · kapalı$/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /^⚠ nottan sonra 30 dk daha çalıştı$/ })).toHaveLength(0)
   await ui.unmount()
 })
