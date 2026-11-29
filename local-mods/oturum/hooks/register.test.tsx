@@ -1138,10 +1138,35 @@ test('a closed session in the Desktop list gets a box, and the send wakes it wit
   await ui.unmount()
 })
 
-test('a Desktop session whose last activity is far from the transcript gets no box', async ($, on) => {
-  bulkWorld(on, LIVE_KART, undefined, OUTPUT, desktopList(ZETA_LAST + 3600))
+test('the only Desktop session of a title and folder matches the newest row, however far its time', async ($, on) => {
+  bulkWorld(on, LIVE_KART, undefined, OUTPUT, desktopList(ZETA_LAST + 9 * 3600))
   const ui = await openBulk($, on)
 
-  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_z' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_z' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('two Desktop sessions of one title and folder: only a close last activity matches', async ($, on) => {
+  const two = (e: unknown) => {
+    const far = (id: string, lastS: number) => ({
+      sessionId: id,
+      title: 'Zeta işi',
+      cwd: '/srv/zeta',
+      isArchived: false,
+      lastActivityAt: new Date(lastS * 1000).toISOString(),
+    })
+    void e
+    return {
+      value: {
+        content: [{ type: 'text', text: JSON.stringify([far('local_a', ZETA_LAST + 3600), far('local_b', ZETA_LAST + 7200)]) }],
+        isError: false,
+      },
+    }
+  }
+  bulkWorld(on, LIVE_KART, undefined, OUTPUT, two)
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_a' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_b' })).toBeUndefined()
   await ui.unmount()
 })

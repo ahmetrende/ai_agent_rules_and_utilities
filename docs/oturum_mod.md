@@ -39,7 +39,7 @@ Hesap, oturumun başladığı Claude organizasyonudur. Transcript bunun kimliği
 Panel, açık Claude oturumlarından seçtiklerine devir notu yazma isteği gönderir. Ayrı bir liste getirme düğmesi yoktur. `/oturum` ve "Yenile" düğmesi hem `sessions.py` verisini hem de açık oturumları (`ListAgents` aracı) yeniler.
 
 1. Açık oturumların satırında ☐ kutusu vardır. Kutu satırın ilk satırıdır.
-2. Kapalı bir oturum Desktop'ın oturum listesinde varsa onun da kutusu vardır. Eşleşme: aynı başlık, aynı klasör (worktree için ana repo) ve son hareketler arasında en çok 10 dk. Bu oturuma istek `ccd_session_mgmt` sunucusunun `send_message` aracıyla gider ve Desktop oturumu uyandırır (2026-11-30'da Mac'teki kapalı bir oturumda doğrulandı, SSH oturumunda doğrulanmadı). Oturum bir tur çalışır ve o anki hesabın limitinden harcar. "Tümünü seç" kapalı oturumları seçmez. Listede olmayan kapalı oturum için önce onu Desktop'ta aç, sonra "Yenile"ye bas.
+2. Kapalı bir oturum Desktop'ın oturum listesinde varsa onun da kutusu vardır. Eşleşme: aynı başlık ve aynı klasör (worktree için ana repo). Desktop'ta bu başlık ve klasörde tek oturum varsa o, zincirin en yeni kaydına bağlanır: Desktop listesindeki son hareket saati kayıt dosyasından saatlerce farklı olabiliyor (2026-11-30'da 9,5 sa). Birden çok oturum varsa son hareket farkı en çok 10 dk olan eşleşir. Bu oturuma istek `ccd_session_mgmt` sunucusunun `send_message` aracıyla gider ve Desktop oturumu uyandırır (2026-11-30'da Mac'teki kapalı bir oturumda doğrulandı, SSH oturumunda doğrulanmadı). Oturum bir tur çalışır ve o anki hesabın limitinden harcar. "Tümünü seç" kapalı oturumları seçmez. Listede olmayan kapalı oturum için önce onu Desktop'ta aç, sonra "Yenile"ye bas.
 3. Kutuları seç. "Tümünü seç" filtrelerin gösterdiği açık satırları seçer. "Seçimi temizle" seçimi siler.
 4. "Seçilenler için devir notu yazdır (N)" düğmesine bas. Hiç seçim yokken düğme soluk görünür ve basınca "Önce oturum seç" yazar. Seçili oturumlara sırayla birer mesaj gider.
 
@@ -70,7 +70,7 @@ Sınırlar:
 Veri `local-mods/oturum/bin/sessions.py` script'inden gelir. Python 3 kurulu olmalı. Başka paket gerekmez.
 
 - Oturumlar: `<config>/projects/*/*.jsonl`. `<config>` değeri `CLAUDE_CONFIG_DIR` veya `~/.claude`. Alt klasörlerdeki subagent dosyaları sayılmaz. Script tek başına çalışınca son 3 günde değişen dosyaları alır (`--days N` ile değişir). Panel `--days` değerini Zaman menüsünden verir, varsayılan 7.
-- Devir notu: oturumun cwd klasöründeki `.claude/` içinde `*-handoff-<oturum kimliği>.md` veya `handoff-<oturum kimliği>.md`. Cwd bir worktree ise (`/.claude/worktrees/` içeriyorsa) ana repo'nun `.claude/` klasörüne de bakılır. Birden çok dosya varsa en yenisi seçilir.
+- Devir notu: oturumun cwd klasöründeki ve açıldığı ilk klasördeki (`startCwd`) `.claude/` içinde `*-handoff-<oturum kimliği>.md` veya `handoff-<oturum kimliği>.md`. Cwd bir worktree ise (`/.claude/worktrees/` içeriyorsa) ana repo'nun `.claude/` klasörüne de bakılır. Birden çok dosya varsa en yenisi seçilir.
 - Döküm: `<config>/handoff-dumps/<devir notu adı>.transcript.md`.
 
 Script'i elle de çalıştırabilirsin:

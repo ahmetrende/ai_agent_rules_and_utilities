@@ -101,12 +101,14 @@ def decode(raw):
 
 
 def scan_transcript(path):
-    """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt).
-    The first five are the newest value or None. First activity is the epoch of the first
+    """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt,
+    start cwd). The first five are the newest value or None. Start cwd is the first cwd: the
+    folder the session was opened in. A session can move to a subfolder (for example .claude),
+    and the handoff is still in the start folder. First activity is the epoch of the first
     record time or None. After /clear the Desktop app goes on in a new transcript: the panel
     pairs the old one with the new one by this time. Has prompt is True when the user typed at
     least one prompt: a session without one has nothing to write a handoff about."""
-    custom = ai = cwd = branch = org = first = None
+    custom = ai = cwd = branch = org = first = start = None
     prompt = False
     try:
         with open(path, "rb") as handle:
@@ -132,6 +134,7 @@ def scan_transcript(path):
                     match = CWD.search(line)
                     if match:
                         cwd = decode(match.group(1)) or cwd
+                        start = start or cwd
                 if b'"gitBranch"' in line:
                     match = BRANCH.search(line)
                     if match:
@@ -141,8 +144,8 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None, None, False
-    return custom, ai, cwd, branch, org, first, prompt
+        return None, None, None, None, None, None, False, None
+    return custom, ai, cwd, branch, org, first, prompt, start
 
 
 # User records that are not something the user typed: command output and caveats.
@@ -224,12 +227,17 @@ def parse_handoff(text):
     return title, read_first
 
 
-def find_handoff(cfg, cwd, session_id):
-    if not cwd:
+def find_handoff(cfg, cwd, session_id, start=None):
+    if not cwd and not start:
         return None
     found = []
     safe = glob.escape(session_id)
-    for folder in handoff_dirs(cwd):
+    dirs = []
+    for base in (cwd, start):
+        for folder in handoff_dirs(base) if base else []:
+            if folder not in dirs:
+                dirs.append(folder)
+    for folder in dirs:
         if not is_dir(folder):
             continue
         patterns = [
@@ -296,12 +304,12 @@ def collect_local(days):
             if info.st_mtime < cutoff:
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org, first, prompt = scan_transcript(path)
+            custom, ai, cwd, branch, org, first, prompt, start = scan_transcript(path)
             if AGENT_TITLE.match(custom or ai or ""):
                 continue
             handoff = None
             try:
-                handoff = find_handoff(cfg, cwd, session_id)
+                handoff = find_handoff(cfg, cwd, session_id, start)
             except Exception:
                 handoff = None
             sessions.append(
@@ -309,7 +317,8 @@ def collect_local(days):
                     "sessionId": session_id,
                     "title": custom or ai,
                     "cwd": cwd,
-                    "folder": session_folder(cwd),
+                    "startCwd": start,
+                    "folder": session_folder(start or cwd),
                     "project": os.path.basename((cwd or "").rstrip("/")) or None,
                     "gitBranch": branch,
                     "orgId": org,

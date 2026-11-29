@@ -222,17 +222,28 @@ const clearChains = (
   return { cleared, prev }
 }
 
-// A closed row and a Desktop session are the same session when title and folder match and the
-// last activities are this close (the transcript file and the app's list are written apart).
+// When several Desktop sessions share a title and folder, a closed row matches the one whose last
+// activity is this close. The app's last activity can differ from the transcript's by hours
+// (2026-11-30: 01:49 in the list, 11:22 in the file), so it is only a tie breaker.
 const WAKE_MATCH_S = 600
 
-// The Desktop session of a closed row: same title and folder, the closest last activity within
-// WAKE_MATCH_S. A message to it starts the session again (send_message, seen 2026-11-30).
-const desktopOf = (s: OturumSession, desktop: readonly OturumDesktop[]): OturumDesktop | null => {
-  const folder = folderOf(s)
+const deskKey = (title: string, folder: string): string => `${title}\n${folder}`
+
+// The Desktop session of a closed row. Only one Desktop session with this title and folder: it
+// matches the newest transcript of that title and folder (the end of its /clear chain). Several:
+// the closest last activity within WAKE_MATCH_S. A message to it starts the session again
+// (send_message, seen 2026-11-30).
+const desktopOf = (
+  s: OturumSession,
+  byKey: ReadonlyMap<string, readonly OturumDesktop[]>,
+  newest: ReadonlyMap<string, OturumSession>,
+): OturumDesktop | null => {
+  if (!s.title) return null
+  const key = deskKey(s.title, folderOf(s))
+  const list = byKey.get(key) ?? []
+  if (list.length === 1) return newest.get(key) === s ? list[0]! : null
   let best: OturumDesktop | null = null
-  for (const d of desktop) {
-    if (d.title !== s.title || d.cwd.split('/.claude/worktrees/')[0] !== folder) continue
+  for (const d of list) {
     const diff = Math.abs(d.last - (s.lastActivity ?? 0))
     if (diff > WAKE_MATCH_S) continue
     if (!best || diff < Math.abs(best.last - (s.lastActivity ?? 0))) best = d
@@ -274,6 +285,19 @@ const buildRows = (
 ): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number; emptyHidden: number } => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
   const { cleared, prev } = clearChains(all)
+  // Desktop sessions by title and folder, and the newest transcript of each title and folder.
+  const deskByKey = new Map<string, OturumDesktop[]>()
+  for (const d of desktop) {
+    const key = deskKey(d.title, d.cwd.split('/.claude/worktrees/')[0]!)
+    deskByKey.set(key, [...(deskByKey.get(key) ?? []), d])
+  }
+  const newestByKey = new Map<string, OturumSession>()
+  for (const x of all) {
+    if (!x.session.title || cleared.has(x.session)) continue
+    const key = deskKey(x.session.title, folderOf(x.session))
+    const cur = newestByKey.get(key)
+    if (!cur || (x.session.lastActivity ?? 0) > (cur.lastActivity ?? 0)) newestByKey.set(key, x.session)
+  }
   const byTitle = new Map<string, typeof all>()
   for (const x of all) {
     if (!x.session.title) continue
@@ -349,7 +373,7 @@ const buildRows = (
       isArchived,
       isCleared,
       isOffline: !peer && offlinePairs.has(x.session),
-      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? desktopOf(x.session, desktop) : null,
+      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? desktopOf(x.session, deskByKey, newestByKey) : null,
       machine: x.machine,
       session: x.session,
       handoff,

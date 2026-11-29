@@ -120,6 +120,13 @@ class ScanTests(Base):
         self.assertFalse(by_id["commands"]["hasPrompt"])
         self.assertTrue(by_id["blocks"]["hasPrompt"])
 
+    def test_start_cwd_is_the_first_cwd_and_sets_the_folder(self):
+        self.session_file("s1", {"cwd": "/p/proj"}, {"cwd": "/p/proj/.claude"})
+        item = sessions.collect_local(3)["sessions"][0]
+        self.assertEqual(item["startCwd"], "/p/proj")
+        self.assertEqual(item["cwd"], "/p/proj/.claude")
+        self.assertEqual(item["folder"], "/p/proj")
+
     def test_days_widens_the_window_and_sorts_newest_first(self):
         self.session_file("older", {"cwd": "/x"}, mtime=time.time() - 5 * 86400)
         self.session_file("newer", {"cwd": "/x"})
@@ -182,6 +189,14 @@ class HandoffTests(Base):
         handoff = sessions.collect_local(3)["sessions"][0]["handoff"]
         self.assertEqual(handoff["readFirst"], "from base")
         self.assertEqual(sessions.handoff_dirs(cwd)[1], os.path.join(base, ".claude"))
+
+    def test_handoff_in_the_start_folder_when_the_session_moved_to_a_subfolder(self):
+        proj = os.path.join(self.work, "proj")
+        write(os.path.join(proj, ".claude", "x-handoff-s1.md"), "# T\n")
+        self.session_file("s1", {"cwd": proj}, {"cwd": os.path.join(proj, ".claude")})
+        item = sessions.collect_local(3)["sessions"][0]
+        self.assertIsNotNone(item["handoff"])
+        self.assertEqual(item["handoff"]["path"], os.path.join(proj, ".claude", "x-handoff-s1.md"))
 
     def test_other_session_handoff_is_not_matched(self):
         cwd = os.path.join(self.work, "proj")
