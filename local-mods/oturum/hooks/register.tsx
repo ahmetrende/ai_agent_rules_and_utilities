@@ -61,7 +61,7 @@ const machine = atom({ plugin: 'oturum', key: 'machine' } as const, ALL, { shape
 const sort = atom({ plugin: 'oturum', key: 'sort' } as const, SORT_NEW, { shape: 'oturum-sort-1' })
 // Bulk handoff: the live peers, the picked keys and the last send result per key.
 const peers = atom({ plugin: 'oturum', key: 'peers' } as const, null as OturumPeers | null, {
-  shape: 'oturum-peers-1',
+  shape: 'oturum-peers-2',
 })
 const picked = atom({ plugin: 'oturum', key: 'picked' } as const, [] as string[], {
   shape: 'oturum-picked-1',
@@ -177,6 +177,10 @@ type Row = {
   isArchived: boolean
   // True for a closed row that went on after /clear in a newer transcript (shown only by the toggle).
   isCleared: boolean
+  // True for a row whose session ListAgents lists as offline at the last refresh: the session is
+  // there, but no message reaches it now. Seen 2026-11-30 with Remote Control sessions on an SSH
+  // machine: offline at one refresh, idle at the next.
+  isOffline: boolean
 }
 
 // After /clear the Desktop app goes on in a new transcript with the same title and folder.
@@ -253,8 +257,17 @@ const buildRows = (
         last: null,
         isArchived: false,
         isCleared: false,
+        isOffline: false,
       })
     }
+  }
+  // Offline peers pair the same way with the sessions the live peers left. No row of their own.
+  const offlinePairs = new Set<OturumSession>()
+  for (const peer of pe?.offline ?? []) {
+    const i = taken.get(peer.name) ?? 0
+    taken.set(peer.name, i + 1)
+    const hit = byTitle.get(peer.name)?.[i]
+    if (hit && !pairs.has(hit.session)) offlinePairs.add(hit.session)
   }
   const rows: Row[] = []
   let hidden = 0
@@ -279,6 +292,7 @@ const buildRows = (
     rows.push({
       isArchived,
       isCleared,
+      isOffline: !peer && offlinePairs.has(x.session),
       machine: x.machine,
       session: x.session,
       handoff: x.session.handoff,
@@ -379,8 +393,8 @@ const refresh = async ($: EngineInterface): Promise<string> => {
 
 type ListAgentsRows = { name?: string; ref?: string; type?: string; status?: string }[]
 
-// Lists the live peers (ListAgents) into the peers atom. Offline rows are left out, and picked
-// keys that are no longer listed are dropped. It never throws.
+// Lists the live peers (ListAgents) into the peers atom. Offline rows go to peers.offline (no
+// check box), and picked keys that are no longer listed live are dropped. It never throws.
 const loadPeers = async ($: EngineInterface): Promise<void> => {
   let at = 0
   let result: OturumPeers
@@ -394,17 +408,20 @@ const loadPeers = async ($: EngineInterface): Promise<void> => {
       result = { at, error: `Oturum listesi alınamadı: ${String(res.deny).slice(0, 120)}`, rows: [] }
     } else {
       const rows: OturumPeer[] = []
+      const offline: OturumPeer[] = []
       const seen = new Set<string>()
       for (const section of res.result?.sections ?? []) {
         for (const r of section.rows ?? []) {
-          if (!r.name || !r.status || r.status === 'offline') continue
+          if (!r.name || !r.status) continue
           const key = r.ref ? `${r.name} [${r.ref}]` : r.name
           if (seen.has(key)) continue
           seen.add(key)
-          rows.push({ key, name: r.name, ref: r.ref, status: r.status, type: r.type })
+          const row = { key, name: r.name, ref: r.ref, status: r.status, type: r.type }
+          if (r.status === 'offline') offline.push(row)
+          else rows.push(row)
         }
       }
-      result = { at, rows }
+      result = { at, rows, offline }
     }
   } catch (err) {
     result = { at, error: `Oturum listesi alınamadı: ${String(err).slice(0, 120)}`, rows: [] }
@@ -604,7 +621,9 @@ export const register: Register = on => {
       const id = String(s?.sessionId ?? peer?.key ?? i)
       const durum = peer
         ? (STATUS_TR[peer.status] ?? peer.status)
-        : r.isArchived
+        : r.isOffline
+          ? "bağlantı yok (Yenile'yi dene)"
+          : r.isArchived
           ? 'arşivlendi'
           : r.isCleared
             ? '/clear öncesi'
@@ -711,7 +730,7 @@ export const register: Register = on => {
             </Button>
           </Box>
           <Text dimColor size="caption">
-            Kutu yalnız açık oturumlarda var. Kapalı bir oturum için önce onu Desktop'ta aç, sonra Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
+            Kutu yalnız açık oturumlarda var. "bağlantı yok" yazan oturum için Yenile'ye bas. Kapalı bir oturum için önce onu Desktop'ta aç, sonra Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
           </Text>
         </Box>
         <Input

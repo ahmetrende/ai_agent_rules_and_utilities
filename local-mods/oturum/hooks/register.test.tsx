@@ -602,6 +602,20 @@ test('open sessions get a check box, offline and closed ones do not', async ($, 
   expect(await ui.find({ type: 'Button', key: 'pick:Zeta işi [z1]' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^Kutu yalnız açık oturumlarda var\./ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^2\. Zeta işi$/ })).toBeDefined()
+  // Zeta is listed but offline: not "kapalı", and the hint says what to do.
+  expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok \(Yenile'yi dene\)$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /"bağlantı yok" yazan oturum için Yenile'ye bas\./ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an offline peer never gets a check box and "Tümünü seç" leaves it out', async ($, on) => {
+  bulkWorld(on, AGENTS)
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'all' })
+  await ui.redraw()
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Yalnız peer', '☑ 3. Kart akışı', '☑ 4. Notsuz oturum'])
+  expect(await ui.find({ type: 'Button', text: /Seçilenler için devir notu yazdır \(3\)/ })).toBeDefined()
   await ui.unmount()
 })
 

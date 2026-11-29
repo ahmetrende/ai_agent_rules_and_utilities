@@ -69,7 +69,14 @@ export type OturumData = {
 export type OturumPeer = { key: string; name: string; ref?: string; status: string; type?: string }
 
 // The last ListAgents answer. at is epoch milliseconds. error is set when the call failed.
-export type OturumPeers = { at: number; error?: string; rows: OturumPeer[] }
+export type OturumPeers = {
+  at: number
+  error?: string
+  rows: OturumPeer[]
+  // Peers ListAgents lists as offline: they cannot get a message, so they get no check box.
+  // A session paired with one says "bağlantı yok" instead of "kapalı". Older data has none.
+  offline?: OturumPeer[]
+}
 
 // The result of the last bulk send to one peer. at is epoch milliseconds.
 export type OturumSent = { at: number; ok: boolean; reason?: string }
