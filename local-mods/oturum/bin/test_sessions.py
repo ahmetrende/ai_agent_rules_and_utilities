@@ -102,6 +102,24 @@ class ScanTests(Base):
         self.assertIsNone(by_id["s2"]["firstActivity"])
         self.assertIsNone(by_id["s3"]["firstActivity"])
 
+    def test_has_prompt_counts_only_real_user_prompts(self):
+        self.session_file("typed", {"cwd": "/a"}, {"type": "user", "message": {"role": "user", "content": "merhaba"}})
+        self.session_file(
+            "commands",
+            {"cwd": "/b"},
+            {"type": "user", "message": {"content": "<local-command-caveat>Caveat</local-command-caveat>"}},
+            {"type": "user", "message": {"content": "<command-name>/oturum</command-name>"}},
+            {"type": "user", "isMeta": True, "message": {"content": "meta text"}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}},
+        )
+        self.session_file(
+            "blocks", {"cwd": "/c"}, {"type": "user", "message": {"content": [{"type": "text", "text": "selam"}]}}
+        )
+        by_id = {s["sessionId"]: s for s in sessions.collect_local(3)["sessions"]}
+        self.assertTrue(by_id["typed"]["hasPrompt"])
+        self.assertFalse(by_id["commands"]["hasPrompt"])
+        self.assertTrue(by_id["blocks"]["hasPrompt"])
+
     def test_days_widens_the_window_and_sorts_newest_first(self):
         self.session_file("older", {"cwd": "/x"}, mtime=time.time() - 5 * 86400)
         self.session_file("newer", {"cwd": "/x"})

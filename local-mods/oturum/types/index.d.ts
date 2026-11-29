@@ -27,6 +27,8 @@ export type OturumSession = {
   lastActivity: number
   // Epoch seconds of the first record, or null. Older output has none.
   firstActivity?: number | null
+  // True when the user typed at least one prompt. Older output has none (counts as true).
+  hasPrompt?: boolean
   sizeBytes: number
   cwdExists: boolean
   handoff: OturumHandoff | null

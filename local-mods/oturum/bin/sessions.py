@@ -101,14 +101,18 @@ def decode(raw):
 
 
 def scan_transcript(path):
-    """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity).
+    """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt).
     The first five are the newest value or None. First activity is the epoch of the first
     record time or None. After /clear the Desktop app goes on in a new transcript: the panel
-    pairs the old one with the new one by this time."""
+    pairs the old one with the new one by this time. Has prompt is True when the user typed at
+    least one prompt: a session without one has nothing to write a handoff about."""
     custom = ai = cwd = branch = org = first = None
+    prompt = False
     try:
         with open(path, "rb") as handle:
             for line in handle:
+                if not prompt and b'"user"' in line and b'"tool_result"' not in line:
+                    prompt = is_prompt(line.decode("utf-8", "replace"))
                 if first is None and b'"timestamp"' in line:
                     match = TIMESTAMP.search(line)
                     if match:
@@ -137,8 +141,29 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None, None
-    return custom, ai, cwd, branch, org, first
+        return None, None, None, None, None, None, False
+    return custom, ai, cwd, branch, org, first, prompt
+
+
+# User records that are not something the user typed: command output and caveats.
+COMMAND_PREFIXES = ("<command-name>", "<command-message>", "<local-command-")
+
+
+def is_prompt(line):
+    """True when a transcript line is a prompt the user typed (not a command, a tool result or meta)."""
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(record, dict) or record.get("type") != "user" or record.get("isMeta"):
+        return False
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, list):
+        texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+        content = texts[0] if texts else None
+    if not isinstance(content, str) or not content.strip():
+        return False
+    return not content.lstrip().startswith(COMMAND_PREFIXES)
 
 
 # ---------------------------------------------------------------- handoffs
@@ -271,7 +296,7 @@ def collect_local(days):
             if info.st_mtime < cutoff:
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org, first = scan_transcript(path)
+            custom, ai, cwd, branch, org, first, prompt = scan_transcript(path)
             if AGENT_TITLE.match(custom or ai or ""):
                 continue
             handoff = None
@@ -290,6 +315,7 @@ def collect_local(days):
                     "orgId": org,
                     "lastActivity": int(info.st_mtime),
                     "firstActivity": first,
+                    "hasPrompt": prompt,
                     "sizeBytes": info.st_size,
                     "handoff": handoff,
                     # False for a remote session whose transcript the app keeps here too.

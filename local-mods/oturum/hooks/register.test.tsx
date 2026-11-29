@@ -623,14 +623,30 @@ test('an offline peer makes the pane read ListAgents once more after 10 s, only 
   await ui.unmount()
 })
 
-test('without an offline peer there is no second read', async ($, on) => {
+test('without an offline peer the pane still reads ListAgents once more after 10 s, only once', async ($, on) => {
   const live = { sections: [{ kind: 'peers', total: 1, rows: [{ name: 'Kart akışı', ref: 'k1', type: 'remote_control', status: 'idle' }] }] }
   const w = bulkWorld(on, live)
   const ui = await openBulk($, on)
   const before = w.calls.agents
 
+  await w.clock.advance(10_000)
+  expect(w.calls.agents).toBe(before + 1)
   await w.clock.advance(30_000)
-  expect(w.calls.agents).toBe(before)
+  expect(w.calls.agents).toBe(before + 1)
+  await ui.unmount()
+})
+
+test('an open session where the user typed nothing is hidden and counted', async ($, on) => {
+  const mac = OUTPUT.machines[0]!
+  const empty = { ...mac.sessions[2]!, hasPrompt: false }
+  const out = { ...OUTPUT, machines: [{ ...mac, sessions: [mac.sessions[0]!, mac.sessions[1]!, empty] }, ...OUTPUT.machines.slice(1)] }
+  bulkWorld(on, AGENTS, undefined, out)
+  const ui = await openBulk($, on)
+
+  expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 3. Kart akışı'])
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 4 oturum · açık 2 · devir notu olmayan kapalı 0 oturum gösterilmedi · geçmişi olmayan açık 1 gizli',
+  )
   await ui.unmount()
 })
 
@@ -1024,14 +1040,18 @@ const withNext = (gap: number, cwd = '/w/cards') => {
   return { ...OUTPUT, machines: [{ ...mac, sessions: [...mac.sessions, next] }, ...OUTPUT.machines.slice(1)] }
 }
 
-test('a transcript that goes on after /clear in a newer one is hidden and counted', async ($, on) => {
+test('a transcript that goes on after /clear in a newer one is hidden, and the newer one shows its note', async ($, on) => {
   world(on, [ok(withNext(5))])
   const ui = await openBulk($, on)
 
-  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'bbbbbbbb'])
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
   expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
-    'Son 7 gün · Gösterilen: 2 oturum · açık 0 · devir notu olmayan kapalı 2 oturum gösterilmedi · /clear öncesi 1 gizli',
+    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi · /clear öncesi 1 gizli',
   )
+  // The newer transcript (no note of its own) shows the note of the old one, marked and warned.
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 11:10 · kapalı$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^devir notu 2026-11-23 10:30 \(\/clear öncesi\)$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^⚠ not \/clear öncesinden, güncel değil \(nottan sonra 40 dk daha çalıştı\)$/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'cleared:toggle' }))?.text).toBe('☐ /clear öncesini göster')
   await ui.unmount()
 })
@@ -1042,11 +1062,11 @@ test('the /clear toggle shows the old transcript with "/clear öncesi"', async (
 
   await ui.press({ key: 'cleared:toggle' })
   await ui.redraw()
-  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi', 'Kart akışı', 'Kart akışı', 'bbbbbbbb'])
   expect(await ui.find({ type: 'Text', text: /^mac · work · son hareket 2026-11-23 11:00 · \/clear öncesi$/ })).toBeDefined()
   expect((await ui.find({ type: 'Button', key: 'cleared:toggle' }))?.text).toBe('☑ /clear öncesini göster')
   expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
-    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 2 oturum gösterilmedi',
+    'Son 7 gün · Gösterilen: 4 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi',
   )
   await ui.unmount()
 })

@@ -181,6 +181,8 @@ type Row = {
   // there, but no message reaches it now. Seen 2026-11-30 with Remote Control sessions on an SSH
   // machine: offline at one refresh, idle at the next.
   isOffline: boolean
+  // True when the handoff is not the session's own but the newest one before /clear.
+  handoffFromClear: boolean
 }
 
 // After /clear the Desktop app goes on in a new transcript with the same title and folder.
@@ -188,27 +190,47 @@ type Row = {
 // Platform and the Mac). A start later than this, or before the old end, is another session.
 const CLEAR_GAP_S = 60
 
-// The sessions that went on after /clear in a newer transcript on the same machine.
-const clearedSessions = (all: { machine: string; session: OturumSession }[]): Set<OturumSession> => {
+// The /clear chains on each machine: `cleared` holds the sessions that went on in a newer
+// transcript, and `prev` maps a session to the transcripts it went on from.
+const clearChains = (
+  all: { machine: string; session: OturumSession }[],
+): { cleared: Set<OturumSession>; prev: Map<OturumSession, OturumSession[]> } => {
   const groups = new Map<string, OturumSession[]>()
   for (const x of all) {
     if (!x.session.title || !x.session.cwd) continue
     const key = `${x.machine}\n${x.session.cwd}\n${x.session.title}`
     groups.set(key, [...(groups.get(key) ?? []), x.session])
   }
-  const out = new Set<OturumSession>()
+  const cleared = new Set<OturumSession>()
+  const prev = new Map<OturumSession, OturumSession[]>()
   for (const list of groups.values()) {
     for (const old of list) {
       const end = old.lastActivity ?? 0
-      const next = list.some(s => {
-        if (s === old || typeof s.firstActivity !== 'number') return false
+      for (const s of list) {
+        if (s === old || typeof s.firstActivity !== 'number') continue
         const gap = s.firstActivity - end
-        return gap >= 0 && gap <= CLEAR_GAP_S
-      })
-      if (next) out.add(old)
+        if (gap < 0 || gap > CLEAR_GAP_S) continue
+        cleared.add(old)
+        prev.set(s, [...(prev.get(s) ?? []), old])
+      }
     }
   }
-  return out
+  return { cleared, prev }
+}
+
+// The newest handoff of the transcripts a session went on from after /clear, or null.
+const chainHandoff = (s: OturumSession, prev: Map<OturumSession, OturumSession[]>): OturumHandoff | null => {
+  let best: OturumHandoff | null = null
+  const seen = new Set<OturumSession>([s])
+  const queue = [...(prev.get(s) ?? [])]
+  while (queue.length > 0) {
+    const x = queue.shift()!
+    if (seen.has(x)) continue
+    seen.add(x)
+    if (x.handoff && (!best || x.handoff.writtenAt > best.writtenAt)) best = x.handoff
+    queue.push(...(prev.get(x) ?? []))
+  }
+  return best
 }
 
 // Key of a session in the archived list: its title and folder.
@@ -226,9 +248,9 @@ const buildRows = (
   archivedKeys: ReadonlySet<string>,
   showAll: boolean,
   showCleared = false,
-): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number } => {
+): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number; emptyHidden: number } => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
-  const cleared = clearedSessions(all)
+  const { cleared, prev } = clearChains(all)
   const byTitle = new Map<string, typeof all>()
   for (const x of all) {
     if (!x.session.title) continue
@@ -258,6 +280,7 @@ const buildRows = (
         isArchived: false,
         isCleared: false,
         isOffline: false,
+        handoffFromClear: false,
       })
     }
   }
@@ -273,10 +296,19 @@ const buildRows = (
   let hidden = 0
   let archivedHidden = 0
   let clearedHidden = 0
+  let emptyHidden = 0
   for (const x of all) {
     const peer = pairs.get(x.session) ?? null
-    if (!peer && !x.session.handoff) {
+    // A session without a note of its own that went on after /clear shows the note before it.
+    const fromClear = x.session.handoff ? null : chainHandoff(x.session, prev)
+    const handoff = x.session.handoff ?? fromClear
+    if (!peer && !handoff) {
       hidden += 1
+      continue
+    }
+    // An open session where the user typed nothing has nothing to write a handoff about.
+    if (peer && !handoff && x.session.hasPrompt === false) {
+      emptyHidden += 1
       continue
     }
     const isCleared = !peer && cleared.has(x.session)
@@ -295,14 +327,15 @@ const buildRows = (
       isOffline: !peer && offlinePairs.has(x.session),
       machine: x.machine,
       session: x.session,
-      handoff: x.session.handoff,
+      handoff,
+      handoffFromClear: !!fromClear,
       peer,
       title: titleOf(x.session),
       account: x.session.account,
       last: x.session.lastActivity ?? 0,
     })
   }
-  return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden }
+  return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden }
 }
 
 const lower = (text: string): string => text.toLocaleLowerCase('tr')
@@ -393,16 +426,16 @@ const refresh = async ($: EngineInterface): Promise<string> => {
 
 type ListAgentsRows = { name?: string; ref?: string; type?: string; status?: string }[]
 
-// When ListAgents lists an offline peer, the pane reads it once more after this delay: a Remote
-// Control session on an SSH machine was offline at one refresh and idle a few minutes later
-// (2026-11-30). How long such a gap lasts is not known. A ListAgents call costs no plan usage.
-const OFFLINE_RETRY_MS = 10_000
+// The pane reads ListAgents once more this long after each refresh. On 2026-11-30 the first read
+// of a refresh left out the Remote Control sessions of an SSH machine (or gave them offline) and
+// a read a few minutes later listed them idle. A ListAgents call costs no plan usage.
+const SECOND_READ_MS = 10_000
 // The pending second read; a new refresh cancels it. A reload drops it with the old module.
 let retryTimer: Timer | undefined
 
 // Lists the live peers (ListAgents) into the peers atom. Offline rows go to peers.offline (no
-// check box), and picked keys that are no longer listed live are dropped. With canRetry, an
-// offline row starts one more read after OFFLINE_RETRY_MS (that read does not retry). It never throws.
+// check box), and picked keys that are no longer listed live are dropped. With canRetry, one
+// more read follows after SECOND_READ_MS (that read starts none). It never throws.
 const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => {
   let at = 0
   let result: OturumPeers
@@ -444,8 +477,8 @@ const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => 
   try {
     retryTimer?.cancel()
     retryTimer = undefined
-    if (canRetry && (result.offline ?? []).length > 0) {
-      retryTimer = $.clock.after(OFFLINE_RETRY_MS, () => {
+    if (canRetry) {
+      retryTimer = $.clock.after(SECOND_READ_MS, () => {
         retryTimer = undefined
         loadPeers($, false).catch(() => undefined)
       })
@@ -672,11 +705,19 @@ export const register: Register = on => {
         <Text dimColor size="caption">{caption}</Text>,
         ...(s && folderOf(s) ? [<Text>{`Klasör: ${folderOf(s)}`}</Text>] : []),
         ...(ho
-          ? [<Text dimColor size="caption">{`devir notu ${trTime(ho.writtenAt)}`}</Text>]
+          ? [<Text dimColor size="caption">{`devir notu ${trTime(ho.writtenAt)}${r.handoffFromClear ? ' (/clear öncesi)' : ''}`}</Text>]
           : s
             ? [<Text dimColor size="caption">devir notu yok</Text>]
             : []),
-        ...(gap > STALE_GAP_S ? [<Text>{`⚠ nottan sonra ${duration(gap)} daha çalıştı`}</Text>] : []),
+        ...(r.handoffFromClear
+          ? [
+              <Text>
+                {`⚠ not /clear öncesinden, güncel değil${gap > STALE_GAP_S ? ` (nottan sonra ${duration(gap)} daha çalıştı)` : ''}`}
+              </Text>,
+            ]
+          : gap > STALE_GAP_S
+            ? [<Text>{`⚠ nottan sonra ${duration(gap)} daha çalıştı`}</Text>]
+            : []),
         ...(ho && !ho.detail?.exists ? [<Text>⚠ detay notu yok</Text>] : []),
         ...(sendInfo
           ? [
@@ -802,7 +843,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (
