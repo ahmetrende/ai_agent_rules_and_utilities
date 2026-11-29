@@ -4,6 +4,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 import type {
   OturumArchived,
   OturumData,
+  OturumDesktop,
   OturumHandoff,
   OturumPeer,
   OturumPeers,
@@ -68,7 +69,7 @@ const picked = atom({ plugin: 'oturum', key: 'picked' } as const, [] as string[]
 })
 // Archived sessions from the Desktop app's session list, and the toggle that shows them anyway.
 const archived = atom({ plugin: 'oturum', key: 'archived' } as const, null as OturumArchived | null, {
-  shape: 'oturum-archived-1',
+  shape: 'oturum-archived-2',
 })
 const showArchived = atom({ plugin: 'oturum', key: 'showArchived' } as const, false, {
   shape: 'oturum-show-archived-1',
@@ -183,6 +184,8 @@ type Row = {
   isOffline: boolean
   // True when the handoff is not the session's own but the newest one before /clear.
   handoffFromClear: boolean
+  // The Desktop session of a closed row: picking it sends the request with send_message.
+  wake: OturumDesktop | null
 }
 
 // After /clear the Desktop app goes on in a new transcript with the same title and folder.
@@ -198,7 +201,8 @@ const clearChains = (
   const groups = new Map<string, OturumSession[]>()
   for (const x of all) {
     if (!x.session.title || !x.session.cwd) continue
-    const key = `${x.machine}\n${x.session.cwd}\n${x.session.title}`
+    // The folder, not the exact cwd: a session can move to a subfolder of its worktree.
+    const key = `${x.machine}\n${folderOf(x.session)}\n${x.session.title}`
     groups.set(key, [...(groups.get(key) ?? []), x.session])
   }
   const cleared = new Set<OturumSession>()
@@ -216,6 +220,24 @@ const clearChains = (
     }
   }
   return { cleared, prev }
+}
+
+// A closed row and a Desktop session are the same session when title and folder match and the
+// last activities are this close (the transcript file and the app's list are written apart).
+const WAKE_MATCH_S = 600
+
+// The Desktop session of a closed row: same title and folder, the closest last activity within
+// WAKE_MATCH_S. A message to it starts the session again (send_message, seen 2026-11-30).
+const desktopOf = (s: OturumSession, desktop: readonly OturumDesktop[]): OturumDesktop | null => {
+  const folder = folderOf(s)
+  let best: OturumDesktop | null = null
+  for (const d of desktop) {
+    if (d.title !== s.title || d.cwd.split('/.claude/worktrees/')[0] !== folder) continue
+    const diff = Math.abs(d.last - (s.lastActivity ?? 0))
+    if (diff > WAKE_MATCH_S) continue
+    if (!best || diff < Math.abs(best.last - (s.lastActivity ?? 0))) best = d
+  }
+  return best
 }
 
 // The newest handoff of the transcripts a session went on from after /clear, or null.
@@ -248,6 +270,7 @@ const buildRows = (
   archivedKeys: ReadonlySet<string>,
   showAll: boolean,
   showCleared = false,
+  desktop: readonly OturumDesktop[] = [],
 ): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number; emptyHidden: number } => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
   const { cleared, prev } = clearChains(all)
@@ -281,6 +304,7 @@ const buildRows = (
         isCleared: false,
         isOffline: false,
         handoffFromClear: false,
+        wake: null,
       })
     }
   }
@@ -325,6 +349,7 @@ const buildRows = (
       isArchived,
       isCleared,
       isOffline: !peer && offlinePairs.has(x.session),
+      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? desktopOf(x.session, desktop) : null,
       machine: x.machine,
       session: x.session,
       handoff,
@@ -470,7 +495,7 @@ const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => 
   try {
     await update($, peers, () => result)
     const listed = new Set(result.rows.map(r => r.key))
-    await update($, picked, keys => (keys ?? []).filter(k => listed.has(k)))
+    await update($, picked, keys => (keys ?? []).filter(k => k.startsWith('desk:') || listed.has(k)))
   } catch (err) {
     $.ui.log(`oturum: peers not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
@@ -504,7 +529,12 @@ const bulkText = (name: string): string =>
 const sendBulk = async ($: EngineInterface): Promise<void> => {
   try {
     const keys = (await read($, picked)) ?? []
-    const list = ((await read($, peers))?.rows ?? []).filter(r => keys.includes(r.key))
+    const live = ((await read($, peers))?.rows ?? []).filter(r => keys.includes(r.key))
+    const desktop = ((await read($, archived))?.desktop ?? []).filter(d => keys.includes(`desk:${d.id}`))
+    const list = [
+      ...live.map(p => ({ key: p.key, name: p.name, desk: null as string | null })),
+      ...desktop.map(d => ({ key: `desk:${d.id}`, name: d.title, desk: d.id as string | null })),
+    ]
     if (list.length === 0) {
       $.ui.toast('Önce oturum seç')
       return
@@ -514,12 +544,27 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
     for (const peer of list) {
       const at = await $.clock.now()
       try {
-        const res = await $.session.send({ to: peer.key, text: bulkText(peer.name) })
-        if (res.isDelivered) {
-          okCount += 1
-          results[peer.key] = { at, ok: true }
+        if (peer.desk) {
+          // A closed Desktop session: the app starts it again for the message.
+          const res = await $.mcp.call('ccd_session_mgmt', 'send_message', {
+            session_id: peer.desk,
+            message: bulkText(peer.name),
+          })
+          const text = res.content.find(b => b.type === 'text')?.text ?? ''
+          if (!res.isError && /delivery: (delivered|queued)/.test(text)) {
+            okCount += 1
+            results[peer.key] = { at, ok: true }
+          } else {
+            results[peer.key] = { at, ok: false, reason: text.slice(0, 120) || 'bilinmiyor' }
+          }
         } else {
-          results[peer.key] = { at, ok: false, reason: String(res.reason ?? 'bilinmiyor').slice(0, 120) }
+          const res = await $.session.send({ to: peer.key, text: bulkText(peer.name) })
+          if (res.isDelivered) {
+            okCount += 1
+            results[peer.key] = { at, ok: true }
+          } else {
+            results[peer.key] = { at, ok: false, reason: String(res.reason ?? 'bilinmiyor').slice(0, 120) }
+          }
         }
       } catch (err) {
         results[peer.key] = { at, ok: false, reason: String(err).slice(0, 120) }
@@ -558,12 +603,23 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
         result = { at, error: 'cevap JSON liste değil', keys: [] }
       } else {
         const groups = new Map<string, boolean>()
-        for (const row of list as { title?: unknown; cwd?: unknown; isArchived?: unknown }[]) {
+        const desktop: OturumDesktop[] = []
+        for (const row of list as {
+          sessionId?: unknown
+          title?: unknown
+          cwd?: unknown
+          isArchived?: unknown
+          lastActivityAt?: unknown
+        }[]) {
           if (!row || typeof row.title !== 'string' || typeof row.cwd !== 'string' || !row.title || !row.cwd) continue
           const key = `${row.title}\n${row.cwd}`
           groups.set(key, (groups.get(key) ?? true) && row.isArchived === true)
+          const last = typeof row.lastActivityAt === 'string' ? Date.parse(row.lastActivityAt) / 1000 : NaN
+          if (typeof row.sessionId === 'string' && row.sessionId && Number.isFinite(last) && row.isArchived !== true) {
+            desktop.push({ id: row.sessionId, title: row.title, cwd: row.cwd, last })
+          }
         }
-        result = { at, keys: [...groups].filter(([, all]) => all).map(([key]) => key) }
+        result = { at, keys: [...groups].filter(([, all]) => all).map(([key]) => key), desktop }
       }
     }
   } catch (err) {
@@ -659,7 +715,7 @@ export const register: Register = on => {
     const arch = (await read($, archived)) ?? null
     const showAll = (await read($, showArchived)) ?? false
     const showClr = (await read($, showCleared)) ?? false
-    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr)
+    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [])
     const shown = view(built.rows, q, acc, mach, order)
     const liveShown = shown.filter(r => r.peer)
     const n = pickedKeys.length
@@ -669,7 +725,8 @@ export const register: Register = on => {
       const s = r.session
       const ho = r.handoff
       const peer = r.peer
-      const sendInfo = peer ? sentMap[peer.key] : undefined
+      const pickKey = peer ? peer.key : r.wake ? `desk:${r.wake.id}` : null
+      const sendInfo = pickKey ? sentMap[pickKey] : undefined
       const gap = ho && r.last !== null ? r.last - ho.writtenAt : 0
       const id = String(s?.sessionId ?? peer?.key ?? i)
       const durum = peer
@@ -688,16 +745,16 @@ export const register: Register = on => {
       return [
         // A blank line between cards, no separator line (easier on the eyes).
         ...(i > 0 ? [<Text>{' '}</Text>] : []),
-        peer ? (
+        pickKey ? (
           <Button
-            key={`pick:${peer.key}`}
+            key={`pick:${pickKey}`}
             onPress={() =>
               update($, picked, keys =>
-                (keys ?? []).includes(peer.key) ? (keys ?? []).filter(k => k !== peer.key) : [...(keys ?? []), peer.key],
+                (keys ?? []).includes(pickKey) ? (keys ?? []).filter(k => k !== pickKey) : [...(keys ?? []), pickKey],
               ).then(() => undefined)
             }
           >
-            {`${pickedKeys.includes(peer.key) ? '☑' : '☐'} ${head}`}
+            {`${pickedKeys.includes(pickKey) ? '☑' : '☐'} ${head}`}
           </Button>
         ) : (
           <Text bold>{head}</Text>
@@ -791,7 +848,7 @@ export const register: Register = on => {
             </Button>
           </Box>
           <Text dimColor size="caption">
-            Kutu yalnız açık oturumlarda var. "bağlantı yok" yazan oturum için Yenile'ye bas. Kapalı bir oturum için önce onu Desktop'ta aç, sonra Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
+            Kutu açık oturumlarda ve Desktop listesindeki kapalı oturumlarda var. Kapalı oturuma giden istek onu uyandırır ve bir tur çalıştırır. "bağlantı yok" yazan oturum için Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
           </Text>
         </Box>
         <Input

@@ -159,7 +159,8 @@ const world = (
   on('command.register', (_, e) => (registered.push(e), { value: { command: e.name } }))
   on('ui.open', (_, e) => (opened.push(e), { value: { isPlaced: true } }))
   on('ui.log', () => ({ value: undefined }))
-  on('mcp.call', () => archive() as never)
+  const mcpCalls: unknown[] = []
+  on('mcp.call', (_, e) => (mcpCalls.push(e), (archive as (e: unknown) => unknown)(e) as never))
   const copied: { text: string; surface?: string }[] = []
   const toasts: string[] = []
   on('ui.copy', (_, e) => (copied.push({ text: e.text, surface: e.surface }), { value: { isCopied: true } }))
@@ -171,7 +172,7 @@ const world = (
       value: { ...make(), isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
-  return { registered, opened, runs, copied, toasts, clock }
+  return { registered, opened, runs, copied, toasts, clock, mcpCalls }
 }
 
 const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(output), stderr: '' })
@@ -600,7 +601,7 @@ test('open sessions get a check box, offline and closed ones do not', async ($, 
   expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 3. Kart akışı', '☐ 4. Notsuz oturum'])
   expect(await headings(ui)).toContain('Zeta işi')
   expect(await ui.find({ type: 'Button', key: 'pick:Zeta işi [z1]' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Kutu yalnız açık oturumlarda var\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Kutu açık oturumlarda ve Desktop listesindeki kapalı oturumlarda var\./ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^2\. Zeta işi$/ })).toBeDefined()
   // Zeta is listed but offline: not "kapalı", and the hint says what to do.
   expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok \(Yenile'yi dene\)$/ })).toBeDefined()
@@ -1084,3 +1085,63 @@ for (const [name, out] of [
     await ui.unmount()
   })
 }
+
+test('a /clear chain holds when the newer transcript is in a subfolder of the same worktree folder', async ($, on) => {
+  world(on, [ok(withNext(5, '/w/cards/.claude/worktrees/k/sub'))])
+  const ui = await openBulk($, on)
+
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toContain('/clear öncesi 1 gizli')
+  expect(await ui.find({ type: 'Text', text: /^devir notu 2026-11-23 10:30 \(\/clear öncesi\)$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+// The Desktop app's list: Zeta is a closed Desktop session (last activity as in OUTPUT).
+const ZETA_LAST = WRITTEN + 600 + 7800
+const desktopList = (lastS: number) => (e: unknown) => {
+  if (JSON.stringify(e).includes('send_message')) {
+    return { value: { content: [{ type: 'text', text: 'Message delivered (delivery: delivered; message_id: m1)' }], isError: false } }
+  }
+  return {
+    value: {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify([
+            { sessionId: 'local_z', title: 'Zeta işi', cwd: '/srv/zeta', isArchived: false, lastActivityAt: new Date(lastS * 1000).toISOString() },
+          ]),
+        },
+      ],
+      isError: false,
+    },
+  }
+}
+const LIVE_KART = { sections: [{ kind: 'peers', total: 1, rows: [{ name: 'Kart akışı', ref: 'k1', type: 'remote_control', status: 'idle' }] }] }
+
+test('a closed session in the Desktop list gets a box, and the send wakes it with send_message', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, OUTPUT, desktopList(ZETA_LAST + 30))
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_z' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · kapalı$/ })).toBeDefined()
+  await ui.press({ key: 'pick:desk:local_z' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+
+  const sendCalls = w.mcpCalls.filter(c => JSON.stringify(c).includes('send_message'))
+  expect(sendCalls).toHaveLength(1)
+  expect(JSON.stringify(sendCalls[0])).toContain('local_z')
+  expect(JSON.stringify(sendCalls[0])).toContain('[oturum:toplu-devir]')
+  expect(w.sends).toHaveLength(0)
+  expect(w.toasts).toContain('1 oturuma gönderildi')
+  expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi / })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a Desktop session whose last activity is far from the transcript gets no box', async ($, on) => {
+  bulkWorld(on, LIVE_KART, undefined, OUTPUT, desktopList(ZETA_LAST + 3600))
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_z' })).toBeUndefined()
+  await ui.unmount()
+})

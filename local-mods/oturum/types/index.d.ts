@@ -86,7 +86,11 @@ export type OturumSent = { at: number; ok: boolean; reason?: string }
 // Sessions the Desktop app archived, from its session list. at is epoch milliseconds. Each key is
 // "<title>\n<cwd>" and is listed only when every session with that title and folder is archived.
 // error is set when the list could not be read (then keys is empty and nothing is hidden).
-export type OturumArchived = { at: number; error?: string; keys: string[] }
+export type OturumArchived = { at: number; error?: string; keys: string[]; desktop?: OturumDesktop[] }
+
+// A session of the Desktop app's list that is not archived. id is its local_ id; last is the
+// epoch seconds of its last activity. A closed row of the pane is matched to one of these.
+export type OturumDesktop = { id: string; title: string; cwd: string; last: number }
 
 declare module 'claude-code' {
   interface PluginState {
