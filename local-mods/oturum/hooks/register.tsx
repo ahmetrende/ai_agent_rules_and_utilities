@@ -680,9 +680,16 @@ const refreshAll = async ($: EngineInterface): Promise<string> => {
 // What "Seçilenlerin bilgilerini kopyala" puts on the clipboard: name, folder and prompt of each
 // picked session, a blank line between sessions. A session whose handoff is not listed yet says
 // so: the user presses Yenile after the notes are written.
+// The check box key of a row: the peer key of an open session, 'desk:<id>' of a closed Desktop
+// session that can be woken, or null (no box).
+const pickKeyOf = (r: Row): string | null => (r.peer ? r.peer.key : r.wake ? `desk:${r.wake.id}` : null)
+
 const pickedText = (rows: Row[], keys: string[]): string =>
   rows
-    .filter(r => r.peer && keys.includes(r.peer.key))
+    .filter(r => {
+      const key = pickKeyOf(r)
+      return key !== null && keys.includes(key)
+    })
     .map(r =>
       [
         `Oturum ismi: ${r.title}`,
@@ -752,7 +759,7 @@ export const register: Register = on => {
       const s = r.session
       const ho = r.handoff
       const peer = r.peer
-      const pickKey = peer ? peer.key : r.wake ? `desk:${r.wake.id}` : null
+      const pickKey = pickKeyOf(r)
       const sendInfo = pickKey ? sentMap[pickKey] : undefined
       const gap = ho && r.last !== null ? r.last - ho.writtenAt : 0
       const id = String(s?.sessionId ?? peer?.key ?? i)

@@ -1191,3 +1191,19 @@ test('the last record time is the last activity: no warning for a note at the la
   expect(await ui.findAll({ type: 'Text', text: /^⚠ nottan sonra 30 dk daha çalıştı$/ })).toHaveLength(0)
   await ui.unmount()
 })
+
+test('the copy button also copies a picked closed Desktop session', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, OUTPUT, desktopList(ZETA_LAST + 30))
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'pick:desk:local_z' })
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied).toHaveLength(1)
+  expect(w.copied[0]!.text).toContain('Oturum ismi: Zeta işi')
+  expect(w.copied[0]!.text).toContain('Oturum ismi: Kart akışı')
+  expect(w.copied[0]!.text).toContain('Prompt: Zeta devam promptu.')
+  await ui.unmount()
+})
