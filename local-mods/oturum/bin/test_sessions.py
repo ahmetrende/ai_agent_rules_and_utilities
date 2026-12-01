@@ -154,6 +154,29 @@ class ScanTests(Base):
         )
 
 
+class BotTests(Base):
+    def test_sdk_sessions_are_skipped_and_counted(self):
+        self.session_file("py", {"type": "queue-operation"}, {"type": "user", "cwd": "/b", "entrypoint": "sdk-py"})
+        self.session_file("print", {"type": "user", "cwd": "/b", "entrypoint": "sdk-cli"})
+        self.session_file("desk", {"type": "user", "cwd": "/d", "entrypoint": "claude-desktop"})
+        self.session_file("term", {"type": "user", "cwd": "/t", "entrypoint": "cli"})
+        self.session_file("none", {"type": "user", "cwd": "/n"})
+        self.session_file("oldbot", {"cwd": "/b", "entrypoint": "sdk-py"}, mtime=time.time() - 10 * 86400)
+        data = sessions.collect_local(3)
+        self.assertEqual(sorted(s["sessionId"] for s in data["sessions"]), ["desk", "none", "term"])
+        self.assertEqual(data["botsHidden"], 2)
+
+    def test_an_entrypoint_after_the_head_does_not_count(self):
+        records = [{"type": "progress"}] * sessions.BOT_HEAD_LINES + [{"cwd": "/b", "entrypoint": "sdk-py"}]
+        self.session_file("late", *records)
+        data = sessions.collect_local(3)
+        self.assertEqual([s["sessionId"] for s in data["sessions"]], ["late"])
+        self.assertEqual(data["botsHidden"], 0)
+
+    def test_is_bot_on_a_missing_file_is_false(self):
+        self.assertFalse(sessions.is_bot(os.path.join(self.root, "missing.jsonl")))
+
+
 class HandoffTests(Base):
     def handoff_text(self):
         return "# Devir: kart akışı\n\nYazıldı.\n\n## READ FIRST\n\n\nİlk okunacak satır.\nİkinci satır.\n"
@@ -259,6 +282,14 @@ class MachinesTests(Base):
         self.assertIn('cd "$HOME"/repo && python3 local-mods/oturum/bin/sessions.py --json --days 5', argv[-1])
         self.assertTrue(result["ok"])
         self.assertEqual(result["sessions"], [{"sessionId": "a"}])
+        # An older script on the other machine sends no count.
+        self.assertEqual(result["botsHidden"], 0)
+
+    def test_fetch_remote_keeps_the_bot_count(self):
+        payload = json.dumps({"host": "box", "generated": 1, "sessions": [], "botsHidden": 4})
+        done = subprocess.CompletedProcess([], 0, stdout=payload + "\n", stderr="")
+        with mock.patch.object(sessions.subprocess, "run", return_value=done):
+            self.assertEqual(sessions.fetch_remote(("box", "u@h", "~/repo"), 3)["botsHidden"], 4)
 
     def test_fetch_remote_failure_keeps_first_stderr_line(self):
         done = subprocess.CompletedProcess([], 255, stdout="", stderr="\nPermission denied (publickey).\nmore\n")
@@ -277,9 +308,11 @@ class MachinesTests(Base):
 
     def test_collect_all_without_machines_file_is_a_note(self):
         os.makedirs(os.path.join(self.root, "repo"))
+        self.session_file("bot", {"cwd": "/b", "entrypoint": "sdk-py"})
         data = sessions.collect_all(3)
         self.assertEqual(len(data["machines"]), 1)
         self.assertTrue(data["machines"][0]["ok"])
+        self.assertEqual(data["machines"][0]["botsHidden"], 1)
         self.assertEqual(len(data["notes"]), 1)
 
     def test_collect_all_reads_machines_file_and_survives_a_failure(self):
@@ -392,6 +425,13 @@ class TextTests(Base):
         self.assertNotIn("Bos", text)
         self.assertIn("Devir notu olmayan 1 oturum gösterilmedi.", text)
 
+    def test_hidden_bots_are_counted_across_machines(self):
+        mac = dict(self.machine(self.session()), botsHidden=3)
+        box = {"name": "box", "ok": True, "error": None, "sessions": [], "botsHidden": 2}
+        text = sessions.render_text([mac, box], [], 3, OLD_EPOCH)
+        self.assertIn("SDK ile açılan 5 bot oturumu gösterilmedi.", text)
+        self.assertNotIn("bot oturumu", sessions.render_text([self.machine(self.session())], [], 3, OLD_EPOCH))
+
     def test_newest_handoff_first_across_machines_and_at_most_15(self):
         mac = self.machine(*[self.session(sid="m%02d" % i, title="M%02d" % i, written=OLD_EPOCH + i,
                                           path="/m/.claude/M-handoff-m%02d.md" % i) for i in range(10)])
@@ -483,7 +523,7 @@ class CliTests(Base):
         done = self.run_cli("--json")
         self.assertEqual(done.returncode, 0)
         data = json.loads(done.stdout)
-        self.assertEqual(set(data), {"host", "generated", "sessions"})
+        self.assertEqual(set(data), {"host", "generated", "sessions", "botsHidden"})
         self.assertEqual(data["sessions"][0]["title"], "Hello")
 
     def test_text_mode(self):

@@ -47,6 +47,15 @@ BRANCH = re.compile(rb'"gitBranch"\s*:\s*"((?:[^"\\]|\\.)*)"')
 ORG = re.compile(rb'"credential_org"\s*,\s*"organizationUuid"\s*:\s*"([A-Za-z0-9-]{8,64})"')
 # Subagent and teammate sessions: "agent-a9" and the like. They are not shown.
 AGENT_TITLE = re.compile(r"^agent-[0-9a-f]+$")
+# How the session was started: "claude-desktop", "cli", "sdk-py", "sdk-cli" (claude -p) ...
+ENTRYPOINT = re.compile(rb'"entrypoint"\s*:\s*"([^"\\]*)"')
+# A program started these sessions with the Agent SDK or claude -p (for example a Slack bot).
+# They are not shown, only counted. On 2026-12-01 a machine had 259 of them in 7 days, none
+# with a handoff.
+BOT_PREFIX = "sdk-"
+# The entrypoint is in the first records: by line 7 in 1,000 transcripts (2026-12-01). A file
+# without it in this many lines counts as not a bot.
+BOT_HEAD_LINES = 50
 ACCOUNT_LINE = re.compile(r"^- ([A-Za-z0-9-]{8,64}):\s*(.+?)\s*$")
 # At most this many sessions in the text for the slash command. The pane shows all.
 MAX_TEXT = 15
@@ -151,6 +160,23 @@ def scan_transcript(path):
     except OSError:
         return None, None, None, None, None, None, False, None, None
     return custom, ai, cwd, branch, org, first, prompt, start, last
+
+
+def is_bot(path):
+    """True when the first entrypoint in the head of the transcript starts with BOT_PREFIX.
+    Only the head is read, so a bot costs much less than a full scan."""
+    try:
+        with open(path, "rb") as handle:
+            for number, line in enumerate(handle):
+                if number >= BOT_HEAD_LINES:
+                    return False
+                if b'"entrypoint"' in line:
+                    match = ENTRYPOINT.search(line)
+                    if match:
+                        return match.group(1).decode("utf-8", "replace").startswith(BOT_PREFIX)
+    except OSError:
+        pass
+    return False
 
 
 # User records that are not something the user typed: command output and caveats.
@@ -303,10 +329,15 @@ def collect_local(days):
     cfg = config_dir()
     cutoff = time.time() - days * 86400
     sessions = []
+    # Bots in the window by file time. The last record is not read for them.
+    bots = 0
     for path in glob.glob(os.path.join(glob.escape(cfg), "projects", "*", "*.jsonl")):
         try:
             info = os.stat(path)
             if info.st_mtime < cutoff:
+                continue
+            if is_bot(path):
+                bots += 1
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
             custom, ai, cwd, branch, org, first, prompt, start, last = scan_transcript(path)
@@ -343,7 +374,7 @@ def collect_local(days):
         except Exception:
             continue
     sessions.sort(key=lambda item: item["lastActivity"], reverse=True)
-    return {"host": short_host(), "generated": int(time.time()), "sessions": sessions}
+    return {"host": short_host(), "generated": int(time.time()), "sessions": sessions, "botsHidden": bots}
 
 
 # ---------------------------------------------------------------- machines
@@ -372,7 +403,7 @@ def remote_cd_path(path):
 
 def fetch_remote(machine, days):
     name, ssh_args, repo_path = machine
-    result = {"name": name, "host": None, "ok": False, "error": None, "sessions": []}
+    result = {"name": name, "host": None, "ok": False, "error": None, "sessions": [], "botsHidden": 0}
     command = "cd %s && python3 local-mods/oturum/bin/sessions.py --json --days %d" % (
         remote_cd_path(repo_path),
         days,
@@ -413,6 +444,8 @@ def fetch_remote(machine, days):
     result["ok"] = True
     result["host"] = data.get("host")
     result["sessions"] = data["sessions"]
+    # An older script on that machine sends no count.
+    result["botsHidden"] = int_or_none(data.get("botsHidden")) or 0
     return result
 
 
@@ -453,6 +486,7 @@ def collect_all(days):
             "ok": True,
             "error": None,
             "sessions": local["sessions"],
+            "botsHidden": local["botsHidden"],
         }
     ]
     notes = []
@@ -651,6 +685,9 @@ def render_text(machines, notes, days, generated=None, usage=None):
         out.append("%d oturum daha var. Tamamı yan panelde." % (len(rows) - MAX_TEXT))
     if without:
         out.append("Devir notu olmayan %d oturum gösterilmedi." % without)
+    bots = sum(machine.get("botsHidden") or 0 for machine in machines)
+    if bots:
+        out.append("SDK ile açılan %d bot oturumu gösterilmedi." % bots)
     for error in errors:
         out.append("Hata: %s" % error)
     for note in notes:
@@ -686,6 +723,7 @@ def main(argv=None):
                     "ok": True,
                     "error": None,
                     "sessions": local["sessions"],
+                    "botsHidden": local["botsHidden"],
                 }
             ],
             "notes": [],

@@ -753,6 +753,8 @@ export const register: Register = on => {
     const shown = view(built.rows, q, acc, mach, order)
     const liveShown = shown.filter(r => r.peer)
     const n = pickedKeys.length
+    // Bot sessions (Agent SDK, claude -p): sessions.py leaves them out and only counts them.
+    const bots = d.machines.reduce((sum, m) => sum + (m.botsHidden ?? 0), 0)
 
     // One flat column: a nested Box per session drew a second line in the desktop app.
     const cards = shown.flatMap((r, i) => {
@@ -934,7 +936,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}${bots > 0 ? ` · bot ${bots} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (

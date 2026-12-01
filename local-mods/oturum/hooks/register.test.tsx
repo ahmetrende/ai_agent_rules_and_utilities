@@ -402,6 +402,19 @@ test('the footer shows the counts, a failed machine and the notes', async ($, on
   await ui.unmount()
 })
 
+test('the footer counts the bot sessions sessions.py left out, on all machines', async ($, on) => {
+  const [mac, ubuntu, broken] = OUTPUT.machines
+  world(on, [ok({ ...OUTPUT, machines: [{ ...mac, botsHidden: 3 }, { ...ubuntu, botsHidden: 2 }, broken] })])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
+    'Son 7 gün · Gösterilen: 3 oturum · açık 0 · devir notu olmayan kapalı 1 oturum gösterilmedi · bot 5 gizli',
+  )
+  await ui.unmount()
+})
+
 test('the time select runs the script again with the chosen days and keeps them', async ($, on) => {
   const w = world(on, [ok(OUTPUT)])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })

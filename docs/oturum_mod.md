@@ -10,6 +10,8 @@ Kaynak: `local-mods/oturum/`. Mod hook, ayar veya dosya değiştirmez. Yalnız "
 
 Yalnız devir notu olan oturumlar görünür. Devir notu olmayanların sayısı en altta yazar. `agent-a9` gibi alt agent oturumları gösterilmez.
 
+Bot oturumları da gösterilmez. Bot oturumunu bir program Agent SDK veya `claude -p` ile açar. Örnek: Slack bot'u, alarm bot'u. Transcript'in ilk 50 satırındaki `entrypoint` değeri `sdk-` ile başlar (`sdk-py`, `sdk-ts`, `sdk-cli`). Desktop (`claude-desktop`) ve terminal (`cli`) oturumları gösterilir. Sayıları en altta "bot N gizli" olarak yazar. 2026-12-01 ölçümü: bir makinede 7 günde 259 bot oturumu vardı, hiçbirinde devir notu yoktu.
+
 Her oturum bir bloktur. Bloklar numaralıdır ve aralarında bir boş satır vardır. Blokta şunlar yazar:
 
 - Kalın başlık: numara ve oturum adı. Oturum adı önce `customTitle`, yoksa `aiTitle`, ikisi de yoksa oturum kimliğinin ilk 8 karakteridir.
@@ -69,7 +71,7 @@ Sınırlar:
 
 Veri `local-mods/oturum/bin/sessions.py` script'inden gelir. Python 3 kurulu olmalı. Başka paket gerekmez.
 
-- Oturumlar: `<config>/projects/*/*.jsonl`. `<config>` değeri `CLAUDE_CONFIG_DIR` veya `~/.claude`. Alt klasörlerdeki subagent dosyaları sayılmaz. Script tek başına çalışınca son 3 günde değişen ve zaman damgalı son kaydı da bu pencerede olan dosyaları alır (`--days N` ile değişir). Panel `--days` değerini Zaman menüsünden verir, varsayılan 7.
+- Oturumlar: `<config>/projects/*/*.jsonl`. `<config>` değeri `CLAUDE_CONFIG_DIR` veya `~/.claude`. Alt klasörlerdeki subagent dosyaları sayılmaz. Bot oturumları (`entrypoint` `sdk-` ile başlar) atlanır ve `botsHidden` alanında sayılır. Bot sayımı dosya zamanına bakar, son kayda bakmaz. Script tek başına çalışınca son 3 günde değişen ve zaman damgalı son kaydı da bu pencerede olan dosyaları alır (`--days N` ile değişir). Panel `--days` değerini Zaman menüsünden verir, varsayılan 7.
 - Devir notu: oturumun cwd klasöründeki ve açıldığı ilk klasördeki (`startCwd`) `.claude/` içinde `*-handoff-<oturum kimliği>.md` veya `handoff-<oturum kimliği>.md`. Cwd bir worktree ise (`/.claude/worktrees/` içeriyorsa) ana repo'nun `.claude/` klasörüne de bakılır. Birden çok dosya varsa en yenisi seçilir.
 - Döküm: `<config>/handoff-dumps/<devir notu adı>.transcript.md`.
 

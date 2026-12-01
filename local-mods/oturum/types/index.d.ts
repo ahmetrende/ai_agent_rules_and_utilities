@@ -43,6 +43,9 @@ export type OturumMachine = {
   ok: boolean
   error: string | null
   sessions: OturumSession[]
+  // Sessions a program started with the Agent SDK or claude -p. sessions.py leaves them out of
+  // sessions and counts them here. Missing in the output of an older script.
+  botsHidden?: number
 }
 
 // The last usage reading of one account (bin/sessions.py usage_summary). Times are epoch seconds.
