@@ -59,6 +59,13 @@
 # and the checks of such a turn while the bulk flag and the marker exist. The next
 # UserPromptSubmit without the marker removes the bulk flag with the other files.
 #
+# Worktree drafts (2026-12-03): in a Desktop worktree session (cwd under
+# <project>/.claude/worktrees/<wt>) the app refuses Write and Edit in <project>/.claude/. The
+# requests and the Stop reason then name draft paths in <project>/.claude/worktrees/<wt>/.claude
+# (same file names). Before the handoff note (PostToolBatch) and the Stop check, the hook copies
+# the drafts of the session to <project>/.claude/ and removes them (promote_drafts). A draft
+# older than an existing target is kept and not copied. Same idea as usage-limit.sh.
+#
 # No set -e and no ERR trap. Every path exits 0 and errors go to the log.
 
 umask 077
@@ -417,7 +424,7 @@ Detail note $(detail_path "$NH_F"): missing sections: ${dm}. Write it before the
 # Stop: send the reply back once when it ends the turn with the CLEAR or COMPACT
 # line but the handoff was not written in this turn. Uses the globals of main.
 stop_check() {
-    local active msg p p_tr h hf title name want what reason hm said ds
+    local active msg p p_tr h hf title name want what reason hm said ds dt
 
     [ -e "$pending" ] || return 0
     active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
@@ -484,7 +491,8 @@ stop_check() {
     else
         what="was last written at $(tr_hhmm "$h") Turkey time (UTC+3), before this turn started at $(tr_hhmm "$p") Turkey time"
     fi
-    reason="Handoff check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the handoff ${want} ${what}. That line tells the user that the handoff is current. Update the handoff now with this turn: the user's last request and where it stands, and any message drafted or sent, decision, approval, open question or new next step. Then end the reply with the CLEAR or COMPACT line again, alone, with the new write time of the handoff as \"handoff HH:MM\" (Turkey time; this hook gives it after the write): do not repeat the rest of the reply.$(detail_reason_tail "$want" "$(detail_state "$(detail_path "$want")")")"
+    dt=$(draft_text "$want" "$(detail_path "$want")")
+    reason="Handoff check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the handoff ${want} ${what}. That line tells the user that the handoff is current. Update the handoff now with this turn: the user's last request and where it stands, and any message drafted or sent, decision, approval, open question or new next step. Then end the reply with the CLEAR or COMPACT line again, alone, with the new write time of the handoff as \"handoff HH:MM\" (Turkey time; this hook gives it after the write): do not repeat the rest of the reply.${dt:+ $dt}$(detail_reason_tail "$want" "$(detail_state "$(detail_path "$want")")")"
     jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
         || { log "could not build output JSON"; return 0; }
     log "stop: handoff older than the turn in $session, reply sent back"
@@ -506,6 +514,63 @@ detail_reason_tail() { # handoff path, detail state
     [ -n "$2" ] || return 0
     printf ' The detail note %s also %s: write it too, before you end the reply (required headings, in this order: %s).' \
         "$(detail_path "$1")" "$2" "$(detail_headings_text)"
+}
+
+# Worktree drafts (2026-12-03). In a Desktop worktree session cwd is <proj>/.claude/worktrees/<wt>
+# or a folder below it, and the app refuses Write and Edit in <proj>/.claude/. The draft folder
+# is <proj>/.claude/worktrees/<wt>/.claude (nothing outside a worktree). Uses the globals of main.
+draft_dir() {
+    local rest
+    [ -n "$cwd" ] || return 0
+    case "$cwd" in "$proj"/.claude/worktrees/?*) ;; *) return 0 ;; esac
+    rest="${cwd#"$proj"/.claude/worktrees/}"
+    case "$rest" in /*) return 0 ;; esac
+    printf '%s' "$proj/.claude/worktrees/${rest%%/*}/.claude"
+}
+
+# The paragraph about the drafts for the texts to the model, or nothing outside a worktree.
+draft_text() { # handoff path, detail path
+    local dd
+    dd=$(draft_dir)
+    [ -n "$dd" ] || return 0
+    printf '%s' "This session runs in a worktree: the app refuses Write and Edit in ${proj}/.claude/. Write the handoff to ${dd}/${1##*/} and the detail note to ${dd}/${2##*/} instead. A hook copies them to ${1} and ${2} and removes the drafts. To change them later, Read the file in ${proj}/.claude/ and Write the whole text to the draft path again. Do not copy them with Bash."
+}
+
+# Copy the drafts of this session to <proj>/.claude/ (cat, then remove the draft). A draft
+# older than an existing target is kept and not copied. Uses the globals of main.
+promote_drafts() {
+    local dd f target tf tt mark
+    dd=$(draft_dir)
+    [ -n "$dd" ] || return 0
+    for f in "$dd"/*-handoff-"$session".md "$dd/handoff-$session.md" \
+             "$dd"/*-handoff-"$session".detay.md "$dd/handoff-$session.detay.md"; do
+        [ -f "$f" ] || continue
+        target="$proj/.claude/${f##*/}"
+        if [ -e "$target" ]; then
+            tf=$(file_mtime "$f")
+            tt=$(file_mtime "$target")
+            case "$tf" in ''|*[!0-9]*) tf=0 ;; esac
+            case "$tt" in ''|*[!0-9]*) tt=0 ;; esac
+            if [ "$tf" -lt "$tt" ]; then
+                # Log once per draft write: the mark holds the draft's mtime.
+                mark="$STATE_DIR/$session.draftold.$(sha1_16 "$f")"
+                if [ "$(cat "$mark" 2>/dev/null)" != "$tf" ]; then
+                    log "draft older than $(clean "$target" 200), not copied"
+                    mkdir -p "$STATE_DIR" 2>/dev/null
+                    printf '%s\n' "$tf" > "$mark" 2>/dev/null
+                fi
+                continue
+            fi
+        fi
+        mkdir -p "$proj/.claude" 2>/dev/null
+        if cat "$f" > "$target" 2>/dev/null; then
+            rm -f "$f" 2>/dev/null
+            log "draft of $(clean "$session" 60) copied to $(clean "$target" 200)"
+        else
+            log "could not copy draft $(clean "$f" 200) to $(clean "$target" 200), draft kept"
+        fi
+    done
+    return 0
 }
 
 # The context window of a session in tokens, or nothing. The usage-feed mod writes it to
@@ -600,7 +665,7 @@ git_note() { # project dir, handoff path
 # The shared body of a handoff request (the threshold request and the bulk request): sets
 # BODY, with its final newline. Same text for both.
 handoff_body() { # handoff, name, title, detail, detail_rules
-    local handoff="$1" name="$2" title="$3" detail="$4" detail_rules="$5"
+    local handoff="$1" name="$2" title="$3" detail="$4" detail_rules="$5" dtext
     IFS= read -r -d '' BODY <<EOF
 Before that line, do these in this order: memory (First), the detail note, the handoff (Second).
 First, save to memory what any future session must know beyond this task: feedback or corrections the user gave in this session (what to do or avoid, and why) and durable facts or lessons found here. Update an existing memory instead of adding a duplicate. Skip what memory already holds.
@@ -611,6 +676,8 @@ If earlier *handoff*.md files of this same task exist in the same .claude folder
 From now on, every reply that ends with the CLEAR or COMPACT line updates the handoff in the same turn, before that line: at least the user's last request and where it stands, and any message drafted or sent, decision, approval, open question or new next step. The line tells the user that the handoff is current, so make that true first. A Stop hook checks this: a reply with the line whose turn did not write the handoff, or whose line gives another handoff time, is sent back once.
 After /clear, a SessionStart hook loads the file only when it can match this session exactly. Otherwise the new session gets just a list of handoff paths. This is not guaranteed. A 'Handoff yüklendi' line at the start of the new session's first reply confirms that it loaded.
 EOF
+    dtext=$(draft_text "$handoff" "$detail")
+    [ -z "$dtext" ] || BODY="${BODY}${dtext}"$'\n'
     return 0
 }
 
@@ -679,12 +746,15 @@ main() {
             || log "could not write turn start $(clean "$session" 60)"
     fi
     if [ "$ev" = "Stop" ]; then
+        # Worktree drafts first: the check must see the copied files.
+        [ -e "$pending" ] && promote_drafts
         stop_check
         return
     fi
     # A handoff written in this tool batch: give its time (sent with any other note).
     if [ "$ev" = "PostToolBatch" ] && [ -e "$pending" ]; then
         mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
+        promote_drafts
         handoff_note
     fi
 

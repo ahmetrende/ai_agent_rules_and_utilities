@@ -69,8 +69,8 @@ MIN_CLAUDE_VERSION="2.1.308"
 MIN_ONFAILURE_VERSION="2.1.295"
 
 # Expected number of passed tests in each run.
-EXPECT_A=588           # tests/run-tests.sh, normal PATH
-EXPECT_A_FALLBACK=525  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
+EXPECT_A=609           # tests/run-tests.sh, normal PATH
+EXPECT_A_FALLBACK=546  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
 EXPECT_B=397           # tests/run-ul-tests.sh, normal PATH
 EXPECT_B_FALLBACK=388  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3

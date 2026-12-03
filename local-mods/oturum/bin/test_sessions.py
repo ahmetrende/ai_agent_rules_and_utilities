@@ -14,6 +14,9 @@ import sessions  # noqa: E402
 SCRIPT = os.path.join(HERE, "sessions.py")
 # 2023-11-14 22:13:20 UTC is 2023-11-15 01:13 in Turkey.
 OLD_EPOCH = 1700000000
+# A window wide enough for the fixed record dates of the scan tests (2026-11-28). The window
+# counts the last record, so a 3-day window drops those records a few days later.
+FIXED_DATE_DAYS = 36500
 
 
 def write(path, text, mtime=None):
@@ -96,7 +99,7 @@ class ScanTests(Base):
         )
         self.session_file("s2", {"cwd": "/y"})
         self.session_file("s3", {"cwd": "/z", "timestamp": "not a time"})
-        by_id = {s["sessionId"]: s for s in sessions.collect_local(3)["sessions"]}
+        by_id = {s["sessionId"]: s for s in sessions.collect_local(FIXED_DATE_DAYS)["sessions"]}
         # 2026-11-28 21:57:19 UTC.
         self.assertEqual(by_id["s1"]["firstActivity"], 1795903039)
         self.assertIsNone(by_id["s2"]["firstActivity"])
@@ -134,7 +137,7 @@ class ScanTests(Base):
             {"type": "user", "timestamp": "2026-11-28T22:00:00.000Z"},
             {"type": "cost-state", "totalCostUSD": 1},
         )
-        item = sessions.collect_local(3)["sessions"][0]
+        item = sessions.collect_local(FIXED_DATE_DAYS)["sessions"][0]
         # 2026-11-28 22:00:00 UTC; the file time is now.
         self.assertEqual(item["lastRecord"], 1795903200)
         self.assertGreater(item["lastActivity"], item["lastRecord"])

@@ -1285,6 +1285,67 @@ new_env; HF=$(mk_handoff "$ID_A" 30); mk_marker "$ID_A" 120
 ld_run startup
 t_no "loader list: no detail note: nothing shown" "$(ctx_of)" "detail note:"
 
+# =====================================================================
+# Worktree drafts (2026-12-03): cwd under <proj>/.claude/worktrees/<wt>, where the app
+# refuses Write and Edit in <proj>/.claude/. The model writes drafts, a hook copies them.
+CUR="worktree-drafts"
+wt_json() { # event [reply text for Stop]
+    jq -n -c --arg t "$TR" --arg s "$SID" --arg c "$P/.claude/worktrees/wt1/sub" --arg e "$1" --arg m "${2:-}" \
+        '{hook_event_name:$e, session_id:$s, transcript_path:$t, cwd:$c, prompt:"x"}
+         + (if $e == "Stop" then {stop_hook_active:false, last_assistant_message:$m} else {} end)'
+}
+wt_run() { run context-pressure.sh "$(wt_json "$@")" CLAUDE_PROJECT_DIR="$P"; }
+
+# The threshold request names the drafts inside a worktree, and not outside of it.
+new_env; mk_tr 350000; wt_run UserPromptSubmit
+M=$(msg_of); WD="$P/.claude/worktrees/wt1/.claude"; HF="$P/.claude/${PNAME}-handoff-${SID}.md"; DT="${HF%.md}.detay.md"
+t_has "worktree request: says so" "$M" "This session runs in a worktree"
+t_has "worktree request: handoff draft path" "$M" "Write the handoff to ${WD}/${PNAME}-handoff-${SID}.md"
+t_has "worktree request: detail draft path" "$M" "the detail note to ${WD}/${PNAME}-handoff-${SID}.detay.md"
+t_has "worktree request: the real paths" "$M" "A hook copies them to ${HF} and ${DT}"
+new_env; mk_tr 350000; run context-pressure.sh "$(cp_json)" CLAUDE_PROJECT_DIR="$P"
+t_no "no worktree: no draft text" "$(msg_of)" "runs in a worktree"
+
+# PostToolBatch: both drafts are copied, the drafts are removed, the note names the real path.
+new_env; mk_tr 350000; wt_run UserPromptSubmit
+WD="$P/.claude/worktrees/wt1/.claude"; HF="$P/.claude/${PNAME}-handoff-${SID}.md"; DT="${HF%.md}.detay.md"
+mkdir -p "$WD"; printf '# t\nDRAFT-BODY\n' > "$WD/${PNAME}-handoff-${SID}.md"; mk_detail "$WD/${PNAME}-handoff-${SID}.md" >/dev/null
+wt_run PostToolBatch
+t_true "worktree batch: handoff copied" test -f "$HF"
+t_true "worktree batch: detail note copied" test -f "$DT"
+t_false "worktree batch: handoff draft removed" test -e "$WD/${PNAME}-handoff-${SID}.md"
+t_false "worktree batch: detail draft removed" test -e "$WD/${PNAME}-handoff-${SID}.detay.md"
+t_has "worktree batch: the note names the real path" "$(msg_of)" "Handoff time: $HF was last written at"
+t_no "worktree batch: copied detail note is complete" "$(msg_of)" "missing sections"
+
+# Stop: a draft written in this turn is copied first, so the reply is not sent back.
+new_env; mk_tr 350000; wt_run UserPromptSubmit
+WD="$P/.claude/worktrees/wt1/.claude"; HF="$P/.claude/${PNAME}-handoff-${SID}.md"
+mkdir -p "$WD"; printf '# t\nDRAFT-BODY\n' > "$WD/${PNAME}-handoff-${SID}.md"; mk_detail "$WD/${PNAME}-handoff-${SID}.md" >/dev/null
+turn_at 60
+wt_run Stop "$CLEARLINE"
+t_true "worktree stop: draft copied" test -f "$HF"
+t_false "worktree stop: draft removed" test -e "$WD/${PNAME}-handoff-${SID}.md"
+t_no "worktree stop: not sent back as older than this turn" "$(reason_of)" "Handoff check (context-pressure hook)"
+
+# A draft older than an existing target is not copied and stays. The log says so once.
+new_env; mk_tr 350000; wt_run UserPromptSubmit
+WD="$P/.claude/worktrees/wt1/.claude"; HF=$(mk_handoff "$SID")
+mkdir -p "$WD"; printf '# t\nDRAFT-CONTENT\n' > "$WD/${PNAME}-handoff-${SID}.md"; set_mtime "$WD/${PNAME}-handoff-${SID}.md" $(( $(now) - 100 ))
+wt_run PostToolBatch; wt_run PostToolBatch
+t_true "older draft: kept" test -f "$WD/${PNAME}-handoff-${SID}.md"
+t_no "older draft: target unchanged" "$(cat "$HF")" "DRAFT-CONTENT"
+t_has "older draft: logged" "$(cat "$LOGF")" "draft older than $HF, not copied"
+t_eq "older draft: logged once" "$(grep -c 'draft older than' "$LOGF")" "1"
+
+# Stop in a worktree without a draft: the reason carries the draft text.
+new_env; mk_tr 350000; wt_run UserPromptSubmit; turn_at 60
+WD="$P/.claude/worktrees/wt1/.claude"
+wt_run Stop "$CLEARLINE"
+t_eq "worktree stop without draft: block" "$(dec_of)" "block"
+t_has "worktree stop without draft: draft text" "$(reason_of)" "This session runs in a worktree"
+t_has "worktree stop without draft: draft path" "$(reason_of)" "Write the handoff to ${WD}/${PNAME}-handoff-${SID}.md"
+
 # The lint of the dump script (it is not a hook, so the hook lint does not cover it).
 CUR="dump-script"
 DP="$HOOKS/handoff-dump.py"
