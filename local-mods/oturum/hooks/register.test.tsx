@@ -675,6 +675,31 @@ test('an offline peer never gets a check box and "Tümünü seç" leaves it out'
   await ui.unmount()
 })
 
+test('a peer without a session shows its type and ref, and busy says meşgul', async ($, on) => {
+  bulkWorld(on, {
+    listing: 'x',
+    sections: [
+      {
+        kind: 'peers',
+        total: 3,
+        rows: [
+          { name: 'dba-e2', ref: 'e2', type: 'remote_control', status: 'busy' },
+          { name: 'Bot işi', type: 'sdk', status: 'idle' },
+          { name: 'Türsüz', status: 'idle' },
+        ],
+      },
+    ],
+  })
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref e2 · son hareket bilinmiyor · meşgul$/ })).toBeDefined()
+  // An unknown type is shown as it is. A row without a ref has no ref part.
+  expect(await ui.find({ type: 'Text', text: /^tür sdk · son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  // No type: the section kind is shown.
+  expect(await ui.find({ type: 'Text', text: /^tür peers · son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a closed session has no box and says kapalı', async ($, on) => {
   bulkWorld(on, { listing: '', sections: [] })
   const ui = await openBulk($, on)
@@ -724,7 +749,8 @@ test('a live peer without a session is a row with an unknown last activity', asy
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
-  expect(await ui.find({ type: 'Text', text: /^son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  // No type on the row: the section kind names it.
+  expect(await ui.find({ type: 'Text', text: /^tür yerel · ref p1 · son hareket bilinmiyor · boşta$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'pick:Yalnız peer [p1]' })).toBeDefined()
   // Machine and account filters hide it: its machine and account are unknown.
   await ui.select({ key: 'machine', value: 'mac' })

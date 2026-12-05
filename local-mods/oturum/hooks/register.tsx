@@ -477,6 +477,7 @@ const refresh = async ($: EngineInterface): Promise<string> => {
 }
 
 type ListAgentsRows = { name?: string; ref?: string; type?: string; status?: string }[]
+type ListAgentsSection = { kind?: string; rows?: ListAgentsRows }
 
 // The pane reads ListAgents once more this long after each refresh. On 2026-11-30 the first read
 // of a refresh left out the Remote Control sessions of an SSH machine (or gave them offline) and
@@ -495,7 +496,7 @@ const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => 
     at = await $.clock.now()
     const res = (await $.tool.call({ tool: 'ListAgents' })) as unknown as {
       deny?: string
-      result?: { sections?: { rows?: ListAgentsRows }[] }
+      result?: { sections?: ListAgentsSection[] }
     }
     if (res.deny !== undefined) {
       result = { at, error: `Oturum listesi alınamadı: ${String(res.deny).slice(0, 120)}`, rows: [] }
@@ -509,7 +510,7 @@ const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => 
           const key = r.ref ? `${r.name} [${r.ref}]` : r.name
           if (seen.has(key)) continue
           seen.add(key)
-          const row = { key, name: r.name, ref: r.ref, status: r.status, type: r.type }
+          const row = { key, name: r.name, ref: r.ref, status: r.status, type: r.type, section: section.kind }
           if (r.status === 'offline') offline.push(row)
           else rows.push(row)
         }
@@ -605,7 +606,15 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
   }
 }
 
-const STATUS_TR: Record<string, string> = { idle: 'boşta', running: 'çalışıyor' }
+const STATUS_TR: Record<string, string> = { idle: 'boşta', running: 'çalışıyor', busy: 'meşgul' }
+
+// The kind of a live peer that has no session: its ListAgents type, else its section kind. An
+// unknown value is shown as it is, so a peer like "dba-e2" (2026-12-05) can be traced.
+const TYPE_TR: Record<string, string> = { remote_control: 'Remote Control', local: 'yerel' }
+const peerKindOf = (peer: OturumPeer): string => {
+  const kind = peer.type ?? peer.section
+  return kind ? `tür ${TYPE_TR[kind] ?? kind}` : 'tür bilinmiyor'
+}
 
 // Reads the Desktop app's session list (include_archived) into the archived atom. A key
 // "<title>\n<cwd>" is kept only when every session with that title and folder is archived.
@@ -777,7 +786,7 @@ export const register: Register = on => {
       const head = `${i + 1}. ${r.title}`
       const caption = s
         ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}`
-        : `son hareket bilinmiyor · ${durum}`
+        : `${peer ? `${peerKindOf(peer)} · ${peer.ref ? `ref ${peer.ref} · ` : ''}` : ''}son hareket bilinmiyor · ${durum}`
       return [
         // A blank line between cards, no separator line (easier on the eyes).
         ...(i > 0 ? [<Text>{' '}</Text>] : []),

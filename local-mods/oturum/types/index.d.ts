@@ -75,7 +75,8 @@ export type OturumData = {
 
 // A live Claude session the engine can message (ListAgents). key is the SendMessage spelling:
 // "name [ref]", or the bare name when there is no ref.
-export type OturumPeer = { key: string; name: string; ref?: string; status: string; type?: string }
+// section is the kind of the ListAgents section the peer was listed in (older data has none).
+export type OturumPeer = { key: string; name: string; ref?: string; status: string; type?: string; section?: string }
 
 // The last ListAgents answer. at is epoch milliseconds. error is set when the call failed.
 export type OturumPeers = {
