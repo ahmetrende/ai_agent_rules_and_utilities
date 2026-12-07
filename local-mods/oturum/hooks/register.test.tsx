@@ -181,6 +181,59 @@ const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(out
 const headings = async (ui: { findAll: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Text', text: /^\d+\. / })).map(f => f.text?.replace(/^\d+\. /, ''))
 
+// 2026-11-22 11:22 UTC is 14:22 in Turkey.
+const HIT_AT = Date.parse('2026-11-22T11:22:00Z') / 1000
+
+const SEARCH_OUTPUT = {
+  generated: ACTIVE,
+  query: 'kart akışı',
+  words: ['kart', 'akişi'],
+  elapsedMs: 9800,
+  more: false,
+  results: [
+    {
+      kind: 'session',
+      machine: 'mac',
+      sessionId: 'aaaaaaaa-1111',
+      title: 'Kart akışı',
+      folder: '/w/cards',
+      orgId: 'org-w',
+      account: 'work',
+      lastMatch: HIT_AT,
+      matches: 5,
+      sources: ['transcript', 'not'],
+      excerpt: '… kart akışı kararı …',
+      handoff: { path: '/w/cards/.claude/k-handoff-aaaaaaaa-1111.md', prompt: 'PROMPT A' },
+    },
+    {
+      kind: 'memory',
+      machine: 'ubuntu',
+      title: 'kart-notu',
+      path: '/h/.claude/projects/-w/memory/kart.md',
+      folder: null,
+      orgId: null,
+      account: null,
+      lastMatch: HIT_AT - 3600,
+      matches: 1,
+      sources: ['memory'],
+      excerpt: 'kart akışı memory satırı',
+      handoff: null,
+    },
+  ],
+  machines: [
+    { name: 'mac', ok: true, error: null, count: 1, unreadable: 2 },
+    { name: 'far', ok: false, error: 'sessions.py eski, --search yok. Kurulumu güncelle.', count: 0, unreadable: 0 },
+  ],
+  notes: [],
+  text: 'ARAMA METNİ',
+}
+
+const MEMORY_KEY = 'ubuntu:/h/.claude/projects/-w/memory/kart.md'
+
+// The titles of the search cards ("1) Title"), in the order drawn.
+const hitTitles = async (ui: { findAll: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
+  (await ui.findAll({ type: 'Text', text: /^\d+\) / })).map(f => f.text)
+
 test('the command registers on session.start', async ($, on) => {
   const w = world(on, [ok(OUTPUT)])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -1245,4 +1298,130 @@ test('the copy button also copies a picked closed Desktop session', async ($, on
   expect(w.copied[0]!.text).toContain('Oturum ismi: Kart akışı')
   expect(w.copied[0]!.text).toContain('Prompt: Zeta devam promptu.')
   await ui.unmount()
+})
+
+test('the search box runs the content search and draws the result cards', async ($, on) => {
+  const w = world(on, [ok(OUTPUT), ok(SEARCH_OUTPUT)])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Input', key: 'search' })).toBeDefined()
+
+  await ui.input({ key: 'search', text: '  kart akışı ' })
+  await ui.redraw()
+
+  expect(w.runs.length).toBe(2)
+  expect(w.runs[1]!.argv.slice(2)).toEqual(['--all', '--search=kart akışı', '--json'])
+  expect(w.runs[1]!.timeoutMs).toBe(150000)
+  expect(await ui.find({ type: 'Text', text: /^Arama "kart akışı": 2 sonuç · 9,8 sn$/ })).toBeDefined()
+  expect(await hitTitles(ui)).toEqual(['1) Kart akışı', '2) kart-notu'])
+  expect(
+    await ui.find({ type: 'Text', text: /^mac · work · son eşleşme 2026-11-22 14:22 TR · 5 eşleşme · transcript, not$/ }),
+  ).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^ubuntu · son eşleşme 2026-11-22 13:22 TR · 1 eşleşme · memory$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^… kart akışı kararı …$/ })).toBeDefined()
+  expect(
+    await ui.find({ type: 'Text', text: /^Hata: far: sessions\.py eski, --search yok\. Kurulumu güncelle\.$/ }),
+  ).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^okunamayan 2 dosya$/ })).toBeDefined()
+  // The session list under the search is still drawn.
+  expect((await headings(ui)).length).toBeGreaterThan(0)
+})
+
+test('the result cards copy the prompt, the folder and the memory path', async ($, on) => {
+  const w = world(on, [ok(OUTPUT), ok(SEARCH_OUTPUT)])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'search', text: 'kart akışı' })
+  await ui.redraw()
+
+  expect(await ui.find({ type: 'Button', key: 'hit:path:mac:aaaaaaaa-1111' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: `hit:prompt:${MEMORY_KEY}` })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: `hit:folder:${MEMORY_KEY}` })).toBeUndefined()
+  await ui.press({ key: 'hit:prompt:mac:aaaaaaaa-1111' })
+  await ui.press({ key: 'hit:folder:mac:aaaaaaaa-1111' })
+  await ui.press({ key: `hit:path:${MEMORY_KEY}` })
+  expect(w.copied.map(c => c.text)).toEqual(['PROMPT A', '/w/cards', '/h/.claude/projects/-w/memory/kart.md'])
+  expect(w.toasts).toEqual(['Prompt kopyalandı', 'Klasör kopyalandı', 'Yol kopyalandı'])
+})
+
+test('"Aramayı kapat" hides the search section and keeps the box', async ($, on) => {
+  world(on, [ok(OUTPUT), ok(SEARCH_OUTPUT)])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'search', text: 'kart akışı' })
+  await ui.redraw()
+
+  await ui.press({ key: 'search:close' })
+  await ui.redraw()
+  expect(await ui.findAll({ type: 'Text', text: /^Arama "/ })).toHaveLength(0)
+  expect(await hitTitles(ui)).toEqual([])
+  expect(await ui.find({ type: 'Input', key: 'search' })).toBeDefined()
+})
+
+test('/oturum ara runs only the search, opens the pane and answers the text', async ($, on) => {
+  const w = world(on, [ok(SEARCH_OUTPUT)])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const result = await $.command.run({ ...RUN, args: 'ara kart akışı' })
+
+  expect(w.runs.length).toBe(1)
+  expect(w.runs[0]!.argv.slice(2)).toEqual(['--all', '--search=kart akışı', '--json'])
+  expect(w.opened).toEqual([{ id: 'oturum', title: 'Oturumlar' }])
+  expect(result.text).toBe('ARAMA METNİ')
+  // No session data yet: the pane still shows the search.
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Henüz veri yok/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Arama "kart akışı": 2 sonuç/ })).toBeDefined()
+  expect(await hitTitles(ui)).toEqual(['1) Kart akışı', '2) kart-notu'])
+})
+
+test('an empty query runs nothing and a failed run shows its error', async ($, on) => {
+  const w = world(on, [() => ({ exitCode: 1, stdout: '', stderr: 'Traceback\nboom' })])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const empty = await $.command.run({ ...RUN, args: 'ara  ' })
+  expect(empty.text).toBe('Sorgu boş: en az 2 harfli bir sözcük yaz.')
+  expect(w.runs.length).toBe(0)
+
+  const broken = await $.command.run({ ...RUN, args: 'ara kart' })
+  expect(broken.text).toBe('Arama yapılamadı: python3 çıkış kodu 1: Traceback')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Hata: python3 çıkış kodu 1: Traceback$/ })).toBeDefined()
+})
+
+test('an older search that ends late does not replace the newer one', async ($, on) => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (release = resolve))
+  mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.log', () => ({ value: undefined }))
+  const first = SEARCH_OUTPUT.results[0]!
+  const older = { ...SEARCH_OUTPUT, query: 'eski', results: [{ ...first, title: 'Eski sonuç' }] }
+  const newer = { ...SEARCH_OUTPUT, query: 'yeni', results: [{ ...first, title: 'Yeni sonuç' }] }
+  on('process.run', async (_, e) => {
+    const isOld = e.argv.includes('--search=eski')
+    if (isOld) await gate
+    return {
+      value: {
+        exitCode: 0,
+        stdout: JSON.stringify(isOld ? older : newer),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const oldRun = $.command.run({ ...RUN, args: 'ara eski' })
+  const newRun = $.command.run({ ...RUN, args: 'ara yeni' })
+  release()
+  await Promise.all([oldRun, newRun])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await hitTitles(ui)).toEqual(['1) Yeni sonuç'])
 })

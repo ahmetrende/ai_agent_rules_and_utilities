@@ -100,6 +100,45 @@ export type OturumArchived = { at: number; error?: string; keys: string[]; deskt
 // epoch seconds of its last activity. A closed row of the pane is matched to one of these.
 export type OturumDesktop = { id: string; title: string; cwd: string; last: number }
 
+export type OturumHit = {
+  kind: 'session' | 'memory'
+  machine: string
+  sessionId?: string
+  title: string | null
+  folder?: string | null
+  path?: string
+  cwd?: string | null
+  orgId?: string | null
+  account?: string | null
+  lastMatch: number | null
+  matches: number
+  sources: string[]
+  excerpt: string | null
+  handoff?: { path: string; prompt: string } | null
+  cwdExists?: boolean
+}
+
+export type OturumSearchMachine = {
+  name: string
+  host?: string | null
+  ok: boolean
+  error: string | null
+  count?: number
+  unreadable?: number
+}
+
+export type OturumSearch = {
+  at: number
+  query: string
+  running?: boolean
+  error?: string
+  elapsedMs?: number
+  more?: boolean
+  results: OturumHit[]
+  machines: OturumSearchMachine[]
+  text?: string
+}
+
 declare module 'claude-code' {
   interface PluginState {
     oturum: {
@@ -119,6 +158,7 @@ declare module 'claude-code' {
       showArchived: Shaped<boolean>
       // The toggle that shows the closed transcripts that went on after /clear.
       showCleared: Shaped<boolean>
+      search: Shaped<OturumSearch | null>
     }
   }
 }

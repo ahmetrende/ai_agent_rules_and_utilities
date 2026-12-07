@@ -6,8 +6,10 @@ import type {
   OturumData,
   OturumDesktop,
   OturumHandoff,
+  OturumHit,
   OturumPeer,
   OturumPeers,
+  OturumSearch,
   OturumSent,
   OturumSession,
   OturumUsage,
@@ -48,6 +50,9 @@ const SORT_OPTIONS = [
 const DAY_OPTIONS = [3, 7, 14, 30]
 const DEFAULT_DAYS = 7
 const DAYS_SELECT = DAY_OPTIONS.map(n => ({ value: String(n), label: `Son ${n} gün` }))
+// The content search reads every transcript of every machine: 7-10 s on a Mac (2026-12-07).
+const SEARCH_TIMEOUT_MS = 150_000
+const EMPTY_QUERY = 'Sorgu boş: en az 2 harfli bir sözcük yaz.'
 
 // The last refresh. Change the shape tag when OturumData changes: state outlives a reload.
 const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData | null, {
@@ -80,6 +85,10 @@ const showCleared = atom({ plugin: 'oturum', key: 'showCleared' } as const, fals
 })
 const sent = atom({ plugin: 'oturum', key: 'sent' } as const, {} as Record<string, OturumSent>, {
   shape: 'oturum-sent-1',
+})
+// The last content search. Change the shape tag when OturumSearch changes.
+const search = atom({ plugin: 'oturum', key: 'search' } as const, null as OturumSearch | null, {
+  shape: 'oturum-search-1',
 })
 
 const two = (n: number) => String(n).padStart(2, '0')
@@ -476,6 +485,96 @@ const refresh = async ($: EngineInterface): Promise<string> => {
   return commandText(result)
 }
 
+const searchFailed = (at: number, query: string, error: string): OturumSearch => ({
+  at,
+  query,
+  error,
+  results: [],
+  machines: [],
+})
+
+const parseSearch = (at: number, query: string, stdout: string): OturumSearch => {
+  let raw: unknown
+  try {
+    raw = JSON.parse(stdout)
+  } catch {
+    return searchFailed(at, query, 'sessions.py çıktısı JSON değil')
+  }
+  const obj = raw as Partial<OturumSearch> | null
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.results)) {
+    return searchFailed(at, query, 'sessions.py çıktısında results yok')
+  }
+  return {
+    at,
+    query,
+    error: typeof obj.error === 'string' ? obj.error : undefined,
+    elapsedMs: typeof obj.elapsedMs === 'number' ? obj.elapsedMs : undefined,
+    more: obj.more === true,
+    results: obj.results,
+    machines: Array.isArray(obj.machines) ? obj.machines : [],
+    text: typeof obj.text === 'string' ? obj.text : undefined,
+  }
+}
+
+const searchText = (s: OturumSearch): string =>
+  s.text ?? (s.error ? `Arama yapılamadı: ${s.error}` : 'Arama yapılamadı: sessions.py çıktısında text yok')
+
+// Runs the content search on every machine and keeps the result in $.state. The result is
+// written only while the state still holds this search: a newer search or "Aramayı kapat"
+// wins. The query goes as --search=<query>, so a query that starts with "-" is not an option.
+// It never throws.
+const runSearch = async ($: EngineInterface, input: string): Promise<string> => {
+  const query = input.trim()
+  let at = 0
+  try {
+    at = await $.clock.now()
+  } catch {
+    at = 0
+  }
+  if (!query) {
+    await update($, search, () => searchFailed(at, '', EMPTY_QUERY))
+    return EMPTY_QUERY
+  }
+  await update($, search, () => ({ at, query, running: true, results: [], machines: [] }))
+  let result: OturumSearch
+  try {
+    const script = `${$.plugin.root}/bin/sessions.py`
+    const run = await $.process.run(['python3', script, '--all', `--search=${query}`, '--json'], {
+      timeoutMs: SEARCH_TIMEOUT_MS,
+    })
+    result =
+      run.exitCode === 0
+        ? parseSearch(at, query, run.stdout)
+        : searchFailed(at, query, `python3 çıkış kodu ${run.exitCode}: ${firstLine(run.stderr)}`)
+  } catch (err) {
+    result = searchFailed(at, query, String(err).slice(0, 200))
+  }
+  try {
+    await update($, search, cur => (cur && cur.at === at && cur.query === query ? result : cur))
+  } catch (err) {
+    $.ui.log(`oturum: search not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
+  return searchText(result)
+}
+
+const hitKey = (h: OturumHit): string => `${h.machine}:${h.kind === 'memory' ? (h.path ?? '') : (h.sessionId ?? '')}`
+
+const hitCaption = (h: OturumHit): string =>
+  [
+    h.machine,
+    ...(h.kind === 'session' ? [h.account || NO_ACCOUNT_LABEL] : []),
+    h.lastMatch ? `son eşleşme ${trTime(h.lastMatch)} TR` : 'zaman bilinmiyor',
+    `${h.matches} eşleşme`,
+    h.sources.join(', '),
+  ].join(' · ')
+
+const searchHead = (s: OturumSearch): string => {
+  const n = s.results.length
+  const count = s.more ? `${n}+ sonuç, ilk ${n} gösteriliyor` : `${n} sonuç`
+  const secs = typeof s.elapsedMs === 'number' ? ` · ${(s.elapsedMs / 1000).toFixed(1).replace('.', ',')} sn` : ''
+  return `Arama "${s.query}": ${count}${secs}`
+}
+
 type ListAgentsRows = { name?: string; ref?: string; type?: string; status?: string }[]
 type ListAgentsSection = { kind?: string; rows?: ListAgentsRows }
 
@@ -713,7 +812,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'oturum',
-        description: 'Claude oturumları ve son devir notları (yerel ve SSH)',
+        description: 'Claude oturumları, son devir notları ve içerik araması (yerel ve SSH)',
       })
     } catch (err) {
       $.ui.log(`oturum: command not registered: ${String(err).slice(0, 200)}`, { to: 'debug' })
@@ -721,8 +820,9 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'oturum' }, async $ => {
-    const text = await refreshAll($)
+  on('command.run', { command: 'oturum' }, async ($, e) => {
+    const asked = /^ara(?:\s+([\s\S]*))?$/.exec(String(e.args ?? '').trim())
+    const text = asked ? await runSearch($, asked[1] ?? '') : await refreshAll($)
     try {
       await $.ui.open({ id: PANE, title: TITLE })
     } catch (err) {
@@ -734,14 +834,73 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input, Select } = $.ui.resolve(e)
     const d = await read($, data)
+    const sr = (await read($, search)) ?? null
+
+    const searchBox = (
+      <Input
+        key="search"
+        value={sr?.query ?? ''}
+        placeholder="İçerikte ara: notlar, memory, transcript (bütün makineler)"
+        onSubmit={v => runSearch($, v).then(() => undefined)}
+      />
+    )
+    const hitCard = (hit: OturumHit, i: number) => {
+      const id = hitKey(hit)
+      const handoff = hit.handoff
+      const folder = hit.folder
+      const path = hit.path
+      return [
+        <Text bold>{`${i + 1}) ${hit.title || (hit.sessionId ?? '').slice(0, 8) || 'adsız'}`}</Text>,
+        <Text dimColor size="caption">{hitCaption(hit)}</Text>,
+        ...(hit.excerpt ? [<Text>{hit.excerpt}</Text>] : []),
+        <Box flexDirection="row" gap={1}>
+          {!!handoff && (
+            <Button key={`hit:prompt:${id}`} onPress={press => copy($, handoff.prompt, press.surface, 'Prompt')}>
+              Prompt'u kopyala
+            </Button>
+          )}
+          {!!folder && (
+            <Button key={`hit:folder:${id}`} onPress={press => copy($, folder, press.surface, 'Klasör')}>
+              Klasörü kopyala
+            </Button>
+          )}
+          {hit.kind === 'memory' && !!path && (
+            <Button key={`hit:path:${id}`} onPress={press => copy($, path, press.surface, 'Yol')}>
+              Yolu kopyala
+            </Button>
+          )}
+        </Box>,
+      ]
+    }
+    const unreadable = (sr?.machines ?? []).reduce((n, m) => n + (m.unreadable ?? 0), 0)
+    const searchPart = !sr
+      ? []
+      : sr.running
+        ? [<Text dimColor>{`Aranıyor: ${sr.query}…`}</Text>]
+        : [
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Text bold>{searchHead(sr)}</Text>
+              <Button key="search:close" onPress={() => update($, search, () => null).then(() => undefined)}>
+                Aramayı kapat
+              </Button>
+            </Box>,
+            ...(sr.error ? [<Text>{`Hata: ${sr.error}`}</Text>] : []),
+            ...sr.results.flatMap(hitCard),
+            ...sr.machines
+              .filter(m => !m.ok)
+              .map(m => <Text>{`Hata: ${m.name}: ${m.error ?? 'bilinmiyor'}`}</Text>),
+            ...(unreadable > 0 ? [<Text dimColor size="caption">{`okunamayan ${unreadable} dosya`}</Text>] : []),
+          ]
 
     if (!d) {
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" gap={1}>
           <Button key="refresh" variant="primary" onPress={() => refreshAll($).then(() => undefined)}>
             Yenile
           </Button>
           <Text dimColor>Henüz veri yok. Yenile'ye bas veya /oturum çalıştır.</Text>
+          {searchBox}
+          {searchPart}
         </Box>
       )
     }
@@ -902,6 +1061,8 @@ export const register: Register = on => {
           placeholder="Ara: oturum adı, yol veya hesap"
           onSubmit={v => update($, query, () => v).then(() => undefined)}
         />
+        {searchBox}
+        {searchPart}
         <Box flexDirection="row" gap={1} flexWrap="wrap">
           <Select
             key="days"
