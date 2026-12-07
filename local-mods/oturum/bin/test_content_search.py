@@ -84,7 +84,10 @@ class RecordTests(unittest.TestCase):
             {"type": "text", "text": "Tamam"},
             {"type": "tool_use", "name": "Bash", "input": {"command": "ls şema"}},
         )
-        self.assertEqual(cs.record_texts(record), ["Tamam", '{"command": "ls şema"}'])
+        self.assertEqual(cs.record_texts(record), ["Tamam", "ls şema"])
+        nested = answer({"type": "tool_use", "name": "Edit", "input": {
+            "file_path": "/a.py", "edits": [{"old": "x\ny", "n": 2}], "flag": True}})
+        self.assertEqual(cs.record_texts(nested), ["/a.py x\ny"])
         self.assertEqual(cs.record_time(say("x", "2026-12-01T10:00:00.123Z")), calendar.timegm((2026, 12, 1, 10, 0, 0)))
         self.assertIsNone(cs.record_time({"timestamp": "dün"}))
 

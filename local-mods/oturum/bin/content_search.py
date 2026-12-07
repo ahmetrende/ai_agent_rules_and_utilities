@@ -76,9 +76,21 @@ def word_regex(word):
     return re.compile(b"".join(parts))
 
 
+def _strings(value):
+    """The string values in a tool input, in order. Keys, numbers and booleans are left out:
+    a search for "command" must not match every Bash call."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
 def record_texts(record):
     """The texts of one transcript record that the search reads: what the user typed, the
-    assistant's text and the input of its tool calls. Tool results, thinking, attachments,
+    assistant's text and the string values of its tool call inputs. Tool results, thinking, attachments,
     meta records and command output are not read."""
     if not isinstance(record, dict) or record.get("isMeta"):
         return []
@@ -101,7 +113,9 @@ def record_texts(record):
                     continue
                 texts.append(block["text"])
             elif kind == "assistant" and block.get("type") == "tool_use":
-                texts.append(json.dumps(block.get("input"), ensure_ascii=False))
+                values = _strings(block.get("input"))
+                if values:
+                    texts.append(" ".join(values))
     return texts
 
 
