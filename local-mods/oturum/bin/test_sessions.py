@@ -1,5 +1,7 @@
+import calendar
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -10,6 +12,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import sessions  # noqa: E402
+import content_search  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "sessions.py")
 # 2023-11-14 22:13:20 UTC is 2023-11-15 01:13 in Turkey.
@@ -29,6 +32,14 @@ def write(path, text, mtime=None):
 
 def transcript(*records):
     return "\n".join(json.dumps(r) for r in records) + "\n"
+
+
+def utf8_transcript(*records):
+    return "\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n"
+
+
+def say(text, ts):
+    return {"type": "user", "timestamp": ts, "message": {"role": "user", "content": text}}
 
 
 class Base(unittest.TestCase):
@@ -553,6 +564,113 @@ class CliTests(Base):
 
 
 
+class SearchTests(Base):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ, {"HOME": self.work})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def chat(self, sid, *records, project="-p"):
+        path = os.path.join(self.cfg, "projects", project, sid + ".jsonl")
+        write(path, utf8_transcript(*records))
+        return path
+
+    def search(self, query):
+        return sessions.search_local(content_search.parse_query(query), workers=1)
+
+    def test_transcript_note_and_detail_make_one_row(self):
+        cwd = os.path.join(self.work, "proj")
+        self.chat("s1", {"cwd": cwd, "type": "custom-title", "customTitle": "Kartlar"},
+                  say("kart akışı kararı", "2026-12-01T10:00:00Z"))
+        note = os.path.join(cwd, ".claude", "k-handoff-s1.md")
+        write(note, "# Devir\n\n- Karar: kart akışı tek kuyruk.\n", OLD_EPOCH)
+        write(note[:-3] + ".detay.md", "Kart akışı ayrıntısı\nbaşka satır\n", OLD_EPOCH)
+        result = self.search("KART akışı")
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["unreadable"], 0)
+        row = result["results"][0]
+        self.assertEqual(row["kind"], "session")
+        self.assertEqual(row["sessionId"], "s1")
+        self.assertEqual(row["title"], "Kartlar")
+        self.assertEqual(row["sources"], ["transcript", "not", "detay"])
+        self.assertEqual(row["matches"], 3)
+        self.assertEqual(row["folder"], cwd)
+        self.assertEqual(row["lastMatch"], calendar.timegm((2026, 12, 1, 10, 0, 0)))
+        self.assertEqual(row["excerpt"], "kart akışı kararı")
+        self.assertEqual(row["handoff"]["path"], note)
+        self.assertTrue(row["handoff"]["prompt"].startswith("Önceki oturumun işine devam ediyorum."))
+        self.assertTrue(row["cwdExists"])
+
+    def test_note_without_transcript_and_dumps(self):
+        old = os.path.join(self.work, "old")
+        write(os.path.join(old, ".claude", "k-handoff-s2.md"), "# Eski iş\n\nkart akışı burada\n", OLD_EPOCH)
+        dumps = os.path.join(self.cfg, "handoff-dumps")
+        write(os.path.join(dumps, "k-handoff-s2.transcript.md"), "kullanıcı: kart akışı\n", OLD_EPOCH + 60)
+        self.chat("s1", {"cwd": os.path.join(self.work, "p")}, say("başka", "2026-12-01T10:00:00Z"))
+        write(os.path.join(dumps, "k-handoff-s1.transcript.md"), "kart akışı kopyası\n")
+        rows = self.search("kart akışı")["results"]
+        self.assertEqual([r["sessionId"] for r in rows], ["s2"])
+        row = rows[0]
+        self.assertEqual(row["title"], "Eski iş")
+        self.assertEqual(row["sources"], ["not", "döküm"])
+        self.assertIsNone(row["orgId"])
+        self.assertEqual(row["folder"], old)
+        self.assertEqual(row["lastMatch"], OLD_EPOCH + 60)
+        self.assertEqual(row["excerpt"], "kullanıcı: kart akışı")
+
+    def test_bot_session_and_its_note_are_skipped(self):
+        cwd = os.path.join(self.work, "bot")
+        self.chat("b1", {"entrypoint": "sdk-py", "cwd": cwd}, say("kart akışı", "2026-12-01T10:00:00Z"))
+        write(os.path.join(cwd, ".claude", "k-handoff-b1.md"), "kart akışı\n")
+        self.assertEqual(self.search("kart akışı")["results"], [])
+
+    def test_memory_file_is_its_own_row(self):
+        path = os.path.join(self.cfg, "projects", "-p", "memory", "kart.md")
+        write(path, "---\nname: kart-notu\n---\nKart akışı tek kuyruk.\n", OLD_EPOCH)
+        row = self.search("kart akışı")["results"][0]
+        self.assertEqual(row["kind"], "memory")
+        self.assertEqual(row["path"], path)
+        self.assertEqual(row["title"], "kart-notu")
+        self.assertEqual(row["sources"], ["memory"])
+        self.assertEqual(row["lastMatch"], OLD_EPOCH)
+        self.assertNotIn("sessionId", row)
+
+    def test_newest_first_and_at_most_30(self):
+        for number in range(32):
+            self.chat("s%02d" % number, {"cwd": self.work}, say("kart akışı", "2026-11-01T10:%02d:00Z" % number))
+        result = self.search("kart")
+        self.assertEqual(result["count"], 32)
+        self.assertEqual(len(result["results"]), 30)
+        self.assertEqual(result["results"][0]["sessionId"], "s31")
+        self.assertEqual(result["results"][-1]["sessionId"], "s02")
+
+    def test_note_in_a_project_outside_home(self):
+        outside = os.path.join(self.root, "srv", "proj")
+        self.chat("s9", {"cwd": outside}, say("başka", "2026-12-01T10:00:00Z"))
+        note = os.path.join(outside, ".claude", "k-handoff-s9.md")
+        write(note, "# Sunucu\n\nkart akışı\n")
+        row = self.search("kart akışı")["results"][0]
+        self.assertEqual(row["sessionId"], "s9")
+        self.assertEqual(row["title"], "Sunucu")
+        self.assertEqual(row["sources"], ["not"])
+        self.assertEqual(row["folder"], outside)
+        self.assertEqual(row["handoff"]["path"], note)
+
+    def test_archived_copy_of_a_note_keeps_one_row_and_the_newest_prompt(self):
+        cwd = os.path.join(self.work, "proj")
+        live = os.path.join(cwd, ".claude", "k-handoff-s1.md")
+        archived = os.path.join(self.cfg, "handoff-archive", "proj", "k-handoff-s1.md")
+        write(archived, "# Devir\n\nkart akışı eski\n", OLD_EPOCH)
+        write(live, "# Devir\n\nkart akışı yeni\n", OLD_EPOCH + 100)
+        rows = self.search("kart akışı")["results"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["matches"], 2)
+        self.assertEqual(rows[0]["handoff"]["path"], live)
+        self.assertEqual(rows[0]["excerpt"], "kart akışı yeni")
+        self.assertEqual(rows[0]["folder"], cwd)
+
+
 class DropCopiesTest(unittest.TestCase):
     def test_copy_without_folder_goes_when_another_machine_owns_it(self):
         machines = [
@@ -566,6 +684,19 @@ class DropCopiesTest(unittest.TestCase):
         sessions.drop_copies(machines)
         self.assertEqual([x["sessionId"] for x in machines[0]["sessions"]], ["b", "c"])
         self.assertEqual([x["sessionId"] for x in machines[1]["sessions"]], ["a"])
+
+    def test_drop_copies_works_on_search_results(self):
+        machines = [
+            {"name": "mac", "results": [
+                {"kind": "session", "sessionId": "a", "cwdExists": False},
+                {"kind": "memory", "path": "/m.md", "cwdExists": True},
+            ]},
+            {"name": "ubuntu", "results": [{"kind": "session", "sessionId": "a", "cwdExists": True}]},
+        ]
+        sessions.drop_copies(machines, "results")
+        self.assertEqual([r.get("path") for r in machines[0]["results"]], ["/m.md"])
+        self.assertEqual(len(machines[1]["results"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

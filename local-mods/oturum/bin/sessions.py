@@ -29,6 +29,11 @@ import subprocess
 import sys
 import time
 
+try:
+    import content_search
+except ImportError:  # an install without the search module: only --search fails
+    content_search = None
+
 SCRIPT = os.path.abspath(__file__)
 # Turkey time is UTC+3 all year.
 TR_OFFSET = 10800
@@ -61,6 +66,10 @@ ACCOUNT_LINE = re.compile(r"^- ([A-Za-z0-9-]{8,64}):\s*(.+?)\s*$")
 MAX_TEXT = 15
 # A session that went on this long after its handoff was written gets a warning.
 STALE_AFTER = 600
+
+# Content search: at most this many rows in the pane, newest match first.
+SEARCH_LIMIT = 30
+SOURCE_ORDER = ("transcript", "not", "detay", "döküm", "memory")
 
 
 # ---------------------------------------------------------------- paths
@@ -510,25 +519,202 @@ def collect_all(days):
     return {"generated": local["generated"], "machines": machines_out, "notes": notes}
 
 
-def drop_copies(machines_out):
+def drop_copies(machines_out, field="sessions"):
     """Keep one row per session: the machine whose disk holds the session's folder.
 
     The Desktop app keeps the transcript of an SSH session on this machine too, so the
     same session id can come from two machines. A row whose cwd does not exist on its
-    machine goes when another machine has the same session with an existing cwd.
+    machine goes when another machine has the same session with an existing cwd. field is
+    "sessions" for the session list and "results" for the content search. Rows without a
+    session id (memory files) always stay.
     """
     owned = set()
     for machine in machines_out:
-        for item in machine.get("sessions") or []:
-            if item.get("cwdExists"):
+        for item in machine.get(field) or []:
+            if item.get("cwdExists") and item.get("sessionId"):
                 owned.add(item.get("sessionId"))
     for machine in machines_out:
-        rows = machine.get("sessions") or []
-        machine["sessions"] = [
+        rows = machine.get(field) or []
+        machine[field] = [
             item
             for item in rows
             if item.get("cwdExists", True) or item.get("sessionId") not in owned
         ]
+
+
+# ---------------------------------------------------------------- search
+
+
+def under(path, folder):
+    """True when path is folder or inside it."""
+    folder = folder.rstrip("/")
+    return path == (folder or "/") or path.startswith(folder + "/")
+
+
+def note_folder(path):
+    """The project folder of a note in <project>/.claude, else None."""
+    parent = os.path.dirname(path)
+    return os.path.dirname(parent) if os.path.basename(parent) == ".claude" else None
+
+
+def note_folders_outside(cfg, home):
+    """handoff_dirs() of each project folder that is not under home: the walk of home does not
+    see them. One transcript head per project is read: its first cwd is the start folder."""
+    dirs = []
+    for project in sorted(glob.glob(os.path.join(glob.escape(cfg), "projects", "*"))):
+        paths = sorted(glob.glob(os.path.join(glob.escape(project), "*.jsonl")))
+        cwd = content_search.first_cwd(paths[-1]) if paths else None
+        if not cwd or under(cwd, home):
+            continue
+        for folder in handoff_dirs(cwd):
+            if folder not in dirs and is_dir(folder):
+                dirs.append(folder)
+    return dirs
+
+
+def new_search_row(session_id):
+    return {
+        "kind": "session",
+        "sessionId": session_id,
+        "title": None,
+        "cwd": None,
+        "folder": None,
+        "orgId": None,
+        "lastMatch": None,
+        "matches": 0,
+        "sources": [],
+        "excerpt": None,
+        "handoff": None,
+        "cwdExists": True,
+    }
+
+
+def add_hit(row, source, hit):
+    """Add the hit of one source to a row. The newest hit gives the excerpt. The transcript
+    comes first, so on a tie a note wins over it."""
+    row["matches"] += hit["matches"]
+    if source not in row["sources"]:
+        row["sources"].append(source)
+        row["sources"].sort(key=SOURCE_ORDER.index)
+    when = hit.get("lastMatch") or 0
+    best = row["lastMatch"] or 0
+    if row["excerpt"] is None or when > best or (when == best and source != "transcript"):
+        row["excerpt"] = hit["excerpt"]
+    row["lastMatch"] = max(best, when) or None
+
+
+def search_local(words, workers=None):
+    """Search this machine: transcripts, handoff notes, dumps and memory files. Return
+    {"host", "results", "count", "unreadable"}: the newest SEARCH_LIMIT rows and the number
+    of all rows. Bot sessions and their notes are skipped. A dump is read only when its
+    session has no transcript here."""
+    cfg = config_dir()
+    home = os.path.expanduser("~")
+    transcripts = {}
+    for path in glob.glob(os.path.join(glob.escape(cfg), "projects", "*", "*.jsonl")):
+        transcripts[os.path.basename(path)[: -len(".jsonl")]] = path
+    rows = {}
+    skipped = set()
+    unreadable = 0
+
+    def take_meta(row, meta):
+        row["title"] = meta["title"]
+        row["cwd"] = meta["cwd"]
+        row["folder"] = session_folder(meta["startCwd"] or meta["cwd"])
+        row["orgId"] = meta["orgId"]
+
+    paths = sorted(transcripts.values())
+    for path, hit in zip(paths, content_search.scan_many(paths, words, workers)):
+        if not hit:
+            continue
+        if hit.get("unreadable"):
+            unreadable += 1
+            continue
+        session_id = os.path.basename(path)[: -len(".jsonl")]
+        row = rows.setdefault(session_id, new_search_row(session_id))
+        take_meta(row, hit)
+        add_hit(row, "transcript", hit)
+
+    roots = [home] if under(cfg, home) else [home, cfg]
+    notes = content_search.find_notes(roots, cfg, note_folders_outside(cfg, home))
+    newest = {}
+    for kind, path, session_id in notes:
+        if kind != "not":
+            continue
+        try:
+            written = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if session_id not in newest or written > newest[session_id][0]:
+            newest[session_id] = (written, path)
+
+    def text_hit(source, path, session_id):
+        nonlocal unreadable
+        hit = content_search.scan_text_file(path, words)
+        if not hit:
+            return
+        if hit.get("unreadable"):
+            unreadable += 1
+            return
+        if session_id not in rows:
+            meta = None
+            if session_id in transcripts:
+                meta = content_search.transcript_meta(transcripts[session_id])
+                if meta and meta["bot"]:
+                    skipped.add(session_id)
+                    return
+            row = rows.setdefault(session_id, new_search_row(session_id))
+            if meta:
+                take_meta(row, meta)
+        row = rows[session_id]
+        if row["folder"] is None:
+            row["folder"] = note_folder(path)
+        add_hit(row, source, hit)
+
+    for kind, path, session_id in notes:
+        if session_id not in skipped:
+            text_hit(kind, path, session_id)
+    for session_id, dump_paths in content_search.find_dumps(cfg).items():
+        if session_id in transcripts or session_id in skipped:
+            continue
+        for path in dump_paths:
+            text_hit("döküm", path, session_id)
+
+    for session_id, row in rows.items():
+        if session_id in newest:
+            path = newest[session_id][1]
+            row["handoff"] = {"path": path, "prompt": handoff_prompt(path)}
+            if not row["title"]:
+                try:
+                    row["title"] = parse_handoff(read_head(path))[0]
+                except OSError:
+                    pass
+        if not row["title"]:
+            row["title"] = session_id[:8]
+        row["cwdExists"] = is_dir(row["cwd"]) if row["cwd"] else True
+
+    for path in sorted(glob.glob(os.path.join(glob.escape(cfg), "projects", "*", "memory", "*.md"))):
+        hit = content_search.scan_text_file(path, words)
+        if not hit:
+            continue
+        if hit.get("unreadable"):
+            unreadable += 1
+            continue
+        rows[path] = {
+            "kind": "memory",
+            "path": path,
+            "title": content_search.memory_title(path),
+            "folder": None,
+            "orgId": None,
+            "lastMatch": hit["lastMatch"],
+            "matches": hit["matches"],
+            "sources": ["memory"],
+            "excerpt": hit["excerpt"],
+            "handoff": None,
+            "cwdExists": True,
+        }
+    ordered = sorted(rows.values(), key=lambda r: (r["lastMatch"] or 0, r["title"] or ""), reverse=True)
+    return {"host": short_host(), "results": ordered[:SEARCH_LIMIT], "count": len(ordered), "unreadable": unreadable}
 
 
 # ---------------------------------------------------------------- usage
