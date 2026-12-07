@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -158,6 +159,15 @@ class TranscriptTests(Temp):
         hit = cs.scan_transcript_file(half, ["kart"])
         self.assertEqual(hit["matches"], 1)
         self.assertEqual(hit["excerpt"], "kart bir")
+
+    def test_a_long_line_with_many_matches_is_read_once(self):
+        big = say([{"type": "tool_result", "tool_use_id": "x", "content": "kart " * 60000}])
+        path = self.file("t.jsonl", jsonl(big, say("kart sonra")))
+        started = time.monotonic()
+        hit = cs.scan_transcript_file(path, ["kart"])
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(hit["matches"], 1)
+        self.assertEqual(hit["excerpt"], "kart sonra")
 
     def test_scan_many_in_processes_keeps_the_order(self):
         paths = [

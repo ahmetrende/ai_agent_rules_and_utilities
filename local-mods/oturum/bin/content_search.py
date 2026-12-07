@@ -207,17 +207,24 @@ def _org_at(data, position):
 def _scan(data, words):
     first = word_regex(words[0])
     others = [word_regex(word) for word in words[1:]]
-    seen = set()
     count = 0
     best = None  # (time, line start, text)
-    for found in first.finditer(data):
+    pos = 0
+    while True:
+        # One search per line: after a match the search goes on after the end of its line.
+        # A long tool output with many matches is not read again for each match.
+        found = first.search(data, pos)
+        if not found:
+            break
         start = data.rfind(b"\n", 0, found.start()) + 1
-        if start in seen:
-            continue
-        seen.add(start)
         end = data.find(b"\n", found.end())
-        line = data[start:] if end < 0 else data[start:end]
-        if any(mark in line for mark in SKIP_MARKS) or not all(rx.search(line) for rx in others):
+        if end < 0:
+            end = len(data)
+        pos = end + 1
+        if any(data.find(mark, start, end) >= 0 for mark in SKIP_MARKS):
+            continue
+        line = data[start:end]
+        if not all(rx.search(line) for rx in others):
             continue
         try:
             record = json.loads(line)
