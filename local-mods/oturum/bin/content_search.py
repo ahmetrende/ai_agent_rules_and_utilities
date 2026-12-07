@@ -38,6 +38,12 @@ ENTRYPOINT = re.compile(rb'"entrypoint"\s*:\s*"([^"\\]*)"')
 # tool output is not decoded. Claude Code writes transcript JSON without spaces.
 SKIP_MARKS = (b'"tool_result"', b'"type":"attachment"', b'"type":"api-request-blob"')
 
+NOTE_DEPTH = 6
+SKIP_DIRS = frozenset({"node_modules", ".git", "Library", ".Trash", ".cache", ".npm", "worktrees"})
+NOTE_NAME = re.compile(r"handoff-([^./]+?)(\.detay)?\.md$")
+DUMP_NAME = re.compile(r"handoff-([^./]+?)\.transcript\.md$")
+MEMORY_NAME = re.compile(r"^name:\s*(.+?)\s*$", re.MULTILINE)
+
 
 def fold(text):
     """Lower case in which the four Turkish i letters are one letter: İ, I, ı and i become i."""
@@ -276,3 +282,92 @@ def scan_many(paths, words, workers=None):
         except Exception:
             pass
     return [_job(job) for job in jobs]
+
+
+def scan_text_file(path, words):
+    """Search a Markdown file line by line. A line matches when it holds every word.
+    Return None when no line matches and {"unreadable": True} when the file cannot be read.
+    lastMatch is the file time: a line has no time of its own."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+        written = int(os.stat(path).st_mtime)
+    except OSError:
+        return {"unreadable": True}
+    count = 0
+    first = None
+    for line in text.splitlines():
+        folded = fold(line)
+        if all(word in folded for word in words):
+            count += 1
+            if first is None:
+                first = line
+    if not count:
+        return None
+    return {"matches": count, "lastMatch": written, "excerpt": excerpt(first, words[0])}
+
+
+def memory_title(path):
+    """The name: line of the front matter, or the file name without .md."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            found = MEMORY_NAME.search(handle.read(4096))
+    except OSError:
+        found = None
+    if found:
+        return found.group(1)
+    name = os.path.basename(path)
+    return name[:-3] if name.endswith(".md") else name
+
+
+def find_notes(roots, cfg, extra_dirs=()):
+    """Handoff notes as [(kind, path, session id)], sorted by path. kind is "not" or "detay".
+    A note is a file named *handoff-<id>.md or *handoff-<id>.detay.md in a .claude folder or
+    anywhere under <cfg>/handoff-archive. The walk goes NOTE_DEPTH folders down from each root,
+    skips SKIP_DIRS and <cfg>/projects, <cfg>/plugins and <cfg>/handoff-dumps, does not follow
+    links and goes on after a folder it cannot read. extra_dirs are read without a walk."""
+    cfg = os.path.normpath(cfg)
+    skip = {os.path.join(cfg, name) for name in ("projects", "plugins", "handoff-dumps")}
+    archive = os.path.join(cfg, "handoff-archive")
+    found = {}
+
+    def take(folder, names):
+        for name in names:
+            match = NOTE_NAME.search(name)
+            if match:
+                path = os.path.join(folder, name)
+                found[path] = ("detay" if match.group(2) else "not", path, match.group(1))
+
+    for root in roots:
+        root = os.path.normpath(root)
+        base = root.count(os.sep)
+        for folder, dirs, names in os.walk(root):
+            depth = folder.count(os.sep) - base
+            if depth >= NOTE_DEPTH:
+                dirs[:] = []
+            else:
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and os.path.join(folder, d) not in skip]
+            if os.path.basename(folder) == ".claude" or folder == archive or folder.startswith(archive + os.sep):
+                take(folder, names)
+    for folder in extra_dirs:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        take(folder, names)
+    return sorted(found.values(), key=lambda item: item[1])
+
+
+def find_dumps(cfg):
+    """Session id -> the paths of its dumps in <cfg>/handoff-dumps."""
+    folder = os.path.join(cfg, "handoff-dumps")
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return {}
+    dumps = {}
+    for name in names:
+        match = DUMP_NAME.search(name)
+        if match:
+            dumps.setdefault(match.group(1), []).append(os.path.join(folder, name))
+    return dumps

@@ -180,5 +180,64 @@ class TranscriptTests(Temp):
         self.assertIsNone(cs.transcript_meta(os.path.join(self.root, "no.jsonl")))
 
 
+class TextFileTests(Temp):
+    def test_scan_text_file_counts_lines_with_every_word(self):
+        path = self.file("n.md", "# Devir\n- Kart akışı karar\n- kart\n- akış kart tekrar\n", 1700000000)
+        self.assertEqual(
+            cs.scan_text_file(path, cs.parse_query("kart akış")),
+            {"matches": 2, "lastMatch": 1700000000, "excerpt": "- Kart akışı karar"},
+        )
+        self.assertIsNone(cs.scan_text_file(path, ["yok"]))
+        self.assertEqual(cs.scan_text_file(os.path.join(self.root, "no.md"), ["xx"]), {"unreadable": True})
+
+    def test_memory_title(self):
+        named = self.file("m/kart.md", "---\nname: kart-notu\ndescription: x\n---\nbody\n")
+        plain = self.file("m/düz.md", "body\n")
+        self.assertEqual(cs.memory_title(named), "kart-notu")
+        self.assertEqual(cs.memory_title(plain), "düz")
+
+    def test_find_notes_walks_claude_folders(self):
+        home = os.path.join(self.root, "home")
+        cfg = os.path.join(home, ".claude")
+        keep = {
+            os.path.join(home, "p", ".claude", "k-handoff-s1.md"): "not",
+            os.path.join(home, "p", ".claude", "k-handoff-s1.detay.md"): "detay",
+            os.path.join(home, "a", "b", "c", "d", "e", ".claude", "handoff-s7.md"): "not",
+            os.path.join(cfg, "handoff-archive", "x", "y-handoff-s4.md"): "not",
+            os.path.join(self.root, "srv", ".claude", "k-handoff-s8.md"): "not",
+        }
+        drop = [
+            os.path.join(home, "p", "node_modules", "q", ".claude", "k-handoff-s2.md"),
+            os.path.join(home, "a", "b", "c", "d", "e", "f", ".claude", "k-handoff-s3.md"),
+            os.path.join(cfg, "projects", "-p", ".claude", "k-handoff-s5.md"),
+            os.path.join(home, "q", "notes", "k-handoff-s6.md"),
+            os.path.join(cfg, "handoff-dumps", "k-handoff-s1.transcript.md"),
+            os.path.join(home, "p", ".claude", "plan.md"),
+        ]
+        for path in list(keep) + drop:
+            write(path, "x")
+        found = cs.find_notes([home], cfg, [os.path.join(self.root, "srv", ".claude")])
+        self.assertEqual({path: kind for kind, path, _ in found}, keep)
+        self.assertEqual(sorted(sid for _, _, sid in found), ["s1", "s1", "s4", "s7", "s8"])
+
+    def test_find_notes_survives_locked_folders_and_link_loops(self):
+        home = os.path.join(self.root, "home")
+        write(os.path.join(home, "p", ".claude", "k-handoff-s1.md"), "x")
+        locked = os.path.join(home, "locked")
+        os.makedirs(locked)
+        os.symlink(home, os.path.join(home, "p", "loop"))
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o700)
+        found = cs.find_notes([home], os.path.join(self.root, "cfg"))
+        self.assertEqual([sid for _, _, sid in found], ["s1"])
+
+    def test_find_dumps(self):
+        cfg = os.path.join(self.root, "cfg")
+        dump = self.file("cfg/handoff-dumps/k-handoff-s1.transcript.md", "x")
+        self.file("cfg/handoff-dumps/notes.md", "x")
+        self.assertEqual(cs.find_dumps(cfg), {"s1": [dump]})
+        self.assertEqual(cs.find_dumps(os.path.join(self.root, "none")), {})
+
+
 if __name__ == "__main__":
     unittest.main()
