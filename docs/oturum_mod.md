@@ -36,6 +36,29 @@ Pencere büyüdükçe tarama uzar. 2026-11-29'da üç makinede ölçülen sürel
 
 Hesap, oturumun başladığı Claude organizasyonudur. Transcript bunun kimliğini tutar (`credential_org`). Kimliğin adı `local/accounts.md` dosyasından gelir. Örnek: `local.example/accounts.md`. Dosyada olmayan veya transcript'te kimliği olmayan oturumda "hesap bilinmiyor" yazar. Komut hangi hesapla açılırsa açılsın iki hesabın oturumlarını birlikte gösterir.
 
+## İçerikte arama
+
+Panelde ikinci bir kutu vardır: "İçerikte ara: notlar, memory, transcript (bütün makineler)". Sözcüğü yaz ve Enter'a bas. Komutla da çalışır: `/oturum ara <sorgu>`.
+
+Arama bu makinede ve `local/machines.md` makinelerinde aynı anda çalışır. İndeks yoktur. Her arama dosyaları yeniden okur. Ölçüm (2026-12-07, sözcük `partition`): Mac'te 5,3 GB transcript 8 süreçle 7-10 sn. 4,9 GB transcript'li bir Linux makinesinde ilk arama 25 sn, bellek en çok 440 MB.
+
+Aranan yerler:
+
+- Transcript'ler: senin yazdığın mesajlar, Claude'un metni ve araç girdileri (komut, SQL). Araç girdisinin yalnız değerleri aranır, alan adları (`command`, `file_path`) aranmaz. Araç çıktıları, thinking ve eklenen bağlam aranmaz. Bot oturumları ve alt agent transcript'leri (`agent-*.jsonl`) aranmaz.
+- Devir notları ve detay notları: `.claude` klasörleri ve `~/.claude/handoff-archive`. Transcript silinse de not bulunur.
+- Dökümler (`~/.claude/handoff-dumps`): yalnız oturumun transcript'i artık yoksa.
+- Memory dosyaları: `~/.claude/projects/*/memory/*.md`.
+
+Kurallar:
+
+- Büyük/küçük harf ayrımı yoktur. `İ`, `I`, `ı` ve `i` aynı harf sayılır.
+- Sözcükler VE ile bağlanır. Bütün sözcükler aynı mesajda veya aynı satırda geçmelidir.
+- 2 harften kısa sözcük atılır. En çok 6 sözcük kullanılır.
+
+Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Hesap, eşleşmenin olduğu andaki hesaptır. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
+
+Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara` cevabı çalışan oturumun transcript'ine girer.
+
 ## Toplu devir notu
 
 Panel, açık Claude oturumlarından seçtiklerine devir notu yazma isteği gönderir. Ayrı bir liste getirme düğmesi yoktur. `/oturum` ve "Yenile" düğmesi hem `sessions.py` verisini hem de açık oturumları (`ListAgents` aracı) yeniler.

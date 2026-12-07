@@ -3,6 +3,8 @@
 `/oturum` komutunu ve Claude Desktop'ta bir yan panel ekler.
 Panel, Claude oturumlarını ve son devir notlarının metadata'sını gösterir. Bu makineyi ve `local/machines.md` içindeki SSH makinelerini kapsar.
 
+Panelde ve `/oturum ara <sorgu>` komutunda içerik araması vardır: transcript, devir notu ve memory, bütün makinelerde. Ayrıntı: `docs/oturum_mod.md`, "İçerikte arama".
+
 `/oturum` script'in hazır Markdown metnini (`text`) döndürür. Panel yalnız devir notu olan oturumları listeler. Her oturum kalın çizgiyle ayrılmış bir blok olur: ad, makine, hesap, devir notu zamanı, uyarılar, devir notu yolu ve prompt. Üstte arama kutusu, Hesap, Makine ve Sıralama seçicileri vardır.
 
 Panelin ve `/oturum` metninin üstünde her hesabın son kullanım ölçümü vardır: 5-hour limit, Weekly ve ölçüm saati. Değerler usage-feed modunun bu makinede yazdığı `usage-feed/feed-*.json` dosyalarından gelir. Sıfırlanma saati geçmiş bir pencere "sıfırlandı" olarak görünür.
@@ -22,8 +24,9 @@ Sınırlar:
 
 Dosyalar:
 
-- `bin/sessions.py`: oturumları ve devir notlarını tarar. `--json`, `--text`, `--all`, `--days N`.
-- `bin/test_sessions.py`: script testleri.
+- `bin/sessions.py`: oturumları ve devir notlarını tarar. `--json`, `--text`, `--all`, `--days N`, `--search SORGU`.
+- `bin/content_search.py`: içerik araması: transcript, not, döküm ve memory dosyalarında eşleşme bulur.
+- `bin/test_sessions.py`, `bin/test_content_search.py`: script testleri.
 - `hooks/register.tsx`: `/oturum` komutu ve panel.
 - `hooks/register.test.tsx`: mod testleri.
 - `types/index.d.ts`: JSON şeması ve `$.state` anahtarı.

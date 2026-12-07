@@ -55,7 +55,7 @@ SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 # Group A files, group B files, the shared test shims, then the secret guard (group C).
 HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py"
 CONF_FILE="usage-limit.conf"
-MOD_FILES=".claude-plugin/marketplace.json usage-feed/.claude-plugin/plugin.json usage-feed/hooks/hooks.json usage-feed/hooks/register.ts usage-feed/hooks/register.test.ts usage-feed/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/sessions.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
+MOD_FILES=".claude-plugin/marketplace.json usage-feed/.claude-plugin/plugin.json usage-feed/hooks/hooks.json usage-feed/hooks/register.ts usage-feed/hooks/register.test.ts usage-feed/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
 
 MARKETPLACE="local-mods"
 PLUGIN_ID="usage-feed@local-mods"
@@ -75,8 +75,8 @@ EXPECT_B=397           # tests/run-ul-tests.sh, normal PATH
 EXPECT_B_FALLBACK=388  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage-feed
-EXPECT_MOD_OTURUM=60   # claude plugin test, oturum
-EXPECT_SESSIONS_PY=51  # python3 -m unittest, local-mods/oturum/bin
+EXPECT_MOD_OTURUM=66   # claude plugin test, oturum
+EXPECT_SESSIONS_PY=85  # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
 # "." is the directory itself. Their mode is 755. hooks/state is 700.
