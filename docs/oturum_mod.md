@@ -55,7 +55,7 @@ Kurallar:
 - Sözcükler VE ile bağlanır. Bütün sözcükler aynı mesajda veya aynı satırda geçmelidir.
 - 2 harften kısa sözcük atılır. En çok 6 sözcük kullanılır.
 
-Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Hesap, eşleşmenin olduğu andaki hesaptır. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
+Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Hesap, eşleşmenin olduğu andaki hesaptır. Klasörü o makinede olmayan oturumda makine adından sonra "klasör bu makinede yok" yazar. Bu satır Desktop'un bir SSH oturumundan tuttuğu kopya olabilir. Bazen SSH makinesinde transcript silinir ama devir notu kalır. Bu durumda iki satır birleşir. Satır SSH makinesinde kalır, hesap ve transcript eşleşmeleri kopyadan gelir. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
 
 Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara` cevabı çalışan oturumun transcript'ine girer.
 

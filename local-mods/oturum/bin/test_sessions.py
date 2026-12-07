@@ -761,6 +761,30 @@ class SearchMergeTests(Base):
         self.assertNotIn("results", data["machines"][0])
 
 
+    def test_note_row_takes_the_transcript_copy_of_another_machine(self):
+        # The Linux transcript is gone after 14 days, its note stays. The Mac keeps a copy.
+        copy = {"kind": "session", "sessionId": "a", "title": "Oturum adı", "cwd": "/home/u/p",
+                "folder": "/home/u/p", "cwdExists": False, "orgId": "org-1", "matches": 3,
+                "sources": ["transcript"], "lastMatch": 200, "excerpt": "mac kopyası", "handoff": None}
+        note = {"kind": "session", "sessionId": "a", "title": "Not başlığı", "cwd": None,
+                "folder": "/home/u/p", "cwdExists": True, "orgId": None, "matches": 1,
+                "sources": ["not"], "lastMatch": 100, "excerpt": "not satırı",
+                "handoff": {"path": "/home/u/p/.claude/k-handoff-a.md", "prompt": "P"}}
+        machines = [
+            {"name": "mac", "ok": True, "count": 1, "unreadable": 0, "results": [copy]},
+            {"name": "ubuntu", "ok": True, "count": 1, "unreadable": 0, "results": [note]},
+        ]
+        data = sessions.finish_search(machines, [])
+        self.assertEqual(len(data["results"]), 1)
+        row = data["results"][0]
+        self.assertEqual(row["machine"], "ubuntu")
+        self.assertEqual(row["orgId"], "org-1")
+        self.assertEqual(row["title"], "Oturum adı")
+        self.assertEqual(row["sources"], ["transcript", "not"])
+        self.assertEqual(row["matches"], 4)
+        self.assertEqual((row["lastMatch"], row["excerpt"]), (200, "mac kopyası"))
+        self.assertEqual(row["handoff"]["prompt"], "P")
+
 class SearchTextTests(unittest.TestCase):
     def test_render_search_text(self):
         rows = [
@@ -802,6 +826,14 @@ class SearchTextTests(unittest.TestCase):
         self.assertEqual(sessions.render_search_text({"error": sessions.content_search.EMPTY_QUERY}),
                          sessions.content_search.EMPTY_QUERY + "\n")
 
+
+    def test_render_search_text_marks_a_folder_that_is_not_on_the_machine(self):
+        row = {"kind": "session", "machine": "mac", "account": "work", "title": "Kopya", "lastMatch": None,
+               "matches": 1, "sources": ["transcript"], "folder": "/home/u/p", "cwdExists": False}
+        text = sessions.render_search_text(
+            {"query": "x", "elapsedMs": 0, "more": False, "results": [row], "machines": [], "notes": []}
+        )
+        self.assertIn("   mac · klasör bu makinede yok · work · zaman bilinmiyor · 1 eşleşme · transcript\n", text)
 
 class DropCopiesTest(unittest.TestCase):
     def test_copy_without_folder_goes_when_another_machine_owns_it(self):

@@ -501,6 +501,10 @@ const parseSearch = (at: number, query: string, stdout: string): OturumSearch =>
     return searchFailed(at, query, 'sessions.py çıktısı JSON değil')
   }
   const obj = raw as Partial<OturumSearch> | null
+  // The last-resort output of sessions.py has an error and no results: show that error.
+  if (obj && typeof obj === 'object' && !Array.isArray(obj.results) && typeof obj.error === 'string') {
+    return searchFailed(at, query, obj.error)
+  }
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.results)) {
     return searchFailed(at, query, 'sessions.py çıktısında results yok')
   }
@@ -562,6 +566,7 @@ const hitKey = (h: OturumHit): string => `${h.machine}:${h.kind === 'memory' ? (
 const hitCaption = (h: OturumHit): string =>
   [
     h.machine,
+    ...(h.kind === 'session' && h.cwdExists === false ? ['klasör bu makinede yok'] : []),
     ...(h.kind === 'session' ? [h.account || NO_ACCOUNT_LABEL] : []),
     h.lastMatch ? `son eşleşme ${trTime(h.lastMatch)} TR` : 'zaman bilinmiyor',
     `${h.matches} eşleşme`,

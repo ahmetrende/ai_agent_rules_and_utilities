@@ -1425,3 +1425,26 @@ test('an older search that ends late does not replace the newer one', async ($, 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await hitTitles(ui)).toEqual(['1) Yeni sonuç'])
 })
+
+test('a result whose folder is not on its machine says so in the caption', async ($, on) => {
+  const copyRow = { ...SEARCH_OUTPUT.results[0]!, cwdExists: false }
+  world(on, [ok({ ...SEARCH_OUTPUT, results: [copyRow] })])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run({ ...RUN, args: 'ara kart akışı' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(
+    await ui.find({
+      type: 'Text',
+      text: /^mac · klasör bu makinede yok · work · son eşleşme 2026-11-22 14:22 TR · 5 eşleşme · transcript, not$/,
+    }),
+  ).toBeDefined()
+})
+
+test('a script error without results shows the error of the script', async ($, on) => {
+  world(on, [ok({ host: 'mac', generated: 0, sessions: [], error: 'boom' })])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const result = await $.command.run({ ...RUN, args: 'ara kart' })
+  expect(result.text).toBe('Arama yapılamadı: boom')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Hata: boom$/ })).toBeDefined()
+})

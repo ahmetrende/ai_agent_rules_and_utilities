@@ -774,10 +774,42 @@ def search_entry(local):
     }
 
 
+def merge_copies(machines_out):
+    """Join a transcript copy into the note row of the same session on another machine.
+
+    The Desktop app keeps the transcript of an SSH session on this machine too. When the
+    transcript on the SSH machine is gone (Linux machines delete old transcripts), only the
+    note row stays there: it has no cwd, account or session title. The copy has them, but
+    its folder is not on its machine. The note row takes the copy's transcript matches,
+    account, title and cwd. drop_copies() then removes the copy."""
+    by_id = {}
+    for machine in machines_out:
+        for row in machine.get("results") or []:
+            if row.get("kind") == "session" and row.get("sessionId"):
+                by_id.setdefault(row["sessionId"], []).append(row)
+    for rows in by_id.values():
+        homes = [r for r in rows if not r.get("cwd") and r.get("cwdExists", True)]
+        copies = [r for r in rows if r.get("cwd") and r.get("cwdExists") is False]
+        if not homes or not copies:
+            continue
+        home = homes[0]
+        for copy in copies:
+            if "transcript" not in (copy.get("sources") or []) or "transcript" in home["sources"]:
+                continue
+            for source in copy["sources"]:
+                add_hit(home, source, {"matches": 0, "lastMatch": copy.get("lastMatch"), "excerpt": copy.get("excerpt")})
+            home["matches"] += copy.get("matches") or 0
+            home["orgId"] = home.get("orgId") or copy.get("orgId")
+            home["title"] = copy.get("title") or home.get("title")
+            home["cwd"] = copy.get("cwd")
+            break
+
+
 def finish_search(machines_out, notes):
     """Merge the rows of all machines: one row per session, newest match first, at most
     SEARCH_LIMIT. more is True when a machine had more rows than it sent or the merge cut rows."""
     truncated = any(m["ok"] and m["count"] > len(m["results"]) for m in machines_out)
+    merge_copies(machines_out)
     drop_copies(machines_out, "results")
     merged = []
     for machine in machines_out:
@@ -818,6 +850,8 @@ def render_search_text(data):
         out.append("Sonuç yok.")
     for number, row in enumerate(rows[:SEARCH_TEXT_LIMIT], 1):
         parts = [row.get("machine") or "?"]
+        if row.get("kind") == "session" and row.get("cwdExists") is False:
+            parts.append("klasör bu makinede yok")
         if row.get("kind") == "session":
             parts.append(row.get("account") or "hesap bilinmiyor")
         if row.get("lastMatch"):
