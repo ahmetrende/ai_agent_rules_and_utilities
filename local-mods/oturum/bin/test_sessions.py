@@ -563,6 +563,39 @@ class CliTests(Base):
         self.assertEqual(json.loads(done.stdout)["sessions"], [])
 
 
+    def test_search_json_shape_and_account_names(self):
+        with mock.patch.dict(os.environ, {"HOME": self.work}):
+            write(os.path.join(self.cfg, "projects", "-p", "s1.jsonl"), utf8_transcript(
+                {"type": "attachment", "attachment": {"type": "credential_org", "organizationUuid": "aaaaaaaa-1111"}},
+                {"cwd": self.work, "type": "user", "timestamp": "2026-12-01T10:00:00Z",
+                 "message": {"role": "user", "content": "kart akışı"}},
+            ))
+            write(os.path.join(self.root, "repo", "local", "accounts.md"), "- aaaaaaaa-1111: work\n")
+            done = self.run_cli("--search=kart", "--json")
+        self.assertEqual(done.returncode, 0)
+        data = json.loads(done.stdout)
+        self.assertEqual(
+            set(data),
+            {"generated", "query", "words", "elapsedMs", "results", "more", "machines", "notes", "text"},
+        )
+        self.assertEqual(data["words"], ["kart"])
+        self.assertEqual(data["results"][0]["account"], "work")
+        self.assertTrue(data["results"][0]["machine"].endswith("(bu makine)"))
+        self.assertEqual(data["machines"][0]["count"], 1)
+        self.assertTrue(data["text"].startswith('Arama "kart": 1 sonuç · '))
+
+    def test_search_empty_query_and_dash_query(self):
+        with mock.patch.dict(os.environ, {"HOME": self.work}):
+            done = self.run_cli("--search", " a ")
+            dash = self.run_cli("--search=-xy", "--text")
+        self.assertEqual(done.returncode, 0)
+        data = json.loads(done.stdout)
+        self.assertEqual(data["error"], "Sorgu boş: en az 2 harfli bir sözcük yaz.")
+        self.assertEqual(data["results"], [])
+        self.assertEqual(dash.returncode, 0)
+        self.assertTrue(dash.stdout.startswith('Arama "-xy": 0 sonuç · '))
+        self.assertIn("Sonuç yok.", dash.stdout)
+
 
 class SearchTests(Base):
     def setUp(self):
@@ -669,6 +702,99 @@ class SearchTests(Base):
         self.assertEqual(rows[0]["handoff"]["path"], live)
         self.assertEqual(rows[0]["excerpt"], "kart akışı yeni")
         self.assertEqual(rows[0]["folder"], cwd)
+
+
+class SearchMergeTests(Base):
+    def test_fetch_remote_search_quotes_the_query(self):
+        payload = json.dumps({
+            "results": [{"kind": "session", "sessionId": "a"}], "more": False,
+            "machines": [{"name": "x", "host": "box", "ok": True, "count": 3, "unreadable": 1}],
+        })
+        done = subprocess.CompletedProcess([], 0, stdout=payload + "\n", stderr="")
+        query = "-x'; rm $y"
+        with mock.patch.object(sessions.subprocess, "run", return_value=done) as run:
+            result = sessions.fetch_remote_search(("box", "u@h", "~/repo"), query)
+        command = run.call_args[0][0][-1]
+        self.assertIn("sessions.py --search=" + shlex.quote(query) + " --json", command)
+        self.assertEqual(shlex.split(command.split("sessions.py ", 1)[1])[0], "--search=" + query)
+        self.assertTrue(result["ok"])
+        self.assertEqual((result["host"], result["count"], result["unreadable"]), ("box", 3, 1))
+        self.assertEqual(result["results"], [{"kind": "session", "sessionId": "a"}])
+
+    def test_fetch_remote_search_old_script_and_remote_error(self):
+        done = subprocess.CompletedProcess(
+            [], 2, stdout="", stderr="usage: sessions.py [-h]\nsessions.py: error: unrecognized arguments: --search=kart\n"
+        )
+        with mock.patch.object(sessions.subprocess, "run", return_value=done):
+            result = sessions.fetch_remote_search(("box", "u@h", "~/repo"), "kart")
+        self.assertEqual(result["error"], sessions.OLD_SCRIPT)
+        payload = json.dumps({"results": [], "error": sessions.NO_SEARCH_MODULE})
+        done = subprocess.CompletedProcess([], 0, stdout=payload, stderr="")
+        with mock.patch.object(sessions.subprocess, "run", return_value=done):
+            result = sessions.fetch_remote_search(("box", "u@h", "~/repo"), "kart")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], sessions.NO_SEARCH_MODULE)
+
+    def test_search_all_merges_machines_and_sets_more(self):
+        local = {"host": "mac", "count": 1, "unreadable": 0, "results": [
+            {"kind": "session", "sessionId": "a", "title": "A", "lastMatch": 100, "cwdExists": True}]}
+        remote = {"name": "ubuntu", "host": "u", "ok": True, "error": None, "count": 40, "unreadable": 2,
+                  "results": [{"kind": "session", "sessionId": "b", "title": "B", "lastMatch": 200, "cwdExists": True}]}
+        broken = {"name": "far", "host": None, "ok": False, "error": "ssh timeout (120 s)", "count": 0,
+                  "unreadable": 0, "results": []}
+        by_name = {"ubuntu": remote, "far": broken}
+        machines = [("ubuntu", "u@h", "~/r"), ("far", "f@h", "~/r")]
+        with mock.patch.object(sessions, "load_machines", return_value=(machines, [])), \
+                mock.patch.object(sessions, "search_local", return_value=local), \
+                mock.patch.object(sessions, "fetch_remote_search", side_effect=lambda m, q: by_name[m[0]]):
+            data = sessions.search_all("kart", ["kart"])
+        here = sessions.local_name("mac")
+        self.assertEqual([(r["machine"], r["sessionId"]) for r in data["results"]], [("ubuntu", "b"), (here, "a")])
+        self.assertTrue(data["more"])
+        self.assertEqual([m["name"] for m in data["machines"]], [here, "ubuntu", "far"])
+        self.assertNotIn("results", data["machines"][0])
+
+
+class SearchTextTests(unittest.TestCase):
+    def test_render_search_text(self):
+        rows = [
+            {"kind": "session", "machine": "mac", "account": None, "title": "Kart", "lastMatch": OLD_EPOCH,
+             "matches": 2, "sources": ["transcript", "not"], "excerpt": "kart akışı", "folder": "/w/p",
+             "handoff": {"path": "/w/p/.claude/k-handoff-s1.md", "prompt": "PROMPT"}},
+            {"kind": "memory", "machine": "ubuntu", "title": "kart-notu", "lastMatch": None, "matches": 1,
+             "sources": ["memory"], "excerpt": None, "path": "/m/kart.md", "folder": None, "handoff": None},
+        ]
+        data = {"query": "kart", "elapsedMs": 9800, "more": False, "results": rows, "notes": ["not 1"],
+                "machines": [{"name": "mac", "ok": True, "unreadable": 2},
+                             {"name": "far", "ok": False, "error": "ssh timeout (120 s)"}]}
+        self.assertEqual(sessions.render_search_text(data), "\n".join([
+            'Arama "kart": 2 sonuç · 9,8 sn',
+            "",
+            "1. Kart",
+            "   mac · hesap bilinmiyor · son eşleşme 2023-11-15 01:13 TR · 2 eşleşme · transcript, not",
+            "   Alıntı: kart akışı",
+            "   Klasör: /w/p",
+            "   Prompt: PROMPT",
+            "2. kart-notu",
+            "   ubuntu · zaman bilinmiyor · 1 eşleşme · memory",
+            "   Yol: /m/kart.md",
+            "Hata: far: ssh timeout (120 s)",
+            "Okunamayan 2 dosya.",
+            "Not: not 1",
+        ]) + "\n")
+
+    def test_render_search_text_more_limit_and_error(self):
+        rows = [{"kind": "memory", "machine": "m", "title": "t%d" % n, "lastMatch": None, "matches": 1,
+                 "sources": ["memory"], "path": "/p%d" % n} for n in range(30)]
+        text = sessions.render_search_text(
+            {"query": "x", "elapsedMs": 0, "more": True, "results": rows, "machines": [], "notes": []}
+        )
+        self.assertTrue(text.startswith('Arama "x": 30+ sonuç, ilk 30 gösteriliyor · 0,0 sn\n'))
+        self.assertIn("15. t14", text)
+        self.assertNotIn("16. t15", text)
+        self.assertIn("Panelde 30 sonuç var.", text)
+        self.assertEqual(sessions.render_search_text({"error": sessions.content_search.EMPTY_QUERY}),
+                         sessions.content_search.EMPTY_QUERY + "\n")
 
 
 class DropCopiesTest(unittest.TestCase):

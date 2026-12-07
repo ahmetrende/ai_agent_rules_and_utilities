@@ -70,6 +70,9 @@ STALE_AFTER = 600
 # Content search: at most this many rows in the pane, newest match first.
 SEARCH_LIMIT = 30
 SOURCE_ORDER = ("transcript", "not", "detay", "döküm", "memory")
+SEARCH_TEXT_LIMIT = 15
+OLD_SCRIPT = "sessions.py eski, --search yok. Kurulumu güncelle."
+NO_SEARCH_MODULE = "content_search.py yok. Kurulumu güncelle."
 
 
 # ---------------------------------------------------------------- paths
@@ -410,13 +413,11 @@ def remote_cd_path(path):
     return shlex.quote(path)
 
 
-def fetch_remote(machine, days):
+def run_remote(machine, args):
+    """Run sessions.py with args on a machine over SSH. Return (data, error): data is the
+    last output line that starts with "{", decoded, or None with a short error."""
     name, ssh_args, repo_path = machine
-    result = {"name": name, "host": None, "ok": False, "error": None, "sessions": [], "botsHidden": 0}
-    command = "cd %s && python3 local-mods/oturum/bin/sessions.py --json --days %d" % (
-        remote_cd_path(repo_path),
-        days,
-    )
+    command = "cd %s && python3 local-mods/oturum/bin/sessions.py %s" % (remote_cd_path(repo_path), args)
     argv = ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
     argv += shlex.split(ssh_args)
     argv.append(command)
@@ -430,15 +431,14 @@ def fetch_remote(machine, days):
             timeout=SSH_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        result["error"] = "ssh timeout (%d s)" % SSH_TIMEOUT
-        return result
+        return None, "ssh timeout (%d s)" % SSH_TIMEOUT
     except Exception as error:
-        result["error"] = str(error).splitlines()[0] if str(error) else type(error).__name__
-        return result
+        return None, str(error).splitlines()[0] if str(error) else type(error).__name__
     if done.returncode != 0:
+        if "unrecognized arguments" in done.stderr and "--search" in done.stderr:
+            return None, OLD_SCRIPT
         lines = [line for line in done.stderr.splitlines() if line.strip()]
-        result["error"] = lines[0].strip() if lines else "exit code %d" % done.returncode
-        return result
+        return None, lines[0].strip() if lines else "exit code %d" % done.returncode
     data = None
     for line in reversed(done.stdout.splitlines()):
         if line.startswith("{"):
@@ -447,8 +447,18 @@ def fetch_remote(machine, days):
             except ValueError:
                 data = None
             break
-    if not isinstance(data, dict) or not isinstance(data.get("sessions"), list):
-        result["error"] = "çıktı JSON değil"
+    if not isinstance(data, dict):
+        return None, "çıktı JSON değil"
+    return data, None
+
+
+def fetch_remote(machine, days):
+    result = {"name": machine[0], "host": None, "ok": False, "error": None, "sessions": [], "botsHidden": 0}
+    data, error = run_remote(machine, "--json --days %d" % days)
+    if error is None and not isinstance(data.get("sessions"), list):
+        error = "çıktı JSON değil"
+    if error:
+        result["error"] = error
         return result
     result["ok"] = True
     result["host"] = data.get("host")
@@ -486,18 +496,8 @@ def add_accounts(machines, names):
             item["account"] = names.get(item.get("orgId") or "")
 
 
-def collect_all(days):
-    local = collect_local(days)
-    machines_out = [
-        {
-            "name": local_name(local["host"]),
-            "host": local["host"],
-            "ok": True,
-            "error": None,
-            "sessions": local["sessions"],
-            "botsHidden": local["botsHidden"],
-        }
-    ]
+def load_machines():
+    """The machines of local/machines.md and notes about the file. Return (machines, notes)."""
     notes = []
     repo = repo_dir(config_dir())
     machines_file = os.path.join(repo, "local", "machines.md") if repo else None
@@ -512,6 +512,22 @@ def collect_all(days):
         notes.append(
             "local/machines.md yok, yalnız bu makine gösteriliyor. Örnek: local.example/machines.md"
         )
+    return machines, notes
+
+
+def collect_all(days):
+    local = collect_local(days)
+    machines_out = [
+        {
+            "name": local_name(local["host"]),
+            "host": local["host"],
+            "ok": True,
+            "error": None,
+            "sessions": local["sessions"],
+            "botsHidden": local["botsHidden"],
+        }
+    ]
+    machines, notes = load_machines()
     if machines:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(machines))) as pool:
             machines_out.extend(pool.map(lambda item: fetch_remote(item, days), machines))
@@ -717,6 +733,147 @@ def search_local(words, workers=None):
     return {"host": short_host(), "results": ordered[:SEARCH_LIMIT], "count": len(ordered), "unreadable": unreadable}
 
 
+def fetch_remote_search(machine, query):
+    """Search one machine over SSH. The query goes as --search=<query>, so a query that starts
+    with "-" is not read as an option."""
+    result = {"name": machine[0], "host": None, "ok": False, "error": None, "results": [], "count": 0, "unreadable": 0}
+    data, error = run_remote(machine, "--search=%s --json" % shlex.quote(query))
+    if error is None and data.get("error"):
+        error = str(data["error"])
+    if error is None and not isinstance(data.get("results"), list):
+        error = "çıktı JSON değil"
+    if error:
+        result["error"] = error
+        return result
+    machines = data.get("machines") if isinstance(data.get("machines"), list) else []
+    own = machines[0] if machines and isinstance(machines[0], dict) else {}
+    result["ok"] = True
+    result["host"] = own.get("host")
+    result["results"] = data["results"]
+    result["count"] = int_or_none(own.get("count")) or len(data["results"])
+    result["unreadable"] = int_or_none(own.get("unreadable")) or 0
+    return result
+
+
+def search_entry(local):
+    """The search result of this machine in the shape of a remote one."""
+    return {
+        "name": local_name(local["host"]),
+        "host": local["host"],
+        "ok": True,
+        "error": None,
+        "results": local["results"],
+        "count": local["count"],
+        "unreadable": local["unreadable"],
+    }
+
+
+def finish_search(machines_out, notes):
+    """Merge the rows of all machines: one row per session, newest match first, at most
+    SEARCH_LIMIT. more is True when a machine had more rows than it sent or the merge cut rows."""
+    truncated = any(m["ok"] and m["count"] > len(m["results"]) for m in machines_out)
+    drop_copies(machines_out, "results")
+    merged = []
+    for machine in machines_out:
+        for row in machine.pop("results"):
+            row["machine"] = machine["name"]
+            merged.append(row)
+    merged.sort(key=lambda r: (r.get("lastMatch") or 0, r.get("title") or ""), reverse=True)
+    return {
+        "results": merged[:SEARCH_LIMIT],
+        "more": truncated or len(merged) > SEARCH_LIMIT,
+        "machines": machines_out,
+        "notes": notes,
+    }
+
+
+def search_all(query, words, workers=None):
+    """Search this machine and the machines of local/machines.md at the same time."""
+    machines, notes = load_machines()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, len(machines)))) as pool:
+        futures = [pool.submit(fetch_remote_search, machine, query) for machine in machines]
+        local = search_local(words, workers)
+        remote = [future.result() for future in futures]
+    return finish_search([search_entry(local)] + remote, notes)
+
+
+def render_search_text(data):
+    """Markdown for /oturum ara: a head line, then at most SEARCH_TEXT_LIMIT rows."""
+    if data.get("error"):
+        return data["error"] + "\n"
+    rows = data.get("results") or []
+    seconds = ("%.1f" % ((data.get("elapsedMs") or 0) / 1000.0)).replace(".", ",")
+    if data.get("more"):
+        count = "%d+ sonuç, ilk %d gösteriliyor" % (len(rows), len(rows))
+    else:
+        count = "%d sonuç" % len(rows)
+    out = ['Arama "%s": %s · %s sn' % (data.get("query", ""), count, seconds), ""]
+    if not rows:
+        out.append("Sonuç yok.")
+    for number, row in enumerate(rows[:SEARCH_TEXT_LIMIT], 1):
+        parts = [row.get("machine") or "?"]
+        if row.get("kind") == "session":
+            parts.append(row.get("account") or "hesap bilinmiyor")
+        if row.get("lastMatch"):
+            parts.append("son eşleşme %s TR" % tr_datetime(row["lastMatch"]))
+        else:
+            parts.append("zaman bilinmiyor")
+        parts.append("%d eşleşme" % (row.get("matches") or 0))
+        parts.append(", ".join(row.get("sources") or []))
+        out.append("%d. %s" % (number, row.get("title") or "adsız"))
+        out.append("   " + " · ".join(parts))
+        if row.get("excerpt"):
+            out.append("   Alıntı: " + row["excerpt"])
+        if row.get("kind") == "memory" and row.get("path"):
+            out.append("   Yol: " + row["path"])
+        elif row.get("folder"):
+            out.append("   Klasör: " + row["folder"])
+        if row.get("handoff"):
+            out.append("   Prompt: " + row["handoff"]["prompt"])
+    if len(rows) > SEARCH_TEXT_LIMIT:
+        out.append("")
+        out.append("Panelde %d sonuç var." % len(rows))
+    for machine in data.get("machines") or []:
+        if not machine.get("ok"):
+            out.append("Hata: %s: %s" % (machine.get("name"), machine.get("error") or "bilinmiyor"))
+    unreadable = sum(machine.get("unreadable") or 0 for machine in data.get("machines") or [])
+    if unreadable:
+        out.append("Okunamayan %d dosya." % unreadable)
+    for note in data.get("notes") or []:
+        out.append("Not: " + note)
+    return "\n".join(out) + "\n"
+
+
+def run_search(query, everywhere, as_text, workers=None):
+    """--search: search, then print JSON or the text. Exit code 0 also on a bad query."""
+    started = time.time()
+    words = []
+    data = {"results": [], "more": False, "machines": [], "notes": []}
+    if content_search is None:
+        data["error"] = NO_SEARCH_MODULE
+    else:
+        try:
+            words = content_search.parse_query(query)
+        except ValueError as error:
+            data["error"] = str(error)
+    if not data.get("error"):
+        if everywhere:
+            data = search_all(query, words, workers)
+        else:
+            data = finish_search([search_entry(search_local(words, workers))], [])
+    names = load_accounts(repo_dir(config_dir()))
+    for row in data["results"]:
+        if row.get("kind") == "session":
+            row["account"] = names.get(row.get("orgId") or "")
+    data.update(generated=int(started), query=query, words=words, elapsedMs=int((time.time() - started) * 1000))
+    data["text"] = render_search_text(data)
+    if as_text:
+        sys.stdout.write(data["text"])
+    else:
+        print(json.dumps(data, ensure_ascii=False))
+    return 0
+
+
 # ---------------------------------------------------------------- usage
 
 
@@ -890,8 +1047,11 @@ def main(argv=None):
     parser.add_argument("--text", action="store_true", help="print Markdown tables")
     parser.add_argument("--all", action="store_true", help="include the machines in local/machines.md")
     parser.add_argument("--days", type=int, default=DEFAULT_DAYS)
+    parser.add_argument("--search", metavar="SORGU", help="search transcripts, handoff notes and memory files")
     args = parser.parse_args(argv)
     days = max(1, args.days)
+    if args.search is not None:
+        return run_search(args.search, args.all, args.text)
 
     if args.all:
         data = collect_all(days)
