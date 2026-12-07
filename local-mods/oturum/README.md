@@ -3,7 +3,7 @@
 `/oturum` komutunu ve Claude Desktop'ta bir yan panel ekler.
 Panel, Claude oturumlarını ve son devir notlarının metadata'sını gösterir. Bu makineyi ve `local/machines.md` içindeki SSH makinelerini kapsar.
 
-Panelde ve `/oturum ara <sorgu>` komutunda içerik araması vardır: transcript, devir notu ve memory, bütün makinelerde. Ayrıntı: `docs/oturum_mod.md`, "İçerikte arama".
+Panelde ve `/oturum ara <sorgu>` komutunda içerik araması vardır. `/oturum ara` yalnız paneli açar. Aranan yerler: transcript, devir notu ve memory, bütün makinelerde. Ayrıntı: `docs/oturum_mod.md`, "İçerikte arama".
 
 `/oturum` script'in hazır Markdown metnini (`text`) döndürür. Panel yalnız devir notu olan oturumları listeler. Her oturum kalın çizgiyle ayrılmış bir blok olur: ad, makine, hesap, devir notu zamanı, uyarılar, devir notu yolu ve prompt. Üstte arama kutusu, Hesap, Makine ve Sıralama seçicileri vardır.
 

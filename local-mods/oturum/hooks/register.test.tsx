@@ -1377,18 +1377,57 @@ test('/oturum ara runs only the search, opens the pane and answers the text', as
   expect(await hitTitles(ui)).toEqual(['1) Kart akışı', '2) kart-notu'])
 })
 
-test('an empty query runs nothing and a failed run shows its error', async ($, on) => {
+test('/oturum ara without a query only opens the pane and a failed run shows its error', async ($, on) => {
   const w = world(on, [() => ({ exitCode: 1, stdout: '', stderr: 'Traceback\nboom' })])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
   const empty = await $.command.run({ ...RUN, args: 'ara  ' })
-  expect(empty.text).toBe('Sorgu boş: en az 2 harfli bir sözcük yaz.')
+  expect(empty.text).toBe("Arama kutusu panelde: sözcüğü yaz ve Enter'a bas.")
   expect(w.runs.length).toBe(0)
+  expect(w.opened).toEqual([{ id: 'oturum', title: 'Oturumlar' }])
+  const before = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await before.find({ type: 'Text', text: /^Hata:/ })).toBeUndefined()
+  await before.unmount()
 
   const broken = await $.command.run({ ...RUN, args: 'ara kart' })
   expect(broken.text).toBe('Arama yapılamadı: python3 çıkış kodu 1: Traceback')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^Hata: python3 çıkış kodu 1: Traceback$/ })).toBeDefined()
+})
+
+test('the pane shows the query while the search runs', async ($, on) => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (release = resolve))
+  let started: () => void = () => undefined
+  const searchStarted = new Promise<void>(resolve => (started = resolve))
+  mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.log', () => ({ value: undefined }))
+  on('process.run', async (_, e) => {
+    if (e.argv.some(a => a.startsWith('--search='))) {
+      started()
+      await gate
+    }
+    return {
+      value: {
+        exitCode: 0,
+        stdout: JSON.stringify(SEARCH_OUTPUT),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const run = $.command.run({ ...RUN, args: 'ara kart akışı' })
+  await searchStarted
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Aranıyor: kart akışı…$/ })).toBeDefined()
+  release()
+  await run
 })
 
 test('an older search that ends late does not replace the newer one', async ($, on) => {

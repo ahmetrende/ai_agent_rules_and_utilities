@@ -38,7 +38,7 @@ Hesap, oturumun başladığı Claude organizasyonudur. Transcript bunun kimliği
 
 ## İçerikte arama
 
-Panelde ikinci bir kutu vardır: "İçerikte ara: notlar, memory, transcript (bütün makineler)". Sözcüğü yaz ve Enter'a bas. Komutla da çalışır: `/oturum ara <sorgu>`.
+Panelde ikinci bir kutu vardır: "İçerikte ara: notlar, memory, transcript (bütün makineler)". Sözcüğü yaz ve Enter'a bas. `/oturum ara` paneli açar, liste yenilenmez. Kısa yol: `/oturum ara <sorgu>` aramayı hemen başlatır.
 
 Arama bu makinede ve `local/machines.md` makinelerinde aynı anda çalışır. İndeks yoktur. Her arama dosyaları yeniden okur. Ölçüm (2026-12-07): Mac'te 5,3 GB transcript 8 süreçle 4-6 sn. 4,9 GB transcript'li bir Linux makinesinde disk cache boşken ilk arama 25 sn, sonraki aramalar 5 sn. Bellek en çok 600 MB.
 
@@ -57,7 +57,7 @@ Kurallar:
 
 Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Transcript eşleşmesinde hesap, eşleşmenin olduğu andaki hesaptır. Satır yalnız notta eşleştiyse hesap, transcript'teki son hesaptır. Klasörü o makinede olmayan oturumda makine adından sonra "klasör bu makinede yok" yazar. Bu satır Desktop'un bir SSH oturumundan tuttuğu kopya olabilir. Bazen SSH makinesinde transcript silinir ama devir notu kalır. Bu durumda iki satır birleşir. Satır SSH makinesinde kalır, hesap ve transcript eşleşmeleri kopyadan gelir. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
 
-Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara` cevabı çalışan oturumun transcript'ine girer.
+Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara <sorgu>` cevabı çalışan oturumun transcript'ine girer. Panel kutusundaki arama transcript'e girmez.
 
 ## Toplu devir notu
 

@@ -1,10 +1,11 @@
 import calendar
+import concurrent.futures
 import json
 import os
 import sys
 import tempfile
-import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -163,9 +164,21 @@ class TranscriptTests(Temp):
     def test_a_long_line_with_many_matches_is_read_once(self):
         big = say([{"type": "tool_result", "tool_use_id": "x", "content": "kart " * 60000}])
         path = self.file("t.jsonl", jsonl(big, say("kart sonra")))
-        started = time.monotonic()
-        hit = cs.scan_transcript_file(path, ["kart"])
-        self.assertLess(time.monotonic() - started, 1.0)
+        searches = []
+        real = cs.word_regex
+
+        class Counting:
+            def __init__(self, rx):
+                self.rx = rx
+
+            def search(self, *args):
+                searches.append(args[1:])
+                return self.rx.search(*args)
+
+        with mock.patch.object(cs, "word_regex", lambda word: Counting(real(word))):
+            hit = cs.scan_transcript_file(path, ["kart"])
+        # One search per line and one that finds nothing more: no search inside a line.
+        self.assertEqual(len(searches), 3)
         self.assertEqual(hit["matches"], 1)
         self.assertEqual(hit["excerpt"], "kart sonra")
 
@@ -177,7 +190,18 @@ class TranscriptTests(Temp):
         ]
         serial = cs.scan_many(paths, ["kart"], workers=1)
         self.assertEqual([hit and hit["excerpt"] for hit in serial], ["kart a", None, "kart c"])
-        self.assertEqual(cs.scan_many(paths, ["kart"], workers=2), serial)
+        pooled = []
+
+        class Pool(concurrent.futures.ProcessPoolExecutor):
+            def map(self, *args, **kwargs):
+                results = list(super().map(*args, **kwargs))
+                pooled.append(len(results))
+                return iter(results)
+
+        with mock.patch.object(cs.concurrent.futures, "ProcessPoolExecutor", Pool):
+            self.assertEqual(cs.scan_many(paths, ["kart"], workers=2), serial)
+        # The pool gave every result: the serial fallback did not run.
+        self.assertEqual(pooled, [3])
 
     def test_transcript_meta_and_first_cwd(self):
         path = self.file("t.jsonl", jsonl(

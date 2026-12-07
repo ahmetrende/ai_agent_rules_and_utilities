@@ -53,6 +53,8 @@ const DAYS_SELECT = DAY_OPTIONS.map(n => ({ value: String(n), label: `Son ${n} g
 // The content search reads every transcript of every machine: 4-6 s on a Mac, 25 s on a cold Linux disk (2026-12-07).
 const SEARCH_TIMEOUT_MS = 150_000
 const EMPTY_QUERY = 'Sorgu boş: en az 2 harfli bir sözcük yaz.'
+// The answer of /oturum ara without a query: the search box is in the pane.
+const SEARCH_IN_PANE = "Arama kutusu panelde: sözcüğü yaz ve Enter'a bas."
 
 // The last refresh. Change the shape tag when OturumData changes: state outlives a reload.
 const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData | null, {
@@ -827,7 +829,8 @@ export const register: Register = on => {
 
   on('command.run', { command: 'oturum' }, async ($, e) => {
     const asked = /^ara(?:\s+([\s\S]*))?$/.exec(String(e.args ?? '').trim())
-    const text = asked ? await runSearch($, asked[1] ?? '') : await refreshAll($)
+    const query = (asked?.[1] ?? '').trim()
+    const text = !asked ? await refreshAll($) : query ? await runSearch($, query) : SEARCH_IN_PANE
     try {
       await $.ui.open({ id: PANE, title: TITLE })
     } catch (err) {

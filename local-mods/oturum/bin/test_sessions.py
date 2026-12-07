@@ -784,6 +784,38 @@ class SearchMergeTests(Base):
         self.assertEqual(row["matches"], 4)
         self.assertEqual((row["lastMatch"], row["excerpt"]), (200, "mac kopyası"))
         self.assertEqual(row["handoff"]["prompt"], "P")
+        # The folder is on the note's machine: the caption must not say it is missing.
+        self.assertEqual((row["cwd"], row["cwdExists"]), ("/home/u/p", True))
+
+    def test_a_copy_goes_when_the_home_machine_has_the_transcript_too(self):
+        copy = {"kind": "session", "sessionId": "a", "title": "Kopya", "cwd": "/home/u/p",
+                "folder": "/home/u/p", "cwdExists": False, "orgId": "org-1", "matches": 3,
+                "sources": ["transcript"], "lastMatch": 200, "excerpt": "mac kopyası", "handoff": None}
+        home = {"kind": "session", "sessionId": "a", "title": "Asıl", "cwd": "/home/u/p",
+                "folder": "/home/u/p", "cwdExists": True, "orgId": "org-2", "matches": 2,
+                "sources": ["transcript"], "lastMatch": 150, "excerpt": "ubuntu satırı", "handoff": None}
+        machines = [
+            {"name": "mac", "ok": True, "count": 1, "unreadable": 0, "results": [copy]},
+            {"name": "ubuntu", "ok": True, "count": 1, "unreadable": 0, "results": [home]},
+        ]
+        data = sessions.finish_search(machines, [])
+        self.assertEqual([(r["machine"], r["matches"], r["excerpt"], r["orgId"]) for r in data["results"]],
+                         [("ubuntu", 2, "ubuntu satırı", "org-2")])
+
+    def test_finish_search_cuts_the_merged_list_at_the_limit(self):
+        def rows(prefix, first):
+            return [{"kind": "session", "sessionId": "%s%d" % (prefix, i), "title": prefix,
+                     "lastMatch": first + i, "cwdExists": True} for i in range(20)]
+
+        machines = [
+            {"name": "mac", "ok": True, "count": 20, "unreadable": 0, "results": rows("m", 0)},
+            {"name": "ubuntu", "ok": True, "count": 20, "unreadable": 0, "results": rows("u", 100)},
+        ]
+        data = sessions.finish_search(machines, [])
+        self.assertEqual(len(data["results"]), sessions.SEARCH_LIMIT)
+        self.assertTrue(data["more"])
+        self.assertEqual(data["results"][0]["sessionId"], "u19")
+        self.assertEqual(data["results"][-1]["sessionId"], "m10")
 
 class SearchTextTests(unittest.TestCase):
     def test_render_search_text(self):
