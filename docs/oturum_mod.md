@@ -40,7 +40,7 @@ Hesap, oturumun başladığı Claude organizasyonudur. Transcript bunun kimliği
 
 Panelde ikinci bir kutu vardır: "İçerikte ara: notlar, memory, transcript (bütün makineler)". Sözcüğü yaz ve Enter'a bas. Komutla da çalışır: `/oturum ara <sorgu>`.
 
-Arama bu makinede ve `local/machines.md` makinelerinde aynı anda çalışır. İndeks yoktur. Her arama dosyaları yeniden okur. Ölçüm (2026-12-07, sözcük `partition`): Mac'te 5,3 GB transcript 8 süreçle 7-10 sn. 4,9 GB transcript'li bir Linux makinesinde ilk arama 25 sn, bellek en çok 440 MB.
+Arama bu makinede ve `local/machines.md` makinelerinde aynı anda çalışır. İndeks yoktur. Her arama dosyaları yeniden okur. Ölçüm (2026-12-07): Mac'te 5,3 GB transcript 8 süreçle 4-6 sn. 4,9 GB transcript'li bir Linux makinesinde disk cache boşken ilk arama 25 sn, sonraki aramalar 5 sn. Bellek en çok 600 MB.
 
 Aranan yerler:
 

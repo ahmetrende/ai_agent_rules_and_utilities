@@ -50,7 +50,7 @@ const SORT_OPTIONS = [
 const DAY_OPTIONS = [3, 7, 14, 30]
 const DEFAULT_DAYS = 7
 const DAYS_SELECT = DAY_OPTIONS.map(n => ({ value: String(n), label: `Son ${n} gün` }))
-// The content search reads every transcript of every machine: 7-10 s on a Mac (2026-12-07).
+// The content search reads every transcript of every machine: 4-6 s on a Mac, 25 s on a cold Linux disk (2026-12-07).
 const SEARCH_TIMEOUT_MS = 150_000
 const EMPTY_QUERY = 'Sorgu boş: en az 2 harfli bir sözcük yaz.'
 

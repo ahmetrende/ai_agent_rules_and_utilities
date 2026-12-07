@@ -76,7 +76,7 @@ EXPECT_B_FALLBACK=388  # tests/run-ul-tests.sh, fallback PATH (no python3: the d
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage-feed
 EXPECT_MOD_OTURUM=66   # claude plugin test, oturum
-EXPECT_SESSIONS_PY=85  # python3 -m unittest, local-mods/oturum/bin
+EXPECT_SESSIONS_PY=86  # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
 # "." is the directory itself. Their mode is 755. hooks/state is 700.
