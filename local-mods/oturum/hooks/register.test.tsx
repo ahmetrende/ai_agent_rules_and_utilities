@@ -1426,6 +1426,50 @@ test('an older search that ends late does not replace the newer one', async ($, 
   expect(await hitTitles(ui)).toEqual(['1) Yeni sonuç'])
 })
 
+test('an older run of the same query that ends late does not replace the newer run', async ($, on) => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>(resolve => (release = resolve))
+  let started: () => void = () => undefined
+  const oldStarted = new Promise<void>(resolve => (started = resolve))
+  const clock = mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.log', () => ({ value: undefined }))
+  const first = SEARCH_OUTPUT.results[0]!
+  const older = { ...SEARCH_OUTPUT, query: 'kart', results: [{ ...first, title: 'Eski sonuç' }] }
+  const newer = { ...SEARCH_OUTPUT, query: 'kart', results: [{ ...first, title: 'Yeni sonuç' }] }
+  let searches = 0
+  on('process.run', async (_, e) => {
+    const isOld = e.argv.includes('--search=kart') && ++searches === 1
+    if (isOld) {
+      started()
+      await gate
+    }
+    return {
+      value: {
+        exitCode: 0,
+        stdout: JSON.stringify(isOld ? older : newer),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  // Same query twice: only the start time tells the two runs apart.
+  const oldRun = $.command.run({ ...RUN, args: 'ara kart' })
+  await oldStarted
+  await clock.advance(1_000)
+  await $.command.run({ ...RUN, args: 'ara kart' })
+  release()
+  await oldRun
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await hitTitles(ui)).toEqual(['1) Yeni sonuç'])
+})
+
 test('a result whose folder is not on its machine says so in the caption', async ($, on) => {
   const copyRow = { ...SEARCH_OUTPUT.results[0]!, cwdExists: false }
   world(on, [ok({ ...SEARCH_OUTPUT, results: [copyRow] })])

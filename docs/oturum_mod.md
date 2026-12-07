@@ -45,7 +45,7 @@ Arama bu makinede ve `local/machines.md` makinelerinde aynı anda çalışır. �
 Aranan yerler:
 
 - Transcript'ler: senin yazdığın mesajlar, Claude'un metni ve araç girdileri (komut, SQL). Araç girdisinin yalnız değerleri aranır, alan adları (`command`, `file_path`) aranmaz. Araç çıktıları, thinking ve eklenen bağlam aranmaz. Bot oturumları ve alt agent transcript'leri (`agent-*.jsonl`) aranmaz.
-- Devir notları ve detay notları: `.claude` klasörleri ve `~/.claude/handoff-archive`. Transcript silinse de not bulunur.
+- Devir notları ve detay notları: `.claude` klasörleri ve `~/.claude/handoff-archive`. Transcript silinse de not bulunur. Arama ev klasöründen en çok 6 klasör derine iner. `worktrees`, `node_modules`, `.git`, `Library`, `.Trash`, `.cache` ve `.npm` klasörlerine girmez. Bu yüzden worktree içindeki taslak not çıkmaz. Ev klasörü dışında açılan projelerin not klasörleri de okunur.
 - Dökümler (`~/.claude/handoff-dumps`): yalnız oturumun transcript'i artık yoksa.
 - Memory dosyaları: `~/.claude/projects/*/memory/*.md`.
 
@@ -55,7 +55,7 @@ Kurallar:
 - Sözcükler VE ile bağlanır. Bütün sözcükler aynı mesajda veya aynı satırda geçmelidir.
 - 2 harften kısa sözcük atılır. En çok 6 sözcük kullanılır.
 
-Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Hesap, eşleşmenin olduğu andaki hesaptır. Klasörü o makinede olmayan oturumda makine adından sonra "klasör bu makinede yok" yazar. Bu satır Desktop'un bir SSH oturumundan tuttuğu kopya olabilir. Bazen SSH makinesinde transcript silinir ama devir notu kalır. Bu durumda iki satır birleşir. Satır SSH makinesinde kalır, hesap ve transcript eşleşmeleri kopyadan gelir. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
+Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Transcript eşleşmesinde hesap, eşleşmenin olduğu andaki hesaptır. Satır yalnız notta eşleştiyse hesap, transcript'teki son hesaptır. Klasörü o makinede olmayan oturumda makine adından sonra "klasör bu makinede yok" yazar. Bu satır Desktop'un bir SSH oturumundan tuttuğu kopya olabilir. Bazen SSH makinesinde transcript silinir ama devir notu kalır. Bu durumda iki satır birleşir. Satır SSH makinesinde kalır, hesap ve transcript eşleşmeleri kopyadan gelir. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
 
 Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara` cevabı çalışan oturumun transcript'ine girer.
 
