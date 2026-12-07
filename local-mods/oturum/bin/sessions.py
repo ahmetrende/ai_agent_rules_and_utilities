@@ -628,7 +628,10 @@ def search_local(words, workers=None):
     home = os.path.expanduser("~")
     transcripts = {}
     for path in glob.glob(os.path.join(glob.escape(cfg), "projects", "*", "*.jsonl")):
-        transcripts[os.path.basename(path)[: -len(".jsonl")]] = path
+        session_id = os.path.basename(path)[: -len(".jsonl")]
+        # Subagent transcripts (agent-<id>.jsonl) repeat work of their parent session.
+        if not session_id.startswith("agent-"):
+            transcripts[session_id] = path
     rows = {}
     skipped = set()
     unreadable = 0
@@ -647,6 +650,9 @@ def search_local(words, workers=None):
             unreadable += 1
             continue
         session_id = os.path.basename(path)[: -len(".jsonl")]
+        if AGENT_TITLE.match(hit["title"] or ""):
+            skipped.add(session_id)
+            continue
         row = rows.setdefault(session_id, new_search_row(session_id))
         take_meta(row, hit)
         add_hit(row, "transcript", hit)
@@ -676,7 +682,7 @@ def search_local(words, workers=None):
             meta = None
             if session_id in transcripts:
                 meta = content_search.transcript_meta(transcripts[session_id])
-                if meta and meta["bot"]:
+                if meta and (meta["bot"] or AGENT_TITLE.match(meta["title"] or "")):
                     skipped.add(session_id)
                     return
             row = rows.setdefault(session_id, new_search_row(session_id))

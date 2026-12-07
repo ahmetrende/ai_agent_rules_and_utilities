@@ -658,6 +658,12 @@ class SearchTests(Base):
         write(os.path.join(cwd, ".claude", "k-handoff-b1.md"), "kart akışı\n")
         self.assertEqual(self.search("kart akışı")["results"], [])
 
+    def test_subagent_transcripts_are_skipped(self):
+        self.chat("agent-a1b2c3", {"cwd": self.work, "isSidechain": True}, say("kart akışı", "2026-12-01T10:00:00Z"))
+        self.chat("s1", {"cwd": self.work, "type": "custom-title", "customTitle": "agent-a9"},
+                  say("kart akışı", "2026-12-01T10:00:00Z"))
+        self.assertEqual(self.search("kart akışı")["results"], [])
+
     def test_memory_file_is_its_own_row(self):
         path = os.path.join(self.cfg, "projects", "-p", "memory", "kart.md")
         write(path, "---\nname: kart-notu\n---\nKart akışı tek kuyruk.\n", OLD_EPOCH)
