@@ -22,6 +22,22 @@ VARIANTS = {"i": "iIıİ", "ş": "şŞ", "ç": "çÇ", "ö": "öÖ", "ü": "üÜ
 # User records that are command output, not something the user typed.
 COMMAND_PREFIXES = ("<command-name>", "<command-message>", "<local-command-")
 
+TAIL_BYTES = 1 << 20
+HEAD_BYTES = 65536
+BOT_HEAD_LINES = 50
+BOT_PREFIX = "sdk-"
+MAX_WORKERS = 8
+
+# The same patterns as in sessions.py.
+CUSTOM_TITLE = re.compile(rb'"customTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
+AI_TITLE = re.compile(rb'"aiTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
+CWD = re.compile(rb'"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"')
+ORG = re.compile(rb'"credential_org"\s*,\s*"organizationUuid"\s*:\s*"([A-Za-z0-9-]{8,64})"')
+ENTRYPOINT = re.compile(rb'"entrypoint"\s*:\s*"([^"\\]*)"')
+# Records without searchable text. The raw line is checked before JSON decoding, so a large
+# tool output is not decoded. Claude Code writes transcript JSON without spaces.
+SKIP_MARKS = (b'"tool_result"', b'"type":"attachment"', b'"type":"api-request-blob"')
+
 
 def fold(text):
     """Lower case in which the four Turkish i letters are one letter: İ, I, ı and i become i."""
@@ -110,3 +126,153 @@ def excerpt(text, word, limit=EXCERPT_CHARS):
     if end < len(flat):
         out = out[:-1] + "…"
     return out
+
+
+def _decode(raw):
+    """Decode the inside of a JSON string literal (bytes). Return None on failure."""
+    try:
+        value = json.loads(b'"' + raw + b'"')
+    except ValueError:
+        return None
+    return value if isinstance(value, str) else None
+
+
+def _last(pattern, data):
+    last = None
+    for found in pattern.finditer(data):
+        last = found.group(1)
+    return None if last is None else _decode(last)
+
+
+def _is_bot(handle):
+    """True when the first entrypoint in the first BOT_HEAD_LINES lines starts with BOT_PREFIX."""
+    for number, line in enumerate(handle):
+        if number >= BOT_HEAD_LINES:
+            return False
+        found = ENTRYPOINT.search(line)
+        if found:
+            return found.group(1).decode("utf-8", "replace").startswith(BOT_PREFIX)
+    return False
+
+
+def _meta(data):
+    """Title, last cwd, first cwd and last account of a mapped transcript. Every record has a
+    cwd, so the last one is read from the end of the file."""
+    title = _last(CUSTOM_TITLE, data) or _last(AI_TITLE, data)
+    cwd = _last(CWD, data[max(0, len(data) - TAIL_BYTES):]) or _last(CWD, data)
+    first = CWD.search(data)
+    orgs = ORG.findall(data)
+    return {
+        "title": title,
+        "cwd": cwd,
+        "startCwd": _decode(first.group(1)) if first else None,
+        "orgId": orgs[-1].decode("ascii") if orgs else None,
+    }
+
+
+def _org_at(data, position):
+    """The account of the last credential record before position, else the first one after it.
+    A user can change the account in a session: this is the account of the moment of the match."""
+    before = after = None
+    for found in ORG.finditer(data):
+        if found.start() < position:
+            before = found.group(1)
+        else:
+            after = found.group(1)
+            break
+    value = before or after
+    return value.decode("ascii") if value else None
+
+
+def _scan(data, words):
+    first = word_regex(words[0])
+    others = [word_regex(word) for word in words[1:]]
+    seen = set()
+    count = 0
+    best = None  # (time, line start, text)
+    for found in first.finditer(data):
+        start = data.rfind(b"\n", 0, found.start()) + 1
+        if start in seen:
+            continue
+        seen.add(start)
+        end = data.find(b"\n", found.end())
+        line = data[start:] if end < 0 else data[start:end]
+        if any(mark in line for mark in SKIP_MARKS) or not all(rx.search(line) for rx in others):
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        for text in record_texts(record):
+            folded = fold(text)
+            if all(word in folded for word in words):
+                count += 1
+                when = record_time(record) or 0
+                if best is None or when >= best[0]:
+                    best = (when, start, text)
+                break
+    if not count:
+        return None
+    when, start, text = best
+    hit = _meta(data)
+    hit.update(matches=count, lastMatch=when or None, excerpt=excerpt(text, words[0]), orgId=_org_at(data, start))
+    return hit
+
+
+def scan_transcript_file(path, words):
+    """Search one transcript. A record matches when one of its texts holds every word.
+    Return None for no match, a bot session or an empty file, and {"unreadable": True}
+    when the file cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            if _is_bot(handle) or os.fstat(handle.fileno()).st_size == 0:
+                return None
+            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                return _scan(data, words)
+    except (OSError, ValueError):
+        return {"unreadable": True}
+
+
+def transcript_meta(path):
+    """{"bot", "title", "cwd", "startCwd", "orgId"} of a transcript, or None when it cannot be read."""
+    empty = {"title": None, "cwd": None, "startCwd": None, "orgId": None}
+    try:
+        with open(path, "rb") as handle:
+            if _is_bot(handle):
+                return dict(empty, bot=True)
+            if os.fstat(handle.fileno()).st_size == 0:
+                return dict(empty, bot=False)
+            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                meta = _meta(data)
+    except (OSError, ValueError):
+        return None
+    meta["bot"] = False
+    return meta
+
+
+def first_cwd(path):
+    """The first cwd in the head of a transcript, or None."""
+    try:
+        with open(path, "rb") as handle:
+            found = CWD.search(handle.read(HEAD_BYTES))
+    except OSError:
+        return None
+    return _decode(found.group(1)) if found else None
+
+
+def _job(job):
+    return scan_transcript_file(*job)
+
+
+def scan_many(paths, words, workers=None):
+    """scan_transcript_file() for each path, in path order. Worker processes share the work.
+    When the pool cannot start or breaks, this process does all of it."""
+    jobs = [(path, words) for path in paths]
+    count = workers if workers else min(MAX_WORKERS, os.cpu_count() or 1)
+    if count > 1 and len(jobs) > 1:
+        try:
+            with concurrent.futures.ProcessPoolExecutor(max_workers=count) as pool:
+                return list(pool.map(_job, jobs, chunksize=8))
+        except Exception:
+            pass
+    return [_job(job) for job in jobs]
