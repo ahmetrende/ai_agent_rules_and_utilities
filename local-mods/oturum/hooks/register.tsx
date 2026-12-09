@@ -211,7 +211,7 @@ type Row = {
   // The Desktop session of the row, open or closed, or null. A transfer text finds the child
   // sessions of the row by it.
   desk: OturumDesktop | null
-  // The Desktop session of a closed row: picking it sends the request with send_message.
+  // The Desktop session of a closed or offline row: picking it sends the request with send_message.
   wake: OturumDesktop | null
 }
 
@@ -432,7 +432,9 @@ const buildRows = (
       isCleared,
       isOffline: !peer && offlinePairs.has(x.session),
       desk: deskOf.get(x.session) ?? null,
-      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? (deskOf.get(x.session) ?? null) : null,
+      // An offline session is reached the same way as a closed one: send_message goes through the
+      // Desktop app (seen 2026-12-09: delivered, and the session wrote its handoff).
+      wake: !peer && !isCleared ? (deskOf.get(x.session) ?? null) : null,
       machine: x.machine,
       session: x.session,
       handoff,
@@ -1222,7 +1224,7 @@ export const register: Register = on => {
             </Button>
           </Box>
           <Text dimColor size="caption">
-            Kutu açık oturumlarda ve Desktop listesindeki kapalı oturumlarda var. Kapalı oturuma giden istek onu uyandırır ve bir tur çalıştırır. "bağlantı yok" yazan oturum için Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
+            Kutu açık oturumlarda ve Desktop listesindeki kapalı veya bağlantısı olmayan oturumlarda var. Kapalı veya bağlantısı olmayan oturuma giden istek Desktop üzerinden gider. Oturum uyanır ve bir tur çalışır. Kutusu olmayan "bağlantı yok" satırı için Yenile'ye bas. Devir notları yazılınca Yenile'ye bas, sonra bilgileri kopyala.
           </Text>
         </Box>
         <Input

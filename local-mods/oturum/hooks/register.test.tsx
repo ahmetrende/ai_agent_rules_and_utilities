@@ -665,7 +665,7 @@ const outputWith = (sessions: unknown[]) => ({
   machines: [{ name: 'mac', ok: true, error: null, sessions }],
 })
 
-test('open sessions get a check box, offline and closed ones do not', async ($, on) => {
+test('open sessions get a check box; offline and closed ones without a Desktop session do not', async ($, on) => {
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
@@ -673,11 +673,11 @@ test('open sessions get a check box, offline and closed ones do not', async ($, 
   expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 3. Kart akışı', '☐ 4. Notsuz oturum'])
   expect(await headings(ui)).toContain('Zeta işi')
   expect(await ui.find({ type: 'Button', key: 'pick:Zeta işi [z1]' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Kutu açık oturumlarda ve Desktop listesindeki kapalı oturumlarda var\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Kutu açık oturumlarda ve Desktop listesindeki kapalı veya bağlantısı olmayan oturumlarda var\./ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^2\. Zeta işi$/ })).toBeDefined()
   // Zeta is listed but offline: not "kapalı", and the hint says what to do.
   expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok \(Yenile'yi dene\)$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /"bağlantı yok" yazan oturum için Yenile'ye bas\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Kutusu olmayan "bağlantı yok" satırı için Yenile'ye bas\./ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -723,7 +723,7 @@ test('an open session where the user typed nothing is hidden and counted', async
   await ui.unmount()
 })
 
-test('an offline peer never gets a check box and "Tümünü seç" leaves it out', async ($, on) => {
+test('an offline peer without a Desktop session gets no check box and "Tümünü seç" leaves it out', async ($, on) => {
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
@@ -1760,5 +1760,24 @@ test('a picked session deeper than 3 levels under another picked session is its 
   expect(text).toContain('\n    Oturum ismi: Ara iki\n')
   expect(text).toContain('\n\nOturum ismi: Kart akışı\nMakine: mac\nKlasör: /w/cards\n')
   expect(text).not.toContain('yazılmayan')
+  await ui.unmount()
+})
+
+test('an offline session in the Desktop list gets a box, and the send reaches it with send_message', async ($, on) => {
+  const w = bulkWorld(on, AGENTS, undefined, OUTPUT, desktopList(ZETA_LAST + 30))
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok/ })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_z' })).toBeDefined()
+  await ui.press({ key: 'pick:desk:local_z' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+
+  const sendCalls = w.mcpCalls.filter(c => JSON.stringify(c).includes('send_message'))
+  expect(sendCalls).toHaveLength(1)
+  expect(JSON.stringify(sendCalls[0])).toContain('local_z')
+  expect(w.sends).toHaveLength(0)
+  expect(w.toasts).toContain('1 oturuma gönderildi')
   await ui.unmount()
 })
