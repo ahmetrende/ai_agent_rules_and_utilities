@@ -378,6 +378,9 @@ def collect_local(days):
                     "lastRecord": last,
                     "hasPrompt": prompt,
                     "sizeBytes": info.st_size,
+                    # The transcript file on this machine: a transfer text names it when the
+                    # session has no handoff.
+                    "transcript": path,
                     "handoff": handoff,
                     # False for a remote session whose transcript the app keeps here too.
                     "cwdExists": bool(cwd) and is_dir(cwd),

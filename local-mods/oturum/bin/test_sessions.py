@@ -89,6 +89,11 @@ class ScanTests(Base):
         self.session_file("s1", {"aiTitle": "First"}, {"aiTitle": "Second"}, {"cwd": "/x"})
         self.assertEqual(sessions.collect_local(3)["sessions"][0]["title"], "Second")
 
+    def test_row_has_the_transcript_path(self):
+        path = self.session_file("s1", {"cwd": "/x", "aiTitle": "T"})
+        item = sessions.collect_local(3)["sessions"][0]
+        self.assertEqual(item["transcript"], path)
+
     def test_subagent_files_old_files_and_bad_lines(self):
         self.session_file("top", {"cwd": "/x"})
         sub = os.path.join(self.cfg, "projects", "-p", "top", "subagents", "agent-1.jsonl")

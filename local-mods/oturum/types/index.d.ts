@@ -35,11 +35,16 @@ export type OturumSession = {
   hasPrompt?: boolean
   sizeBytes: number
   cwdExists: boolean
+  // The transcript file on its machine. Older output has none.
+  transcript?: string | null
   handoff: OturumHandoff | null
 }
 
 export type OturumMachine = {
   name: string
+  // The host name of the machine (sessions.py short_host). A transfer text names this machine
+  // by it. Missing when the machine did not answer.
+  host?: string | null
   ok: boolean
   error: string | null
   sessions: OturumSession[]
@@ -98,7 +103,8 @@ export type OturumArchived = { at: number; error?: string; keys: string[]; deskt
 
 // A session of the Desktop app's list that is not archived. id is its local_ id; last is the
 // epoch seconds of its last activity. A closed row of the pane is matched to one of these.
-export type OturumDesktop = { id: string; title: string; cwd: string; last: number }
+// startedBy is the local_ id of the session that started it with start_session (list_sessions).
+export type OturumDesktop = { id: string; title: string; cwd: string; last: number; startedBy?: string }
 
 export type OturumHit = {
   kind: 'session' | 'memory'
