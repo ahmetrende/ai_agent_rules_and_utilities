@@ -16,7 +16,7 @@ Kullanıcının iki Claude login'i var. Bir login'in limiti bitince kullanıcı 
 
 1. Mesajın ilk satırı `[oturum:tasima v1]` ile başlar.
 2. Mesajı kullanıcı yazdıysa "Kullanıcı yapıştırdı" bölümünü uygula.
-3. Mesaj bu oturumun ilk mesajıysa "Kullanıcı yapıştırdı" bölümünü uygula. Örnek: `start_session` brief'i veya kullanıcının tıkladığı kart.
+3. Bu oturumu başka bir oturum açtıysa "Başka oturumdan mesaj geldi" bölümünü uygula. Örnek: ilk mesaj bir `start_session` brief'i veya kullanıcının tıkladığı karttır. Neden: uygulama böyle bir turda `start_session` ile oturum açmayı reddeder. Bu ret 2026-12-09'da görüldü.
 4. Mesaj başka bir oturumdan geldiyse "Başka oturumdan mesaj geldi" bölümünü uygula. Desktop böyle bir mesajı gönderen oturumun başlığıyla işaretler.
 5. İşaret yoksa metni işleme. Sürüm `v1` değilse metni işleme. İki durumda da kullanıcıya şu satırı yaz: "Bu metin oturum-tasi biçiminde değil."
 
@@ -73,7 +73,7 @@ Bloğun makinesini şu sırayla bul. İlk uyan kural geçerlidir.
 3. SSH bağlantısının adını `/` işaretinden böl. Bir parça `Makine:` değeriyle aynıysa ve böyle tek bağlantı varsa oturumu o bağlantıda aç.
 4. Bir SSH bağlantısının `recentFolders` listesinde bloktaki klasör varsa ve böyle tek bağlantı varsa oturumu o bağlantıda aç. Bloktaki klasörün ana repo klasörü de sayılır.
 5. Bloktaki klasör bu makinede varsa oturumu bu makinede aç. Bloktaki klasörün ana repo klasörü de sayılır. Kontrol komutu: `test -d '<klasör>'`.
-6. Hiçbir kural uymazsa oturumu açma. Raporda "başarısız: SSH bağlantısı bulunamadı" yaz.
+6. Hiçbir kural uymazsa oturumu açma. Raporda "başarısız: <makine> makinesine buradan ulaşılamıyor, bloğu o makinedeki bir oturumda yapıştır" yaz. `<makine>` bloktaki `Makine:` değeridir. Örnek: metin bir SSH makinesindeki oturumda yapıştırıldı, blok ise Mac'e ait.
 
 `start_session` alanları:
 
@@ -123,21 +123,22 @@ Açılan ana oturumların ilk turu bitince Desktop dağıtıcıyı uyandırır. 
 2. Her açılan ana oturum için `startedBy` değeri o oturum olan satırları say. Bu sayı, rapordaki "N alt oturum açtı" değeridir.
 3. Her açılan ana oturumu üst düzeye taşı. Çağrı: `detach_session`.
 4. Son raporu yaz.
+5. Bir açılan ana bloğun alt bloğu varsa kullanıcıya şunu yaz: "<başlık> oturumunda alt oturumlar kart olarak bekliyor. O oturumda karta tıkla veya 'kartları başlat' yaz."
 
 Bu uyanma turunda `start_session` çağırma.
 
 ## Başka oturumdan mesaj geldi
 
-Bu oturum, bloğun var olan oturumudur. Başka oturumun mesajıyla başlayan turda yeni oturum açılamaz. Bu yüzden eksik alt oturum için kart öner.
+Bu oturum bloğun oturumudur. Bu oturumu başka bir oturum açtı veya ona mesaj gönderdi. Böyle bir turda yeni oturum açılamaz. Bu yüzden eksik alt oturum için kart öner. Bu oturumun başlığını değiştirme.
 
 1. Her doğrudan alt blok için eşleşen oturumu ara.
 2. Alt blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
 3. Alt blok hiçbir oturumla eşleşmezse kart öner. Çağrı: `start_session` ile `initiation: "own_initiative"`. `title`, `prompt`, `background` ve `context` alanları "Yeni oturumun yeri" bölümündeki gibidir.
 4. Kart `cwd` ve `host` alamaz. Kart bu oturumun klasöründe açılır.
-   - Alt bloğun klasörü bu oturumun klasörüyle aynıysa `use_worktree: false` ver.
-   - Alt bloğun ana repo klasörü bu oturumun ana repo klasörüyle aynıysa `use_worktree: true` ver.
+   - Her kartta `use_worktree: false` ver. Neden: SSH makinesinde `use_worktree: true` kartı açılırken düşer. Hata `remote_path_rejected` idi (2026-12-09).
    - İki klasör farklı repo'daysa kart önerme. Raporda "başarısız: kart başka klasörde açılamaz" yaz.
-5. Kısa rapor yaz.
+   - Alt bloğun klasörü farklıysa kartın `prompt`'unun başına şu satırı koy: "Bu oturum üst oturumun klasöründe açıldı. Asıl klasörün: <alt bloğun klasörü>. Dosya değiştirmeden önce bu farkı kullanıcıya söyle."
+5. Kısa rapor yaz. Her kart için kartın başlığını ve alt bloğun klasörünü yaz. Kullanıcıya şu satırı yaz: "Kartları açmak için karta tıkla veya bu oturumda 'kartları başlat' yaz."
 6. Bloğun `Prompt:` satırını uygula.
 
 ## Rapor
@@ -162,7 +163,7 @@ Son satır toplamdır: `N oturum: X mesaj, Y yeni, Z başarısız`.
 Taşıma raporu (ilk)
 1. Kart akışı: mesaj gitti (teslim), kart bekliyor: 1
 2. Zeta işi: açıldı, çalışıyor
-3. Dba işleri: başarısız: SSH bağlantısı bulunamadı
+3. Dba işleri: başarısız: mbp makinesine buradan ulaşılamıyor, bloğu o makinedeki bir oturumda yapıştır
 3 oturum: 1 mesaj, 1 yeni, 1 başarısız
 ```
 
