@@ -934,6 +934,9 @@ const blockLines = (node: TransferNode, indent: string): string[] => [
     : []),
 ]
 
+// True when the row's Desktop session started at least one session that is not archived.
+const hasChildren = (ctx: TransferCtx, r: Row): boolean => !!r.desk && childrenOf(ctx, r.desk.id).length > 0
+
 // The transfer text of some rows: the marker line, then one top block per row with its child
 // sessions. A row that is in the tree of another row is written only in that tree.
 const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => {
@@ -1148,7 +1151,14 @@ export const register: Register = on => {
         ...(ho && s
           ? [
               <Box flexDirection="row" gap={1}>
-                <Button key={`prompt:${id}`} onPress={press => copy($, ho.prompt, press.surface, 'Prompt')}>
+                <Button
+                  key={`prompt:${id}`}
+                  onPress={press =>
+                    hasChildren(ctx, r)
+                      ? copy($, transferText(ctx, [r]), press.surface, 'Taşıma metni')
+                      : copy($, ho.prompt, press.surface, 'Prompt')
+                  }
+                >
                   Prompt'u kopyala
                 </Button>
                 {!!folderOf(s) && (

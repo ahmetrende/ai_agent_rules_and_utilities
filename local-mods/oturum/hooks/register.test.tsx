@@ -1683,3 +1683,63 @@ test('a picked session in a worktree that is still there carries the worktree fo
   expect(w.copied.at(-1)!.text).toContain(`\nKlasör: ${WORKTREE}\n`)
   await ui.unmount()
 })
+
+// The transfer text of Kart akışı with FAMILY: two levels of child sessions.
+const TRANSFER_KART = [
+  TRANSFER_HEAD,
+  '',
+  'Oturum ismi: Kart akışı',
+  'Makine: mac',
+  'Klasör: /w/cards',
+  'Prompt: Devam et: kart akışı testleri.',
+  'Alt oturumlar:',
+  '  Oturum ismi: Notsuz oturum',
+  '  Makine: mac',
+  '  Klasör: /w/none',
+  `  Prompt: devir notu yok. Transcript: ${TRANSCRIPT_N}`,
+  '  Alt oturumlar:',
+  '    Oturum ismi: Zeta işi',
+  '    Makine: ubuntu',
+  '    Klasör: /srv/zeta',
+  '    Prompt: Zeta devam promptu.',
+].join('\n')
+
+test('the copy button of a closed session with child sessions copies the transfer text', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], archiveOf(FAMILY))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'prompt:aaaaaaaa-1111' })
+
+  expect(w.copied.map(c => c.text)).toEqual([TRANSFER_KART])
+  expect(w.toasts.at(-1)).toBe('Taşıma metni kopyalandı')
+  await ui.unmount()
+})
+
+test('the copy button of an open session also carries its child sessions', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, OUTPUT, archiveOf(FAMILY))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'prompt:aaaaaaaa-1111' })
+
+  expect(w.copied.map(c => c.text)).toEqual([TRANSFER_KART])
+  await ui.unmount()
+})
+
+test('the copy button of a session without child sessions copies only the prompt', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], archiveOf(FAMILY))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'prompt:dddddddd-4444' })
+
+  expect(w.copied.map(c => c.text)).toEqual(['Zeta devam promptu.'])
+  expect(w.toasts.at(-1)).toBe('Prompt kopyalandı')
+  await ui.unmount()
+})
+
+test('an archived child session does not count: the copy button copies only the prompt', async ($, on) => {
+  const archivedChild = deskRow('local_n', 'Notsuz oturum', '/w/none', { startedBy: 'local_k', isArchived: true })
+  const w = world(on, [ok(OUTPUT)], archiveOf([DESK_KART, archivedChild]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'prompt:aaaaaaaa-1111' })
+
+  expect(w.copied.map(c => c.text)).toEqual(['Devam et: kart akışı testleri.'])
+  expect(w.toasts.at(-1)).toBe('Prompt kopyalandı')
+  await ui.unmount()
+})
