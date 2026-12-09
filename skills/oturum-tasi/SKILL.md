@@ -1,0 +1,171 @@
+---
+name: oturum-tasi
+description: |
+  "[oturum:tasima v1]" ile başlayan taşıma metnini işler. Metni /oturum paneli kopyalar.
+  Metin, başka bir Claude login'indeki oturumların devir notlarını ve alt oturumlarını taşır.
+  Skill var olan oturuma mesaj gönderir. Olmayan oturumu start_session ile açar. Sonunda
+  başarılı / başarısız raporu yazar. Mesajın ilk satırı "[oturum:tasima v1]" ile başlıyorsa
+  bu skill'i kullan.
+---
+
+# oturum-tasi
+
+Kullanıcının iki Claude login'i var. Bir login'in limiti bitince kullanıcı öteki login'e geçer. Desktop her login'in oturumlarını ayrı tutar. `/oturum` paneli eski login'deki oturumların devir notlarını bir taşıma metnine yazar. Kullanıcı bu metni yeni login'de bir oturumun mesaj kutusunda yapıştırır. Bu skill metni işler.
+
+## Ne zaman çalışır
+
+1. Mesajın ilk satırı `[oturum:tasima v1]` ile başlar.
+2. Mesajı kullanıcı yazdıysa "Kullanıcı yapıştırdı" bölümünü uygula.
+3. Mesaj bu oturumun ilk mesajıysa "Kullanıcı yapıştırdı" bölümünü uygula. Örnek: `start_session` brief'i veya kullanıcının tıkladığı kart.
+4. Mesaj başka bir oturumdan geldiyse "Başka oturumdan mesaj geldi" bölümünü uygula. Desktop böyle bir mesajı gönderen oturumun başlığıyla işaretler.
+5. İşaret yoksa metni işleme. Sürüm `v1` değilse metni işleme. İki durumda da kullanıcıya şu satırı yaz: "Bu metin oturum-tasi biçiminde değil."
+
+## Metnin biçimi
+
+```
+[oturum:tasima v1] Bu metni oturum-tasi skill'iyle işle.
+
+Oturum ismi: <başlık>
+Makine: <makine adı>
+Klasör: <klasör>
+Prompt: <devir notu prompt'u>
+Alt oturumlar:
+  Oturum ismi: <başlık>
+  Makine: <makine adı>
+  Klasör: <klasör>
+  Prompt: <devir notu prompt'u>
+```
+
+- Girintisiz `Oturum ismi:` satırı bir ana blok başlatır.
+- İki boşluk girintili bloklar, üstündeki bloğun alt oturumlarıdır. Her seviye iki boşluk daha girintilidir.
+- `Alt oturumlar:` satırı yalnız alt oturumu olan blokta vardır.
+- `yazılmayan N oturum` satırı, panelin yazmadığı derin oturumları sayar. Bu satırı rapora aynen ekle.
+- `Prompt:` satırı, o bloğun oturumunun ilk işidir. Bu oturum yalnız kendi bloğunun prompt'unu uygular.
+- `Prompt: devir notu yok. Transcript: <yol>` satırında devir notu yoktur. O bloğun oturumu transcript dosyasını okur.
+
+Blok metni: bir blok ve altındaki bütün bloklar. Blok metnini göndermeden önce girintiyi azalt. Bloğun ilk satırı girintisiz olur. Blok metninin önüne işaret satırını ve bir boş satır koy.
+
+## Hazırlık
+
+1. Araçları yükle. ToolSearch sorgusu: `select:mcp__ccd_session_mgmt__list_sessions,mcp__ccd_session_mgmt__send_message,mcp__ccd_session_mgmt__detach_session,mcp__ccd_session_mgmt__set_session_title,mcp__ccd_session__start_session,mcp__ccd_session__list_start_targets`.
+2. Bu makinenin adını bul. Komut: `python3 -c 'import socket; print(socket.gethostname().split(".")[0])'`.
+3. Bu login'in oturumlarını oku. Çağrı: `list_sessions` ile `limit: 500`. Bu liste arşivlenmiş oturumları içermez.
+4. SSH bağlantılarını oku. Çağrı: `list_start_targets`.
+5. Blokları ayır. Bir blokta `Oturum ismi:` satırı yoksa o blok eksiktir. Bir blokta `Klasör:` satırı yoksa veya değeri `bilinmiyor` ise o blok da eksiktir. Eksik bloğu raporda "başarısız: blok eksik" diye yaz. Öteki blokları işle.
+
+## Eşleştirme
+
+Bir blok, bu login'deki bir oturumla iki koşul doğruysa eşleşir:
+
+1. Oturumun başlığı, bloktaki `Oturum ismi:` değeriyle aynıdır.
+2. Oturumun klasörü, bloktaki `Klasör:` değeriyle aynıdır. Klasörde `/.claude/worktrees/` varsa yalnız ondan önceki kısmı karşılaştır.
+
+- Birden çok oturum eşleşirse `lastActivityAt` değeri en yeni olanı seç.
+- `list_sessions` makine adı vermez. Bu yüzden eşleştirme makineye bakmaz.
+- Bu oturum `list_sessions` sonucunda yoktur. Bu yüzden bu oturum hiçbir blokla eşleşmez.
+
+## Yeni oturumun yeri
+
+Bloğun makinesini şu sırayla bul. İlk uyan kural geçerlidir.
+
+1. `Makine:` değeri bu makinenin adıysa oturumu bu makinede aç.
+2. Bir SSH bağlantısının adı `Makine:` değeriyle aynıysa oturumu o bağlantıda aç. Büyük ve küçük harf farkını yok say.
+3. SSH bağlantısının adını `/` işaretinden böl. Bir parça `Makine:` değeriyle aynıysa ve böyle tek bağlantı varsa oturumu o bağlantıda aç.
+4. Bir SSH bağlantısının `recentFolders` listesinde bloktaki klasör varsa ve böyle tek bağlantı varsa oturumu o bağlantıda aç. Bloktaki klasörün ana repo klasörü de sayılır.
+5. Bloktaki klasör bu makinede varsa oturumu bu makinede aç. Bloktaki klasörün ana repo klasörü de sayılır. Kontrol komutu: `test -d '<klasör>'`.
+6. Hiçbir kural uymazsa oturumu açma. Raporda "başarısız: SSH bağlantısı bulunamadı" yaz.
+
+`start_session` alanları:
+
+- Oturum bu makinede açılırsa `cwd` bloktaki klasördür.
+  - Klasör bir worktree ise ve duruyorsa `use_worktree: false` ver.
+  - Klasör bir worktree ise ve durmuyorsa `cwd` ana repo klasörüdür. `use_worktree: true` ver.
+  - Klasör bir worktree değilse `use_worktree: false` ver.
+  - Klasör yoksa ve ana repo klasörü de yoksa oturumu açma. Raporda "başarısız: klasör yok" yaz.
+- Oturum bir SSH bağlantısında açılırsa `target: "ssh"` ver. `host` bağlantının adıdır. `cwd` bloktaki klasördür. `use_worktree: false` ver.
+- Her durumda `context: "fresh"` ver.
+- `title` bloktaki `Oturum ismi:` değeridir. Sonraki taşıma bu başlıkla eşleşir.
+- `prompt` bloğun blok metnidir.
+- `background` şu metindir: "Bu oturum başka bir Claude login'inden taşındı. Kullanıcı /oturum panelinden taşıma metnini kopyaladı. Kullanıcı metni bu login'de yapıştırdı. Prompt'taki blok bu oturumun devir notunu ve alt oturumlarını verir. oturum-tasi skill'i bu bloğu işler."
+
+## Kullanıcı yapıştırdı
+
+Kullanıcı taşıma metnini yapıştırarak blokların açılmasını istedi. Bu yüzden `start_session` çağrısında `initiation: "user_asked"` ver.
+
+### Tek ana blok
+
+Bu oturum ana bloğun oturumudur.
+
+1. Bu oturumun başlığını ana bloğun `Oturum ismi:` değeri yap. Çağrı: `set_session_title` ile `session_id: "self"`. Başlık zaten aynıysa bu adımı atla.
+2. Her doğrudan alt blok için eşleşen oturumu ara.
+3. Alt blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+4. Alt blok hiçbir oturumla eşleşmezse yeni oturum aç. Çağrı: `start_session`. Bkz. "Yeni oturumun yeri".
+5. İlk raporu yaz. Bkz. "Rapor".
+6. Ana bloğun `Prompt:` satırını uygula.
+
+Açılan alt oturumların ilk turu bitince Desktop bu oturumu uyandırır. O turda son raporu yaz. O turda `start_session` çağırma.
+
+### İki veya daha çok ana blok
+
+Bu oturum dağıtıcıdır. Dağıtıcı hiçbir bloğun `Prompt:` satırını uygulamaz. Dağıtıcı yalnız dağıtır ve rapor yazar.
+
+1. Her ana blok için eşleşen oturumu ara.
+2. Ana blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+3. Ana blok hiçbir oturumla eşleşmezse yeni oturum aç. Çağrı: `start_session` ile `wake_when_done: true`.
+4. İlk raporu yaz.
+
+Açılan ana oturumların ilk turu bitince Desktop dağıtıcıyı uyandırır. O turda şu adımları uygula:
+
+1. Ailedeki oturumları oku. Çağrı: `list_sessions` ile `linked: true`.
+2. Her açılan ana oturum için `startedBy` değeri o oturum olan satırları say. Bu sayı, rapordaki "N alt oturum açtı" değeridir.
+3. Her açılan ana oturumu üst düzeye taşı. Çağrı: `detach_session`.
+4. Son raporu yaz.
+
+Bu uyanma turunda `start_session` çağırma.
+
+## Başka oturumdan mesaj geldi
+
+Bu oturum, bloğun var olan oturumudur. Başka oturumun mesajıyla başlayan turda yeni oturum açılamaz. Bu yüzden eksik alt oturum için kart öner.
+
+1. Her doğrudan alt blok için eşleşen oturumu ara.
+2. Alt blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+3. Alt blok hiçbir oturumla eşleşmezse kart öner. Çağrı: `start_session` ile `initiation: "own_initiative"`. `title`, `prompt`, `background` ve `context` alanları "Yeni oturumun yeri" bölümündeki gibidir.
+4. Kart `cwd` ve `host` alamaz. Kart bu oturumun klasöründe açılır.
+   - Alt bloğun klasörü bu oturumun klasörüyle aynıysa `use_worktree: false` ver.
+   - Alt bloğun ana repo klasörü bu oturumun ana repo klasörüyle aynıysa `use_worktree: true` ver.
+   - İki klasör farklı repo'daysa kart önerme. Raporda "başarısız: kart başka klasörde açılamaz" yaz.
+5. Kısa rapor yaz.
+6. Bloğun `Prompt:` satırını uygula.
+
+## Rapor
+
+Rapor, bu oturumun işlediği her bloğu bir satıra yazar. Tek ana blokta bu oturumun kendi bloğu rapora girmez.
+
+| Durum | Ne zaman |
+|---|---|
+| mesaj gitti (teslim) | `send_message` sonucunda `delivery: delivered` var. |
+| mesaj gitti (kuyrukta) | `send_message` sonucunda `delivery: queued` var. |
+| mesaj gitti (belirsiz) | `send_message` sonucunda `delivery: unconfirmed` var. |
+| kart bekliyor: N | Mesaj giden ana bloğun N alt bloğu bu login'de hiçbir oturumla eşleşmedi. Bu durumu mesaj durumunun arkasına ekle. |
+| açıldı, çalışıyor | `start_session` oturumu açtı. Oturumun ilk turu henüz bitmedi. Yalnız ilk raporda kullan. |
+| yeni açıldı, N alt oturum açtı | Açılan oturumun ilk turu bitti. Yalnız son raporda kullan. |
+| başarısız: sebep | Oturum açılmadı veya mesaj gitmedi. |
+
+Son satır toplamdır: `N oturum: X mesaj, Y yeni, Z başarısız`.
+
+Örnek ilk rapor:
+
+```
+Taşıma raporu (ilk)
+1. Kart akışı: mesaj gitti (teslim), kart bekliyor: 1
+2. Zeta işi: açıldı, çalışıyor
+3. Dba işleri: başarısız: SSH bağlantısı bulunamadı
+3 oturum: 1 mesaj, 1 yeni, 1 başarısız
+```
+
+## Hatalar
+
+- `start_session` hata verirse o bloğu raporda "başarısız: <hata>" diye yaz. Aynı çağrıyı tekrar yapma.
+- `send_message` hata verirse o bloğu raporda "başarısız: <hata>" diye yaz. Aynı çağrıyı tekrar yapma.
+- Bir araç yüklenmezse o araca bağlı blokları raporda "başarısız: <araç adı> yok" diye yaz.
+- `send_message` aracı yoksa `SendMessage` aracını kullan. `to` alanına oturumun `sessionId` değerini yaz.
