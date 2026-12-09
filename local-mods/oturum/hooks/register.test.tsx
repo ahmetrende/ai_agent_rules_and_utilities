@@ -25,6 +25,11 @@ const WRITTEN = Date.parse('2026-11-23T07:30:00Z') / 1000
 
 const file = (path: string, exists: boolean) => ({ path, exists })
 
+// The first line of a transfer text (the oturum-tasi skill reads texts that start with it).
+const TRANSFER_HEAD = "[oturum:tasima v1] Bu metni oturum-tasi skill'iyle işle."
+// The transcript of "Notsuz oturum" in OUTPUT.
+const TRANSCRIPT_N = '/cfg/projects/-w-none/cccccccc-3333.jsonl'
+
 const OUTPUT = {
   generated: ACTIVE,
   text: 'ÖZET METNİ',
@@ -90,6 +95,7 @@ const OUTPUT = {
           lastActivity: ACTIVE,
           sizeBytes: 1,
           cwdExists: true,
+          transcript: TRANSCRIPT_N,
           handoff: null,
         },
       ],
@@ -941,7 +947,7 @@ test('with nothing picked the send button sends nothing and says so', async ($, 
   await ui.unmount()
 })
 
-test('the copy button puts name, folder and prompt of the picked sessions on the clipboard', async ($, on) => {
+test('the copy button puts a transfer text of the picked sessions on the clipboard', async ($, on) => {
   const w = bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
@@ -952,18 +958,20 @@ test('the copy button puts name, folder and prompt of the picked sessions on the
   await ui.press({ key: 'copy-picked' })
 
   const text = w.copied.at(-1)!.text
-  const blocks = text.split('\n\n')
+  const [head, ...blocks] = text.split('\n\n')
+  expect(head).toBe(TRANSFER_HEAD)
   expect(blocks).toHaveLength(2)
   for (const block of blocks) {
     const lines = block.split('\n')
-    expect(lines).toHaveLength(3)
+    expect(lines).toHaveLength(4)
     expect(lines[0]).toMatch(/^Oturum ismi: /)
-    expect(lines[1]).toMatch(/^Klasör: /)
-    expect(lines[2]).toMatch(/^Prompt: /)
+    expect(lines[1]).toMatch(/^Makine: /)
+    expect(lines[2]).toMatch(/^Klasör: /)
+    expect(lines[3]).toMatch(/^Prompt: /)
   }
-  expect(text).toContain('Oturum ismi: Kart akışı')
+  expect(text).toContain('Oturum ismi: Kart akışı\nMakine: mac\nKlasör: /w/cards\n')
   expect(text).toContain('Oturum ismi: Notsuz oturum')
-  expect(text).toContain("Prompt: devir notu henüz yok (notlar yazılınca Yenile'ye bas)")
+  expect(text).toContain(`Prompt: devir notu yok. Transcript: ${TRANSCRIPT_N}`)
   expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı')
   await ui.unmount()
 })
@@ -1070,7 +1078,7 @@ test('a failed archive call shows everything and a caption', async ($, on) => {
   expect((await headings(ui)).length).toBe(3)
   expect(
     (await ui.find({ type: 'Text', text: /^Arşiv listesi okunamadı: / }))?.text,
-  ).toMatch(/Arşivlenenler de görünüyor\.$/)
+  ).toMatch(/Arşivlenenler de görünüyor\. Kopyalanan metinde alt oturumlar yok\.$/)
   await ui.unmount()
 })
 
@@ -1080,7 +1088,7 @@ test('an archive answer that is not a JSON array shows everything and a caption'
 
   expect((await headings(ui)).length).toBe(3)
   expect((await ui.find({ type: 'Text', text: /^Arşiv listesi okunamadı: / }))?.text).toBe(
-    'Arşiv listesi okunamadı: cevap JSON liste değil. Arşivlenenler de görünüyor.',
+    'Arşiv listesi okunamadı: cevap JSON liste değil. Arşivlenenler de görünüyor. Kopyalanan metinde alt oturumlar yok.',
   )
   await ui.unmount()
 })
@@ -1530,4 +1538,148 @@ test('a script error without results shows the error of the script', async ($, o
   expect(result.text).toBe('Arama yapılamadı: boom')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^Hata: boom$/ })).toBeDefined()
+})
+
+// A Desktop list row (list_sessions) for the transfer tests.
+const deskRow = (id: string, title: string, cwd: string, extra: Record<string, unknown> = {}) => ({
+  sessionId: id,
+  title,
+  cwd,
+  isArchived: false,
+  lastActivityAt: new Date(ACTIVE * 1000).toISOString(),
+  ...extra,
+})
+const DESK_KART = deskRow('local_k', 'Kart akışı', '/w/cards')
+// Kart akışı (mac) started Notsuz oturum (mac). Notsuz oturum started Zeta işi (ubuntu).
+const FAMILY = [
+  DESK_KART,
+  deskRow('local_n', 'Notsuz oturum', '/w/none', { startedBy: 'local_k' }),
+  deskRow('local_z', 'Zeta işi', '/srv/zeta', { startedBy: 'local_n' }),
+]
+// OUTPUT with the Kart akışı session changed by `change`.
+const withKart = (change: Record<string, unknown>) => {
+  const mac = OUTPUT.machines[0]!
+  const kart = { ...mac.sessions[0]!, ...change }
+  return { ...OUTPUT, machines: [{ ...mac, sessions: [kart, mac.sessions[1]!, mac.sessions[2]!] }, ...OUTPUT.machines.slice(1)] }
+}
+// Picks the closed Kart akışı row (its Desktop session local_k) and presses the copy button.
+const copyKart = async (ui: Awaited<ReturnType<typeof openBulk>>) => {
+  await ui.press({ key: 'pick:desk:local_k' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+}
+
+test('a picked child session whose parent is picked too is written once, under the parent', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], archiveOf([DESK_KART, deskRow('local_z', 'Zeta işi', '/srv/zeta', { startedBy: 'local_k' })]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_z' })
+  await copyKart(ui)
+
+  const text = w.copied.at(-1)!.text
+  expect(text.match(/Oturum ismi: Zeta işi/g)).toHaveLength(1)
+  expect(text).toContain('\nAlt oturumlar:\n  Oturum ismi: Zeta işi\n  Makine: ubuntu\n  Klasör: /srv/zeta\n  Prompt: Zeta devam promptu.')
+  expect(text).not.toContain('\n\nOturum ismi: Zeta işi')
+  await ui.unmount()
+})
+
+test('a failed Desktop list gives a transfer text without child sessions and says so', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, OUTPUT, () => ({ deny: 'server not connected' }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text).toBe(
+    [TRANSFER_HEAD, '', 'Oturum ismi: Kart akışı', 'Makine: mac', 'Klasör: /w/cards', 'Prompt: Devam et: kart akışı testleri.'].join('\n'),
+  )
+  expect((await ui.find({ type: 'Text', text: /^Arşiv listesi okunamadı: / }))?.text).toMatch(
+    /Kopyalanan metinde alt oturumlar yok\.$/,
+  )
+  await ui.unmount()
+})
+
+test('a block of this machine carries its host name, not "(bu makine)"', async ($, on) => {
+  const out = { ...OUTPUT, machines: [{ ...OUTPUT.machines[0]!, name: 'Mac (bu makine)', host: 'mbp' }, ...OUTPUT.machines.slice(1)] }
+  const w = bulkWorld(on, LIVE_KART, undefined, out)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text).toContain('\nOturum ismi: Kart akışı\nMakine: mbp\n')
+  expect(w.copied.at(-1)!.text).not.toContain('bu makine')
+  await ui.unmount()
+})
+
+test('a peer without a session is a block with unknown machine, folder and transcript', async ($, on) => {
+  const w = bulkWorld(on, AGENTS)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Yalnız peer [p1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text).toBe(
+    [TRANSFER_HEAD, '', 'Oturum ismi: Yalnız peer', 'Makine: bilinmiyor', 'Klasör: bilinmiyor', 'Prompt: devir notu yok. Transcript: bilinmiyor'].join('\n'),
+  )
+  await ui.unmount()
+})
+
+test('a child session without a transcript row takes the machine of its parent and an unknown transcript', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], archiveOf([DESK_KART, deskRow('local_l', 'Kayıp oturum', '/w/lost', { startedBy: 'local_k' })]))
+  const ui = await openBulk($, on)
+  await copyKart(ui)
+
+  expect(w.copied.at(-1)!.text).toContain(
+    '\n  Oturum ismi: Kayıp oturum\n  Makine: mac\n  Klasör: /w/lost\n  Prompt: devir notu yok. Transcript: bilinmiyor',
+  )
+  await ui.unmount()
+})
+
+test('a session deeper than 3 levels is not written and the text counts it', async ($, on) => {
+  const deep = [...FAMILY, deskRow('local_d', 'Derin oturum', '/w/deep', { startedBy: 'local_z' })]
+  const w = world(on, [ok(OUTPUT)], archiveOf(deep))
+  const ui = await openBulk($, on)
+  await copyKart(ui)
+
+  const text = w.copied.at(-1)!.text
+  expect(text).toContain('\n    Oturum ismi: Zeta işi\n')
+  expect(text).not.toContain('Derin oturum')
+  expect(text.endsWith('\n\nyazılmayan 1 oturum (3 seviyeden derin)')).toBe(true)
+  await ui.unmount()
+})
+
+test('a prompt with line breaks is one line in the block', async ($, on) => {
+  const handoff = { ...OUTPUT.machines[0]!.sessions[0]!.handoff!, prompt: 'Satır bir.\n  Satır iki.' }
+  const w = bulkWorld(on, LIVE_KART, undefined, withKart({ handoff }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text.endsWith('\nPrompt: Satır bir. Satır iki.')).toBe(true)
+  await ui.unmount()
+})
+
+const WORKTREE = '/w/cards/.claude/worktrees/k'
+
+test('a picked session in a worktree that is gone carries the main repo folder', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, withKart({ cwd: WORKTREE, startCwd: WORKTREE, folder: '/w/cards', cwdExists: false }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text).toContain('\nKlasör: /w/cards\n')
+  await ui.unmount()
+})
+
+test('a picked session in a worktree that is still there carries the worktree folder', async ($, on) => {
+  const w = bulkWorld(on, LIVE_KART, undefined, withKart({ cwd: WORKTREE, startCwd: WORKTREE, folder: '/w/cards', cwdExists: true }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'copy-picked' })
+
+  expect(w.copied.at(-1)!.text).toContain(`\nKlasör: ${WORKTREE}\n`)
+  await ui.unmount()
 })

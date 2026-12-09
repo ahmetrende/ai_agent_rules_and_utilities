@@ -7,6 +7,7 @@ import type {
   OturumDesktop,
   OturumHandoff,
   OturumHit,
+  OturumMachine,
   OturumPeer,
   OturumPeers,
   OturumSearch,
@@ -22,6 +23,8 @@ import type {
 // (marker [oturum:toplu-devir]). The command answers the Markdown the script made (data.text).
 // The pane lists the sessions that have a handoff, with search, account and machine filters
 // and a sort order. A time select sets how many days back the script looks (default 7).
+// The copy buttons write a transfer text (marker [oturum:tasima v1]) for the picked sessions
+// and for a session with child sessions. The oturum-tasi skill reads it in another login.
 
 const PANE = 'oturum'
 const TITLE = 'Oturumlar'
@@ -56,9 +59,19 @@ const EMPTY_QUERY = 'Sorgu boş: en az 2 harfli bir sözcük yaz.'
 // The answer of /oturum ara without a query: the search box is in the pane.
 const SEARCH_IN_PANE = "Arama kutusu panelde: sözcüğü yaz ve Enter'a bas."
 
+// The folder of a git worktree that Claude made: <repo>/.claude/worktrees/<name>.
+const WORKTREE_MARK = '/.claude/worktrees/'
+// The first line of a transfer text. The oturum-tasi skill reads texts that start with it.
+const TRANSFER_HEAD = "[oturum:tasima v1] Bu metni oturum-tasi skill'iyle işle."
+// A transfer text holds the top block and two levels of child sessions under it.
+const MAX_DEPTH = 3
+// sessions.py names this machine "<name> (bu makine)" (local_name).
+const LOCAL_SUFFIX = ' (bu makine)'
+const UNKNOWN = 'bilinmiyor'
+
 // The last refresh. Change the shape tag when OturumData changes: state outlives a reload.
 const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData | null, {
-  shape: 'oturum-4',
+  shape: 'oturum-5',
 })
 // The chosen time window in days. The next /oturum and Yenile use it too.
 const days = atom({ plugin: 'oturum', key: 'days' } as const, DEFAULT_DAYS, { shape: 'oturum-days-1' })
@@ -76,7 +89,7 @@ const picked = atom({ plugin: 'oturum', key: 'picked' } as const, [] as string[]
 })
 // Archived sessions from the Desktop app's session list, and the toggle that shows them anyway.
 const archived = atom({ plugin: 'oturum', key: 'archived' } as const, null as OturumArchived | null, {
-  shape: 'oturum-archived-2',
+  shape: 'oturum-archived-3',
 })
 const showArchived = atom({ plugin: 'oturum', key: 'showArchived' } as const, false, {
   shape: 'oturum-show-archived-1',
@@ -171,7 +184,7 @@ const titleOf = (s: OturumSession): string => s.title || String(s.sessionId ?? '
 
 // The folder to open a new session in. sessions.py sends it; older output has only cwd.
 const folderOf = (s: OturumSession): string =>
-  s.folder || (s.cwd ? s.cwd.split('/.claude/worktrees/')[0]! : '')
+  s.folder || (s.cwd ? s.cwd.split(WORKTREE_MARK)[0]! : '')
 
 // One line of the list. A row has a session (sessions.py), a live peer (ListAgents), or both.
 // A row with a peer is open and has a check box. A row with only a session is closed.
@@ -195,9 +208,15 @@ type Row = {
   isOffline: boolean
   // True when the handoff is not the session's own but the newest one before /clear.
   handoffFromClear: boolean
+  // The Desktop session of the row, open or closed, or null. A transfer text finds the child
+  // sessions of the row by it.
+  desk: OturumDesktop | null
   // The Desktop session of a closed row: picking it sends the request with send_message.
   wake: OturumDesktop | null
 }
+
+// A transcript row of a Desktop session and the handoff a transfer block shows for it.
+type DeskSession = { machine: string; session: OturumSession; handoff: OturumHandoff | null }
 
 // After /clear the Desktop app goes on in a new transcript with the same title and folder.
 // The new transcript starts soon after the old file was last written (its cost record): 3 to
@@ -295,13 +314,20 @@ const buildRows = (
   showAll: boolean,
   showCleared = false,
   desktop: readonly OturumDesktop[] = [],
-): { rows: Row[]; hidden: number; archivedHidden: number; clearedHidden: number; emptyHidden: number } => {
+): {
+  rows: Row[]
+  hidden: number
+  archivedHidden: number
+  clearedHidden: number
+  emptyHidden: number
+  byDesk: Map<string, DeskSession>
+} => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
   const { cleared, prev } = clearChains(all)
   // Desktop sessions by title and folder, and the newest transcript of each title and folder.
   const deskByKey = new Map<string, OturumDesktop[]>()
   for (const d of desktop) {
-    const key = deskKey(d.title, d.cwd.split('/.claude/worktrees/')[0]!)
+    const key = deskKey(d.title, d.cwd.split(WORKTREE_MARK)[0]!)
     deskByKey.set(key, [...(deskByKey.get(key) ?? []), d])
   }
   const newestByKey = new Map<string, OturumSession>()
@@ -310,6 +336,24 @@ const buildRows = (
     const key = deskKey(x.session.title, folderOf(x.session))
     const cur = newestByKey.get(key)
     if (!cur || (x.session.lastActivity ?? 0) > (cur.lastActivity ?? 0)) newestByKey.set(key, x.session)
+  }
+  // The Desktop session of every transcript, rows and hidden ones. byDesk goes the other way: a
+  // transfer block of a child session reads its machine, folder and handoff there. When two
+  // transcripts match one Desktop session, byDesk keeps the first (machine order, newest first).
+  const deskOf = new Map<OturumSession, OturumDesktop>()
+  const byDesk = new Map<string, DeskSession>()
+  for (const x of all) {
+    if (cleared.has(x.session)) continue
+    const desk = desktopOf(x.session, deskByKey, newestByKey)
+    if (!desk) continue
+    deskOf.set(x.session, desk)
+    if (!byDesk.has(desk.id)) {
+      byDesk.set(desk.id, {
+        machine: x.machine,
+        session: x.session,
+        handoff: x.session.handoff ?? chainHandoff(x.session, prev),
+      })
+    }
   }
   const byTitle = new Map<string, typeof all>()
   for (const x of all) {
@@ -341,6 +385,7 @@ const buildRows = (
         isCleared: false,
         isOffline: false,
         handoffFromClear: false,
+        desk: null,
         wake: null,
       })
     }
@@ -386,7 +431,8 @@ const buildRows = (
       isArchived,
       isCleared,
       isOffline: !peer && offlinePairs.has(x.session),
-      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? desktopOf(x.session, deskByKey, newestByKey) : null,
+      desk: deskOf.get(x.session) ?? null,
+      wake: !peer && !offlinePairs.has(x.session) && !isCleared ? (deskOf.get(x.session) ?? null) : null,
       machine: x.machine,
       session: x.session,
       handoff,
@@ -398,7 +444,7 @@ const buildRows = (
       last: x.session.lastRecord ?? x.session.lastActivity ?? 0,
     })
   }
-  return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden }
+  return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden, byDesk }
 }
 
 const lower = (text: string): string => text.toLocaleLowerCase('tr')
@@ -752,13 +798,20 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
           cwd?: unknown
           isArchived?: unknown
           lastActivityAt?: unknown
+          startedBy?: unknown
         }[]) {
           if (!row || typeof row.title !== 'string' || typeof row.cwd !== 'string' || !row.title || !row.cwd) continue
           const key = `${row.title}\n${row.cwd}`
           groups.set(key, (groups.get(key) ?? true) && row.isArchived === true)
           const last = typeof row.lastActivityAt === 'string' ? Date.parse(row.lastActivityAt) / 1000 : NaN
           if (typeof row.sessionId === 'string' && row.sessionId && Number.isFinite(last) && row.isArchived !== true) {
-            desktop.push({ id: row.sessionId, title: row.title, cwd: row.cwd, last })
+            desktop.push({
+              id: row.sessionId,
+              title: row.title,
+              cwd: row.cwd,
+              last,
+              ...(typeof row.startedBy === 'string' && row.startedBy ? { startedBy: row.startedBy } : {}),
+            })
           }
         }
         result = { at, keys: [...groups].filter(([, all]) => all).map(([key]) => key), desktop }
@@ -792,27 +845,121 @@ const refreshAll = async ($: EngineInterface): Promise<string> => {
   return text
 }
 
-// What "Seçilenlerin bilgilerini kopyala" puts on the clipboard: name, folder and prompt of each
-// picked session, a blank line between sessions. A session whose handoff is not listed yet says
-// so: the user presses Yenile after the notes are written.
 // The check box key of a row: the peer key of an open session, 'desk:<id>' of a closed Desktop
 // session that can be woken, or null (no box).
 const pickKeyOf = (r: Row): string | null => (r.peer ? r.peer.key : r.wake ? `desk:${r.wake.id}` : null)
 
-const pickedText = (rows: Row[], keys: string[]): string =>
-  rows
-    .filter(r => {
-      const key = pickKeyOf(r)
-      return key !== null && keys.includes(key)
-    })
-    .map(r =>
-      [
-        `Oturum ismi: ${r.title}`,
-        `Klasör: ${(r.session && folderOf(r.session)) || 'bilinmiyor'}`,
-        `Prompt: ${r.handoff ? r.handoff.prompt : "devir notu henüz yok (notlar yazılınca Yenile'ye bas)"}`,
-      ].join('\n'),
-    )
-    .join('\n\n')
+// The picked rows, in list order.
+const pickedRows = (rows: Row[], keys: string[]): Row[] =>
+  rows.filter(r => {
+    const key = pickKeyOf(r)
+    return key !== null && keys.includes(key)
+  })
+
+// What a transfer text is built from: the machines of the refresh, the Desktop list and the
+// transcript row of each Desktop session.
+type TransferCtx = {
+  machines: readonly OturumMachine[]
+  desktop: readonly OturumDesktop[]
+  byDesk: ReadonlyMap<string, DeskSession>
+}
+
+// One block of a transfer text and the blocks of its child sessions.
+type TransferNode = { title: string; machine: string; folder: string; prompt: string; children: TransferNode[] }
+
+const oneLine = (text: string): string => text.replace(/\s*\n\s*/g, ' ').trim()
+
+// The machine name a block carries: the host name for this machine, so that the session that
+// reads the text can tell its own machine; the machines.md name for an SSH machine.
+const machineLabel = (machines: readonly OturumMachine[], name: string | null): string => {
+  if (!name) return UNKNOWN
+  if (!name.endsWith(LOCAL_SUFFIX)) return name
+  return machines.find(m => m.name === name)?.host || name.slice(0, -LOCAL_SUFFIX.length)
+}
+
+// The folder a block carries: the folder the session was opened in (a worktree stays a
+// worktree), or the main repo when that worktree is gone from its machine.
+const blockFolder = (s: OturumSession | null, d: OturumDesktop | null): string => {
+  const opened = d?.cwd || s?.startCwd || s?.cwd || ''
+  if (!opened) return UNKNOWN
+  const gone = s?.cwdExists === false && opened.includes(WORKTREE_MARK)
+  return gone ? opened.split(WORKTREE_MARK)[0]! : opened
+}
+
+const promptLine = (handoff: OturumHandoff | null, s: OturumSession | null): string =>
+  handoff ? oneLine(handoff.prompt) : `devir notu yok. Transcript: ${s?.transcript || UNKNOWN}`
+
+// The Desktop sessions that the session `id` started. The list holds no archived session.
+const childrenOf = (ctx: TransferCtx, id: string): OturumDesktop[] => ctx.desktop.filter(d => d.startedBy === id)
+
+// The blocks of the child sessions of `parentId` at `level` (the top block is level 1). A
+// session deeper than MAX_DEPTH is not written: it and the sessions under it go to dropped.
+// seen holds every id of the tree and stops a loop.
+const childNodes = (
+  ctx: TransferCtx,
+  parentId: string,
+  parentMachine: string,
+  level: number,
+  seen: Set<string>,
+  dropped: { n: number },
+): TransferNode[] =>
+  childrenOf(ctx, parentId).flatMap(d => {
+    if (seen.has(d.id)) return []
+    seen.add(d.id)
+    if (level > MAX_DEPTH) {
+      dropped.n += 1
+      childNodes(ctx, d.id, parentMachine, level + 1, seen, dropped)
+      return []
+    }
+    const hit = ctx.byDesk.get(d.id) ?? null
+    const machine = hit ? machineLabel(ctx.machines, hit.machine) : parentMachine
+    return [
+      {
+        title: d.title,
+        machine,
+        folder: blockFolder(hit?.session ?? null, d),
+        prompt: promptLine(hit?.handoff ?? null, hit?.session ?? null),
+        children: childNodes(ctx, d.id, machine, level + 1, seen, dropped),
+      },
+    ]
+  })
+
+const blockLines = (node: TransferNode, indent: string): string[] => [
+  `${indent}Oturum ismi: ${node.title}`,
+  `${indent}Makine: ${node.machine}`,
+  `${indent}Klasör: ${node.folder}`,
+  `${indent}Prompt: ${node.prompt}`,
+  ...(node.children.length > 0
+    ? [`${indent}Alt oturumlar:`, node.children.map(c => blockLines(c, `${indent}  `).join('\n')).join('\n\n')]
+    : []),
+]
+
+// The transfer text of some rows: the marker line, then one top block per row with its child
+// sessions. A row that is in the tree of another row is written only in that tree.
+const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => {
+  const tops = rows.map(r => {
+    const seen = new Set<string>(r.desk ? [r.desk.id] : [])
+    const dropped = { n: 0 }
+    const machine = machineLabel(ctx.machines, r.machine)
+    const node: TransferNode = {
+      title: r.title,
+      machine,
+      folder: blockFolder(r.session, r.desk),
+      prompt: promptLine(r.handoff, r.session),
+      children: r.desk ? childNodes(ctx, r.desk.id, machine, 2, seen, dropped) : [],
+    }
+    // seen now holds the ids under this row only.
+    if (r.desk) seen.delete(r.desk.id)
+    return { r, node, under: seen, dropped: dropped.n }
+  })
+  const kept = tops.filter(t => !t.r.desk || !tops.some(o => o !== t && o.under.has(t.r.desk!.id)))
+  const dropped = kept.reduce((n, t) => n + t.dropped, 0)
+  return [
+    TRANSFER_HEAD,
+    ...kept.map(t => blockLines(t.node, '').join('\n')),
+    ...(dropped > 0 ? [`yazılmayan ${dropped} oturum (${MAX_DEPTH} seviyeden derin)`] : []),
+  ].join('\n\n')
+}
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -927,6 +1074,7 @@ export const register: Register = on => {
     const showClr = (await read($, showCleared)) ?? false
     const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [])
     const shown = view(built.rows, q, acc, mach, order)
+    const ctx: TransferCtx = { machines: d.machines, desktop: arch?.desktop ?? [], byDesk: built.byDesk }
     const liveShown = shown.filter(r => r.peer)
     const n = pickedKeys.length
     // Bot sessions (Agent SDK, claude -p): sessions.py leaves them out and only counts them.
@@ -1047,12 +1195,12 @@ export const register: Register = on => {
             <Button
               key="copy-picked"
               onPress={press => {
-                const text = pickedText(built.rows, pickedKeys)
-                if (!text) {
+                const rows = pickedRows(built.rows, pickedKeys)
+                if (rows.length === 0) {
                   $.ui.toast('Önce oturum seç')
                   return
                 }
-                return copy($, text, press.surface, 'Seçilenlerin bilgileri')
+                return copy($, transferText(ctx, rows), press.surface, 'Seçilenlerin bilgileri')
               }}
               {...(n > 0 ? {} : { dimColor: true })}
             >
@@ -1108,7 +1256,7 @@ export const register: Register = on => {
           </Button>
         </Box>
         {!!arch?.error && (
-          <Text dimColor size="caption">{`Arşiv listesi okunamadı: ${arch.error}. Arşivlenenler de görünüyor.`}</Text>
+          <Text dimColor size="caption">{`Arşiv listesi okunamadı: ${arch.error}. Arşivlenenler de görünüyor. Kopyalanan metinde alt oturumlar yok.`}</Text>
         )}
         {!!d.error && <Text>{`Hata: ${d.error}`}</Text>}
         <Box flexDirection="column">
