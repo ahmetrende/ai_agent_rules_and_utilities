@@ -83,6 +83,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `skills/i-have-adhd` | İngilizce orijinal. |
 | `skills/humanizer` | İngilizce orijinal. |
 | `skills/asd-ste100` | İngilizce orijinal. |
+| `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. |
 | `UPSTREAM.md` | Kaynak repo'lar, commit'ler ve lisanslar. |
 | `install.sh` | Claude Code kurulumu. `--check` ile yalnız karşılaştırır. |
 

@@ -39,4 +39,4 @@ Testler (repo kökünden):
 
 Kurulum, makine listesi biçimi ve sınırlar: ai_agent_rules repo'sunda `docs/oturum_mod.md`.
 
-"Seçilenlerin bilgilerini kopyala" butonu seçili oturumların bilgilerini tek seferde panoya koyar. Her oturum için üç satır yazar: "Oturum ismi:", "Klasör:" ve "Prompt:". Oturumlar arasında boş satır olur. Devir notu henüz listede olmayan oturumda prompt yerine bir uyarı yazar: notlar yazılınca Yenile'ye bas, sonra kopyala. Seçim yokken buton soluk görünür.
+"Seçilenlerin bilgilerini kopyala" butonu seçili oturumların taşıma metnini panoya koyar. Metin `[oturum:tasima v1]` satırıyla başlar. Her oturum için dört satır yazar: "Oturum ismi:", "Makine:", "Klasör:" ve "Prompt:". Alt oturumlar girintili yazılır. Alt oturumu olan oturumda "Prompt'u kopyala" da taşıma metnini kopyalar. Metni öteki login'de bir oturuma yapıştır: `oturum-tasi` skill'i oturumları açar veya onlara mesaj gönderir. Ayrıntı: `docs/oturum_mod.md`, "Başka login'e taşıma".

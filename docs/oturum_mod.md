@@ -88,7 +88,24 @@ Sınırlar:
 - Başka izin kipindeki oturum mesajı kullanıcının onayına kadar tutabilir.
 - "Gönderildi", mesajın alıcının kuyruğuna girdiği anlamına gelir. Notun yazıldığını göstermez.
 
-"Seçilenlerin bilgilerini kopyala" butonu seçili oturumların bilgilerini tek seferde panoya koyar. Her oturum için üç satır yazar: "Oturum ismi:", "Klasör:" ve "Prompt:". Oturumlar arasında boş satır olur. Devir notu henüz listede olmayan oturumda prompt yerine bir uyarı yazar: notlar yazılınca Yenile'ye bas, sonra kopyala. Seçim yokken buton soluk görünür.
+"Seçilenlerin bilgilerini kopyala" butonu seçili oturumların taşıma metnini panoya koyar. Metin `[oturum:tasima v1]` satırıyla başlar. Her oturum için dört satır yazar: "Oturum ismi:", "Makine:", "Klasör:" ve "Prompt:". Oturumlar arasında boş satır olur. Devir notu olmayan oturumda prompt satırı transcript dosyasının yolunu verir. Notlar yazılınca Yenile'ye bas, sonra kopyala. Seçim yokken buton soluk görünür.
+
+### Başka login'e taşıma
+
+Desktop her login'in oturumlarını ayrı tutar. Bir login'in limiti bitince oturumları öteki login'de görünmez. Taşıma metni bu oturumları alt oturumlarıyla öteki login'e taşır.
+
+1. Eski login'de `/oturum` panelini aç.
+2. Taşınacak oturumları seç. "Seçilenlerin bilgilerini kopyala" butonuna bas. Tek oturum için o oturumun "Prompt'u kopyala" butonu da yeter.
+3. Yeni login'e geç. Bir oturum aç. Metni yapıştır ve gönder.
+
+- Alt oturumu olan oturumda "Prompt'u kopyala" taşıma metnini kopyalar. Alt oturumu olmayan oturumda yalnız prompt'u kopyalar.
+- Alt oturum, onu `start_session` ile açan oturumun altına yazılır. Arşivlenmiş alt oturum yazılmaz. En çok 3 seviye yazılır.
+- Metni `oturum-tasi` skill'i işler. Tek oturumluk metinde yapıştırılan oturum o oturum olur ve alt oturumlarını açar. Çok oturumluk metinde yapıştırılan oturum yalnız dağıtır: var olan oturuma mesaj gönderir, olmayanı açar.
+- Skill oturumları başlık ve klasörle eşleştirir. Desktop'un oturum listesi makine adı vermez.
+- Mesaj alan var olan oturum yeni oturum açamaz. Eksik alt oturumları için kart önerir.
+- Skill yapıştırma turunun sonunda ilk raporu yazar. Açılan oturumların ilk turu bitince son raporu yazar. Her oturum bir satırdır.
+- SSH makinesindeki oturum için skill Desktop'taki SSH bağlantısını arar. `local/machines.md` içindeki makine adı Desktop'taki bağlantı adıyla aynıysa bağlantı kesin bulunur.
+- Taşıma metni en son yazılmış devir notunu taşır. Limiti bitmiş oturum yeni not yazamaz.
 
 ## Veri nereden gelir
 
