@@ -1743,3 +1743,22 @@ test('an archived child session does not count: the copy button copies only the 
   expect(w.toasts.at(-1)).toBe('Prompt kopyalandı')
   await ui.unmount()
 })
+
+test('a picked session deeper than 3 levels under another picked session is its own block', async ($, on) => {
+  const chain = [
+    deskRow('local_z', 'Zeta işi', '/srv/zeta'),
+    deskRow('local_x', 'Ara bir', '/w/x', { startedBy: 'local_z' }),
+    deskRow('local_y', 'Ara iki', '/w/y', { startedBy: 'local_x' }),
+    { ...DESK_KART, startedBy: 'local_y' },
+  ]
+  const w = world(on, [ok(OUTPUT)], archiveOf(chain))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_z' })
+  await copyKart(ui)
+
+  const text = w.copied.at(-1)!.text
+  expect(text).toContain('\n    Oturum ismi: Ara iki\n')
+  expect(text).toContain('\n\nOturum ismi: Kart akışı\nMakine: mac\nKlasör: /w/cards\n')
+  expect(text).not.toContain('yazılmayan')
+  await ui.unmount()
+})

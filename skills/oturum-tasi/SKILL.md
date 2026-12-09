@@ -94,7 +94,10 @@ Kullanıcı taşıma metnini yapıştırarak blokların açılmasını istedi. B
 
 ### Tek ana blok
 
-Bu oturum ana bloğun oturumudur.
+Önce ana blok için eşleşen oturumu ara. Bkz. "Eşleştirme".
+
+- Ana blok bir oturumla eşleşirse ana bloğun oturumu bu login'de zaten var. O oturuma blok metnini gönder. Çağrı: `send_message`. Sonra raporu yaz ve dur. Bu oturumun başlığını değiştirme. Alt blokları işleme. `Prompt:` satırını uygulama.
+- Ana blok hiçbir oturumla eşleşmezse bu oturum ana bloğun oturumudur. Aşağıdaki adımları uygula.
 
 1. Bu oturumun başlığını ana bloğun `Oturum ismi:` değeri yap. Çağrı: `set_session_title` ile `session_id: "self"`. Başlık zaten aynıysa bu adımı atla.
 2. Her doğrudan alt blok için eşleşen oturumu ara.
@@ -139,7 +142,7 @@ Bu oturum, bloğun var olan oturumudur. Başka oturumun mesajıyla başlayan tur
 
 ## Rapor
 
-Rapor, bu oturumun işlediği her bloğu bir satıra yazar. Tek ana blokta bu oturumun kendi bloğu rapora girmez.
+Rapor, bu oturumun işlediği her bloğu bir satıra yazar. Tek ana blokta bu oturumun kendi bloğu rapora girmez. Ana blok var olan bir oturumla eşleştiyse rapor yalnız ana bloğun satırıdır.
 
 | Durum | Ne zaman |
 |---|---|

@@ -100,7 +100,7 @@ Desktop her login'in oturumlarını ayrı tutar. Bir login'in limiti bitince otu
 
 - Alt oturumu olan oturumda "Prompt'u kopyala" taşıma metnini kopyalar. Alt oturumu olmayan oturumda yalnız prompt'u kopyalar.
 - Alt oturum, onu `start_session` ile açan oturumun altına yazılır. Arşivlenmiş alt oturum yazılmaz. En çok 3 seviye yazılır.
-- Metni `oturum-tasi` skill'i işler. Tek oturumluk metinde yapıştırılan oturum o oturum olur ve alt oturumlarını açar. Çok oturumluk metinde yapıştırılan oturum yalnız dağıtır: var olan oturuma mesaj gönderir, olmayanı açar.
+- Metni `oturum-tasi` skill'i işler. Tek oturumluk metinde yapıştırılan oturum o oturum olur ve alt oturumlarını açar. O oturum bu login'de zaten varsa skill yalnız ona mesaj gönderir. Çok oturumluk metinde yapıştırılan oturum yalnız dağıtır: var olan oturuma mesaj gönderir, olmayanı açar.
 - Skill oturumları başlık ve klasörle eşleştirir. Desktop'un oturum listesi makine adı vermez.
 - Mesaj alan var olan oturum yeni oturum açamaz. Eksik alt oturumları için kart önerir.
 - Skill yapıştırma turunun sonunda ilk raporu yazar. Açılan oturumların ilk turu bitince son raporu yazar. Her oturum bir satırdır.

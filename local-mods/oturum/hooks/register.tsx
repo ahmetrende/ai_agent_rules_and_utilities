@@ -894,23 +894,25 @@ const childrenOf = (ctx: TransferCtx, id: string): OturumDesktop[] => ctx.deskto
 
 // The blocks of the child sessions of `parentId` at `level` (the top block is level 1). A
 // session deeper than MAX_DEPTH is not written: it and the sessions under it go to dropped.
-// seen holds every id of the tree and stops a loop.
+// seen holds every id of the tree and stops a loop. written holds the ids of the blocks.
 const childNodes = (
   ctx: TransferCtx,
   parentId: string,
   parentMachine: string,
   level: number,
   seen: Set<string>,
-  dropped: { n: number },
+  written: Set<string>,
+  dropped: Set<string>,
 ): TransferNode[] =>
   childrenOf(ctx, parentId).flatMap(d => {
     if (seen.has(d.id)) return []
     seen.add(d.id)
     if (level > MAX_DEPTH) {
-      dropped.n += 1
-      childNodes(ctx, d.id, parentMachine, level + 1, seen, dropped)
+      dropped.add(d.id)
+      childNodes(ctx, d.id, parentMachine, level + 1, seen, written, dropped)
       return []
     }
+    written.add(d.id)
     const hit = ctx.byDesk.get(d.id) ?? null
     const machine = hit ? machineLabel(ctx.machines, hit.machine) : parentMachine
     return [
@@ -919,7 +921,7 @@ const childNodes = (
         machine,
         folder: blockFolder(hit?.session ?? null, d),
         prompt: promptLine(hit?.handoff ?? null, hit?.session ?? null),
-        children: childNodes(ctx, d.id, machine, level + 1, seen, dropped),
+        children: childNodes(ctx, d.id, machine, level + 1, seen, written, dropped),
       },
     ]
   })
@@ -938,25 +940,27 @@ const blockLines = (node: TransferNode, indent: string): string[] => [
 const hasChildren = (ctx: TransferCtx, r: Row): boolean => !!r.desk && childrenOf(ctx, r.desk.id).length > 0
 
 // The transfer text of some rows: the marker line, then one top block per row with its child
-// sessions. A row that is in the tree of another row is written only in that tree.
+// sessions. A row that is written in the tree of another row is written only in that tree. A
+// row deeper than MAX_DEPTH under another row is its own top block.
 const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => {
   const tops = rows.map(r => {
     const seen = new Set<string>(r.desk ? [r.desk.id] : [])
-    const dropped = { n: 0 }
+    const written = new Set<string>()
+    const dropped = new Set<string>()
     const machine = machineLabel(ctx.machines, r.machine)
     const node: TransferNode = {
       title: r.title,
       machine,
       folder: blockFolder(r.session, r.desk),
       prompt: promptLine(r.handoff, r.session),
-      children: r.desk ? childNodes(ctx, r.desk.id, machine, 2, seen, dropped) : [],
+      children: r.desk ? childNodes(ctx, r.desk.id, machine, 2, seen, written, dropped) : [],
     }
-    // seen now holds the ids under this row only.
-    if (r.desk) seen.delete(r.desk.id)
-    return { r, node, under: seen, dropped: dropped.n }
+    return { r, node, written, dropped }
   })
-  const kept = tops.filter(t => !t.r.desk || !tops.some(o => o !== t && o.under.has(t.r.desk!.id)))
-  const dropped = kept.reduce((n, t) => n + t.dropped, 0)
+  const kept = tops.filter(t => !t.r.desk || !tops.some(o => o !== t && o.written.has(t.r.desk!.id)))
+  // A dropped session counts once, and not when the text writes it in another place.
+  const shown = new Set(kept.flatMap(t => [...t.written, ...(t.r.desk ? [t.r.desk.id] : [])]))
+  const dropped = new Set(kept.flatMap(t => [...t.dropped]).filter(id => !shown.has(id))).size
   return [
     TRANSFER_HEAD,
     ...kept.map(t => blockLines(t.node, '').join('\n')),
