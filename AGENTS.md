@@ -82,7 +82,8 @@ Senden: <Benden beklenen karar, aksiyon veya cevap.>
 - İlk cümle cevabın kendisidir. Yalnız bu cümleyi okusam da sonucu bilirim.
 - En çok 3 madde yaz. Her madde tek kısa cümle olsun. Madde gerekmiyorsa madde yazma.
 - Madde başına bold etiket koyma.
-- Ayrı bir tl;dr veya "Kararlar" başlığı yazma.
+- Başlık (`##`) ve bold bölüm etiketi kullanma. Örnek bold bölüm etiketi: `**Yapıldı**`. Başlık yalnız detaylı cevapta olur.
+- "Kararlar" başlığı yazma. `tl;dr` için bkz. "Uzun yanıtta `tl;dr`" bölümü.
 - Yanıtı 6 satırda tut.
 
 ### Eksik bilgi kontrolü
@@ -97,9 +98,25 @@ Kısa cevap, bilmem gereken bir bilgiyi atmaz. Göndermeden önce yanıtta şu b
 
 Bu bilgilerden biri yanıtta yoksa ekle. Bilgi 6 satıra sığmıyorsa 6 satırı aş. Bilgiyi atma.
 
+### Uzun yanıtta `tl;dr`
+
+Yanıt 10 satırdan uzunsa sonuç cümlesinin başına `tl;dr: ` yaz. Bu kural iki biçim için de geçerlidir.
+
+- Satırları sayarken çizgiyi ve "Senden:" kısmını da say. Boş satırları sayma.
+- `tl;dr` ayrı bir satır değildir. Sonuç cümlesinin kendisidir.
+- `tl;dr` tek cümledir. Yalnız bu cümleyi okusam da sonucu bilirim.
+- Yanıt 10 satır veya daha kısaysa `tl;dr:` yazma.
+
+Örnek ilk iki satır:
+
+```
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+tl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
+```
+
 ### Detaylı cevap
 
-"Detay", "açıkla" veya "neden" dersem detaylı cevap ver.
+"Detay", "açıkla" veya "neden" dersem detaylı cevap ver. Bu sözcükleri kullanmadıysam kısa cevap ver. Durum raporu ve plan da kısa cevaptır.
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -143,6 +160,17 @@ Senden:
 1. B50, eski kart kopyaları: Bot açılırken bu kopyalar silinsin mi? Önerim: evet. Cevap: "evet" veya "hayır".
 2. B41, CPU alarmı: Eşik %80 mi, %90 mı olsun? Önerim: %90.
 ```
+
+### Sonraki adım kutusu
+
+Desktop uygulaması yanıtın altında bir sonraki adım kutusu gösterir. Kutuyu `wrap_up` aracı doldurur. Kutu tek bir soru ve en çok iki düğme gösterir. Kutu, "Senden:" kısmında olmayan bir şeyi sormaz.
+
+- "Senden:" kısmında tek karar varsa kutu bu kararı sorar. İlk düğme önerindir.
+- "Senden:" kısmında iki veya daha çok karar varsa kutu tek bir toplu soru sorar. Soru: "N kararda önerilerimle devam edeyim mi?" İlk düğme: "Evet, hepsi".
+- N, "Senden:" kısmındaki karar sayısıdır. Benim yapacağım işler N'e girmez.
+- İkinci düğme gerçek bir seçenekse onu ekle. Örnek: "Yalnız 1".
+- "Evet, hepsi" cevabı gelirse her kararda önerini uygula.
+- "Senden:" kısmında karar yoksa kutuya soru ve düğme koyma. Kutu yalnız özeti gösterir.
 
 ### Ara durum
 

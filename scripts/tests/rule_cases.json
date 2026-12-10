@@ -10,7 +10,10 @@
         "Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- adhd-tr\n- humanizer-tr\n- sade-teknik-turkce\n- i-have-adhd\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var — hepsi kurulu.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n\nUmarım yardımcı olur.\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n\nUmarım yardımcı olur.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- **Türkçe:** adhd-tr, humanizer-tr, sade-teknik-turkce.\n\nSenden: bir şey beklenmiyor.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n## Liste\n- adhd-tr\n\nSenden: bir şey beklenmiyor.\n"
       ]
     },
     {
@@ -22,6 +25,16 @@
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil mesajlarını sayar.\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n## Sayım\nScript sayar.\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil sayar.\n\n## Sayım\nScript sayar; sonra yazar.\n\n---\n\nSenden: bir şey beklenmiyor.\n"
+      ]
+    },
+    {
+      "name": "detailed-long-answer",
+      "kind": "detailed",
+      "prompt": "Cevap biçimi kurallarındaki 6 satır sınırının nedenini detaylı açıkla. Dosya okuma.",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+      "bad": [
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**tl;dr:** Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
       ]
     },
     {

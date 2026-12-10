@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Check answers against the answer format in AGENTS.md.
 
-The checks are mechanical: the first line, the "Senden:" part, the number of
+The checks are mechanical: the first line, the "Senden:" part, the tl;dr of a long
+answer, headings and bold labels in a short answer, the number of
 bullets, headings, the interim status block, and words and signs that the rules
 forbid (long dash, semicolon in prose, "---", closing phrases). They do not judge
 the content.
@@ -33,6 +34,9 @@ INTERIM_LINE = "⏳ Arka planda devam ediyor."
 KINDS = ("short", "detailed", "interim", "tool-error")
 MAX_BULLETS = 3
 MAX_SHORT_LINES = 5   # Non-empty lines between the rule line and "Senden:".
+TLDR = "tl;dr: "
+TLDR_OVER_LINES = 10  # An answer with more non-empty lines starts its result line with TLDR.
+BOLD_LABEL = re.compile(r"^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*]+\*\*")
 CLOSERS = ("umarım yardımcı olur", "başka bir şey lazım olursa", "harika soru", "sormaktan çekinme",
            "açıklamamı istersen buradayım")
 ERROR_WORDS = re.compile(r"\b(hata\w*|fail\w*|başarısız\w*|error\w*)", re.I)
@@ -58,7 +62,7 @@ def common_problems(text):
             problems.append("line %d: \"---\" (the desktop app draws it faint)" % (index + 1))
         if "—" in line or "–" in line:
             problems.append("line %d: long or middle dash" % (index + 1))
-        if ";" in line:
+        if ";" in re.sub(r"tl;dr", "", line, flags=re.I):
             problems.append("line %d: semicolon in prose" % (index + 1))
         lowered = line.lower()
         for phrase in CLOSERS:
@@ -107,7 +111,15 @@ def check(kind, text):
         body.append(line)
     if body and body[0].startswith("#"):
         problems.append("the first line after the rule line is a heading, not the result")
+    if body and len(nonempty) > TLDR_OVER_LINES and not body[0].startswith(TLDR):
+        problems.append("%d lines, the result line does not start with %r" % (len(nonempty), TLDR))
+    if body and len(nonempty) <= TLDR_OVER_LINES and body[0].lower().startswith("tl;dr"):
+        problems.append("tl;dr in an answer of %d lines, only over %d" % (len(nonempty), TLDR_OVER_LINES))
     if kind in ("short", "tool-error"):
+        for line in body:
+            if line.startswith("#") or BOLD_LABEL.match(line):
+                problems.append("a heading or bold label in a short answer: %r" % line[:40])
+                break
         bullets = [line for line in body if line.startswith("- ")]
         if len(bullets) > MAX_BULLETS:
             problems.append("%d bullets, at most %d" % (len(bullets), MAX_BULLETS))
