@@ -71,6 +71,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/local_info.sh` | Eksik `local/ben.md` ve `local/reader-tools.txt` dosyaları için soru sorar. `--check` ile yalnız durumu gösterir. |
 | `scripts/status.sh` | Kurulumun durumunu tek tabloda gösterir. `./install.sh --status` bu script'i çalıştırır. |
 | `scripts/codex_rules.py` | Kuralları Codex için tek dosyaya yazar: `~/.codex/AGENTS.md`. |
+| `scripts/bot_rules.py` | Kuralların bir bot'a uyan kısmını verir. Liste: `exports/bot.json`. Ayrıntı: `docs/bot_export.md`. |
 | `scripts/verify.sh` | Test'leri kurulum yapmadan çalıştırır. CI da bunu çalıştırır. |
 | `scripts/rule_check.py` | Yanıt biçimini örnek görevlerle denetler. Örnekler: `scripts/tests/rule_cases.json`. |
 | `scripts/tests/` | `scripts/` altındaki Python script'lerinin test'leri. |

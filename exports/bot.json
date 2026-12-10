@@ -1,0 +1,16 @@
+{
+  "about": "What scripts/bot_rules.py exports for a bot that does not read CLAUDE.md, for example a Claude Agent SDK bot that runs with setting_sources=[]. sections: the '## ' sections of AGENTS.md, by heading text, in this order. skills: folders in skills/. Sections about the Desktop app, Claude Code tools and personal data stay out.",
+  "sections": [
+    "Dil",
+    "Saat",
+    "Terimler: Türkçe mi, İngilizce mi",
+    "Doğrulama",
+    "Yazım stili: Sade Teknik Türkçe (her zaman açık)",
+    "AI izlerinden kaçın (her zaman açık)"
+  ],
+  "skills": [
+    "adhd-tr",
+    "humanizer-tr",
+    "sade-teknik-turkce"
+  ]
+}

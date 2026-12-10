@@ -13,6 +13,7 @@
 #   oturum-py                    python3 -m unittest in local-mods/oturum/bin
 #   sade-lint                    the linter self test
 #   rule-check                   the answer format self test (scripts/rule_check.py)
+#   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
 #   mod-usage-feed, mod-oturum   claude plugin test. Skipped when there is no claude CLI.
 #
 # The installer runs more variants: a fallback PATH without git and python3, and
@@ -97,6 +98,7 @@ unittest_suite scripts - "${REPO_DIR}/scripts/tests"
 unittest_suite oturum-py "$(expect EXPECT_SESSIONS_PY)" "${REPO_DIR}/local-mods/oturum/bin"
 self_suite sade-lint python3 "${REPO_DIR}/skills/sade-teknik-turkce/scripts/sade-lint.py" --selftest
 self_suite rule-check python3 "${REPO_DIR}/scripts/rule_check.py" --selftest
+self_suite bot-export python3 "${REPO_DIR}/scripts/bot_rules.py" --check
 
 for mod in usage-feed oturum; do
   if [[ "${mod}" == usage-feed ]]; then want="$(expect EXPECT_MOD)"; else want="$(expect EXPECT_MOD_OTURUM)"; fi

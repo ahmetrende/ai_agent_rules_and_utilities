@@ -1,0 +1,32 @@
+# Bot için kural export'u
+
+Bu belge, kuralların CLAUDE.md okumayan bir bot'a nasıl taşındığını anlatır.
+
+## Neden
+
+Bazı bot'lar CLAUDE.md dosyalarını okumaz. Örnek: Claude Agent SDK ile çalışan ve `setting_sources=[]` kullanan bir Slack bot'u. Bu ayar bir güvenlik kararıdır. Dışarıdaki bir ayar dosyası bot'a tool izni veremez. Böyle bir bot kuralların bir kopyasını kendi repo'sunda tutar.
+
+## Ne gider
+
+`exports/bot.json` listesi gidecek parçaları seçer:
+
+- `sections`: `AGENTS.md` içindeki `## ` bölümleri. Bölümdeki import satırlarının yerine dosyanın metni gelir.
+- `skills`: `skills/` altındaki skill klasörleri.
+
+Desktop uygulamasına, Claude Code araçlarına ve kişisel bilgiye bağlı bölümler listede yoktur. Örnek: "Yanıt biçimi", "Ben", "Skill'ler".
+
+## Komutlar
+
+- `python3 scripts/bot_rules.py --print`: kural metnini yazar.
+- `python3 scripts/bot_rules.py --manifest`: JSON manifest yazar. İçinde commit, kural metninin sha256'sı ve her skill dosyasının sha256'sı vardır.
+- `python3 scripts/bot_rules.py --check`: listedeki her bölümün ve skill'in var olduğunu kontrol eder. `scripts/verify.sh` bu kontrolü çalıştırır.
+
+Kural metni, script'i çalıştıran makinenin `local/` dosyalarını da içerir. Örnek: `local/override.md`.
+
+## Bot tarafında senkron
+
+1. Bot repo'su kural metnini, skill dosyalarını ve manifest'i kopyalar.
+2. Kontrol zamanı gelince bot repo'su yeni manifest'i alır ve kendi kopyasıyla karşılaştırır.
+3. Fark varsa bir kişi diff'i okur ve kopyayı günceller. Kopya otomatik güncellenmez.
+
+Bir bölümün adı değişirse `--check` hata verir. Bu durumda `exports/bot.json` listesini de güncelle.
