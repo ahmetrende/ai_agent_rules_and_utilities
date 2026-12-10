@@ -136,7 +136,8 @@ Senden: <Benden beklenen karar, aksiyon veya cevap.>
 ### "Senden:" kısmı
 
 - Her yanıt "Senden:" kısmıyla biter. Bu kural iki biçim için de geçerlidir. Ara durum yanıtı bu kuralın dışındadır.
-- Benden bir karar, aksiyon veya cevap bekliyorsan "Senden:" satırına yaz.
+- Kararları önce soru kartıyla sor. Bkz. "Soru kartı" bölümü.
+- Kartla sorulmayan kararı, aksiyonu veya cevabı "Senden:" satırına yaz. Kartla cevaplanan kararı tekrar yazma.
 - Birden çok şey bekliyorsan "Senden:" altına numaralı liste yaz. En önemlisini ilk sıraya koy.
 - Hiçbir şey beklemiyorsan şu satırı yaz: `Senden: bir şey beklenmiyor.`
 - "Senden:" kısmından sonra metin yazma.
@@ -161,10 +162,49 @@ Senden:
 2. B41, CPU alarmı: Eşik %80 mi, %90 mı olsun? Önerim: %90.
 ```
 
+### Soru kartı
+
+Soru kartı, `AskUserQuestion` aracının gösterdiği karttır. Benden karar bekliyorsan kararları bu kartla sor.
+
+Kartın zamanı:
+
+- Kartı işin sonunda, son yanıttan önce aç.
+- Arka planda iş sürerken kart açma. Kartı iş durunca aç.
+- Cevap gelince kararları uygula. Sonra son yanıtı yaz.
+- Kart cevapsız kalırsa kararları "Senden:" kısmında sor.
+- Kart aracı yoksa kararları "Senden:" kısmında sor. Örnek: Codex, `claude -p`.
+
+Kartın düzeni:
+
+- Bütün kararları tek kartta sor. Bir kart en çok 4 sayfa alır.
+- İlk sayfa, evet/hayır kararlarının checkbox listesidir. Bu sayfada `multiSelect` açıktır.
+- Checkbox listesi en çok 4 madde alır. Her madde tek karardır.
+- Maddeyi, "evet" cevabı bir şeyi değiştirecek biçimde yaz. Örnek: "Eski kart kopyaları silinsin".
+- İşaretlenmeyen madde "hayır" sayılır. "Hayır" hiçbir şeyi değiştirmez.
+- Bu sayfanın sorusu şudur: "Onayladığın maddeleri işaretle. İşaretlemediğin madde "hayır" sayılır."
+- Önerdiğin maddenin etiketinin sonuna "(Önerilen)" yaz.
+- Şu kararları ayrı sayfada, tek seçimle sor:
+  1. İkiden çok seçeneği olan karar. Örnek: eşik %80, %90 veya %95.
+  2. Geri alınamayan karar. Örnek: silme, prod db'ye yazma.
+  3. "Hayır" cevabının da bir şeyi değiştirdiği karar.
+- Ayrı sayfada önerdiğin seçeneği ilk sıraya koy. Etiketinin sonuna "(Önerilen)" yaz.
+- "Diğer" seçeneğini sen ekleme. Uygulama bu seçeneği kendisi ekler.
+- Kararlar karta sığmazsa en acil kararları sor. İlk kart cevaplanınca kalan kararları ikinci kartta sor.
+
+Soruların dili:
+
+- Soru tek cümledir. Arkasından tek cümlelik somut bir örnek gelir.
+- Örnek soru: "CPU alarm eşiği %90 olsun mu? Örnek: CPU 5 dakika %85'te kalırsa alarm gelmez."
+- Checkbox maddesinde etiket kararı söyler. Açıklama, sonucu ve örneği söyler.
+- Seçenek açıklaması seçeneğin sonucunu söyler. Örnek: "Kopyalar silinir. Silinen kopya geri gelmez."
+- Kart açıkken önceki mesajlar ekranda olmayabilir. Her soru ve her madde tek başına anlaşılır olmalı.
+- Kimliği tek başına yazma. Örnek kimlik: B50, PR 97. Kimliği yazarsan konuyu da yaz.
+
 ### Sonraki adım kutusu
 
 Desktop uygulaması yanıtın altında bir sonraki adım kutusu gösterir. Kutuyu `wrap_up` aracı doldurur. Kutu tek bir soru ve en çok iki düğme gösterir. Kutu, "Senden:" kısmında olmayan bir şeyi sormaz.
 
+- Kutu, soru kartıyla cevaplanan kararı tekrar sormaz.
 - "Senden:" kısmında tek karar varsa kutu bu kararı sorar. İlk düğme önerindir.
 - "Senden:" kısmında iki veya daha çok karar varsa kutu tek bir toplu soru sorar. Soru: "N kararda önerilerimle devam edeyim mi?" İlk düğme: "Evet, hepsi".
 - N, "Senden:" kısmındaki karar sayısıdır. Benim yapacağım işler N'e girmez.
