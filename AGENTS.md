@@ -83,7 +83,7 @@ Senden: <Benden beklenen karar, aksiyon veya cevap.>
 - En çok 3 madde yaz. Her madde tek kısa cümle olsun. Madde gerekmiyorsa madde yazma.
 - Madde başına bold etiket koyma.
 - Başlık (`##`) ve bold bölüm etiketi kullanma. Örnek bold bölüm etiketi: `**Yapıldı**`. Başlık yalnız detaylı cevapta olur.
-- "Kararlar" başlığı yazma. `tl;dr` için bkz. "Uzun yanıtta `tl;dr`" bölümü.
+- "Kararlar" başlığı yazma. `[TL;DR]` için bkz. "Uzun yanıtta `[TL;DR]`" bölümü.
 - Yanıtı 6 satırda tut.
 
 ### Eksik bilgi kontrolü
@@ -98,20 +98,21 @@ Kısa cevap, bilmem gereken bir bilgiyi atmaz. Göndermeden önce yanıtta şu b
 
 Bu bilgilerden biri yanıtta yoksa ekle. Bilgi 6 satıra sığmıyorsa 6 satırı aş. Bilgiyi atma.
 
-### Uzun yanıtta `tl;dr`
+### Uzun yanıtta `[TL;DR]`
 
-Yanıt 10 satırdan uzunsa sonuç cümlesinin başına `tl;dr: ` yaz. Bu kural iki biçim için de geçerlidir.
+Yanıt 10 satırdan uzunsa çizgiden sonraki satıra `[TL;DR]` yaz. Sonuç cümlesini bunun altındaki satıra yaz. Bu kural iki biçim için de geçerlidir.
 
-- Satırları sayarken çizgiyi ve "Senden:" kısmını da say. Boş satırları sayma.
-- `tl;dr` ayrı bir satır değildir. Sonuç cümlesinin kendisidir.
-- `tl;dr` tek cümledir. Yalnız bu cümleyi okusam da sonucu bilirim.
-- Yanıt 10 satır veya daha kısaysa `tl;dr:` yazma.
+- Satırları sayarken çizgiyi ve "Senden:" kısmını da say. Boş satırları ve `[TL;DR]` satırını sayma.
+- `[TL;DR]` satırında başka metin olmaz. Etiketi bold veya code içine alma.
+- `[TL;DR]` altındaki sonuç tek cümledir. Yalnız bu cümleyi okusam da sonucu bilirim.
+- Yanıt 10 satır veya daha kısaysa `[TL;DR]` yazma.
 
-Örnek ilk iki satır:
+Örnek ilk üç satır:
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-tl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
+[TL;DR]
+Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
 ```
 
 ### Detaylı cevap

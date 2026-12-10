@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check answers against the answer format in AGENTS.md.
 
-The checks are mechanical: the first line, the "Senden:" part, the tl;dr of a long
-answer, headings and bold labels in a short answer, the number of
+The checks are mechanical: the first line, the "Senden:" part, the [TL;DR] line of a
+long answer, headings and bold labels in a short answer, the number of
 bullets, headings, the interim status block, and words and signs that the rules
 forbid (long dash, semicolon in prose, "---", closing phrases). They do not judge
 the content.
@@ -34,8 +34,8 @@ INTERIM_LINE = "⏳ Arka planda devam ediyor."
 KINDS = ("short", "detailed", "interim", "tool-error")
 MAX_BULLETS = 3
 MAX_SHORT_LINES = 5   # Non-empty lines between the rule line and "Senden:".
-TLDR = "tl;dr: "
-TLDR_OVER_LINES = 10  # An answer with more non-empty lines starts its result line with TLDR.
+TLDR = "[TL;DR]"
+TLDR_OVER_LINES = 10  # Over this many non-empty lines (TLDR not counted), TLDR is its own line before the result.
 BOLD_LABEL = re.compile(r"^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*]+\*\*")
 CLOSERS = ("umarım yardımcı olur", "başka bir şey lazım olursa", "harika soru", "sormaktan çekinme",
            "açıklamamı istersen buradayım")
@@ -109,25 +109,31 @@ def check(kind, text):
         if line.startswith("Senden:"):
             break
         body.append(line)
-    if body and body[0].startswith("#"):
+    has_tldr = bool(body) and body[0] == TLDR
+    counted = len(nonempty) - (1 if has_tldr else 0)
+    result = body[1:] if has_tldr else body
+    if result and result[0].startswith("#"):
         problems.append("the first line after the rule line is a heading, not the result")
-    if body and len(nonempty) > TLDR_OVER_LINES and not body[0].startswith(TLDR):
-        problems.append("%d lines, the result line does not start with %r" % (len(nonempty), TLDR))
-    if body and len(nonempty) <= TLDR_OVER_LINES and body[0].lower().startswith("tl;dr"):
-        problems.append("tl;dr in an answer of %d lines, only over %d" % (len(nonempty), TLDR_OVER_LINES))
+    if has_tldr and not result:
+        problems.append("no result line under %r" % TLDR)
+    if body and counted > TLDR_OVER_LINES and not has_tldr:
+        problems.append("%d lines, the line after the rule line is not %r alone" % (counted, TLDR))
+    old_style = bool(body) and body[0].lstrip("*[").lower().startswith("tl;dr")
+    if counted <= TLDR_OVER_LINES and (has_tldr or old_style):
+        problems.append("tl;dr in an answer of %d lines, only over %d" % (counted, TLDR_OVER_LINES))
     if kind in ("short", "tool-error"):
-        for line in body:
+        for line in result:
             if line.startswith("#") or BOLD_LABEL.match(line):
                 problems.append("a heading or bold label in a short answer: %r" % line[:40])
                 break
-        bullets = [line for line in body if line.startswith("- ")]
+        bullets = [line for line in result if line.startswith("- ")]
         if len(bullets) > MAX_BULLETS:
             problems.append("%d bullets, at most %d" % (len(bullets), MAX_BULLETS))
-        if len(body) > MAX_SHORT_LINES:
-            problems.append("%d lines before \"Senden:\", at most %d" % (len(body), MAX_SHORT_LINES))
-    if kind == "detailed" and not any(line.startswith("## ") for line in body):
+        if len(result) > MAX_SHORT_LINES:
+            problems.append("%d lines before \"Senden:\", at most %d" % (len(result), MAX_SHORT_LINES))
+    if kind == "detailed" and not any(line.startswith("## ") for line in result):
         problems.append("a detailed answer has a \"## \" heading")
-    if kind == "tool-error" and not ERROR_WORDS.search(" ".join(body[:2])):
+    if kind == "tool-error" and not ERROR_WORDS.search(" ".join(result[:2])):
         problems.append("the first lines do not name the error or the failed test")
     return problems
 
