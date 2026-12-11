@@ -12,6 +12,7 @@ Bazı bot'lar CLAUDE.md dosyalarını okumaz. Örnek: Claude Agent SDK ile çal�
 
 - `sections`: `AGENTS.md` içindeki `## ` bölümleri. Bölümdeki import satırlarının yerine dosyanın metni gelir.
 - `skills`: `skills/` altındaki skill klasörleri.
+- `line_edits`: bot'a uymayan tek satırlar. Her düzenleme bir bölümdeki tam satırı (`old`) değiştirir (`new`). `new` değeri `null` ise satır silinir. Düzenleme import satırını da silebilir. Örnek: Kahya'ya `local/override.md` ve terim profili gitmez.
 
 Desktop uygulamasına, Claude Code araçlarına ve kişisel bilgiye bağlı bölümler listede yoktur. Örnek: "Yanıt biçimi", "Ben", "Skill'ler".
 
@@ -29,4 +30,4 @@ Kural metni, script'i çalıştıran makinenin `local/` dosyalarını da içerir
 2. Kontrol zamanı gelince bot repo'su yeni manifest'i alır ve kendi kopyasıyla karşılaştırır.
 3. Fark varsa bir kişi diff'i okur ve kopyayı günceller. Kopya otomatik güncellenmez.
 
-Bir bölümün adı değişirse `--check` hata verir. Bu durumda `exports/bot.json` listesini de güncelle.
+Bir bölümün adı değişirse `--check` hata verir. Bu durumda `exports/bot.json` listesini de güncelle. `AGENTS.md` içinde düzenlenen bir satır değişirse `--check` yine hata verir. Bu durumda `line_edits` içindeki `old` satırını güncelle.

@@ -63,8 +63,11 @@ class BotRulesTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
 
-    def config(self, sections, skills):
-        self.write("exports/bot.json", json.dumps({"sections": sections, "skills": skills}))
+    def config(self, sections, skills, edits=None):
+        data = {"sections": sections, "skills": skills}
+        if edits is not None:
+            data["line_edits"] = edits
+        self.write("exports/bot.json", json.dumps(data))
 
     def run_script(self, *args):
         return subprocess.run([sys.executable, os.path.join(self.repo, "scripts", "bot_rules.py"), *args],
@@ -103,6 +106,30 @@ class BotRulesTest(unittest.TestCase):
     def test_check_passes(self):
         result = self.run_script("--check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_line_edits_replace_and_delete_lines(self):
+        self.config(["Dil", "Terimler"], ["demo"], [
+            {"section": "Dil", "old": "Türkçe yaz.", "new": "Sorunun dilinde yaz."},
+            {"section": "Terimler", "old": "@local/override.md", "new": None},
+        ])
+        out = self.run_script("--print").stdout
+        self.assertIn("Sorunun dilinde yaz.", out)
+        self.assertNotIn("Türkçe yaz.", out)
+        self.assertNotIn("breaking change", out)
+        self.assertNotIn("\n\n\n", out)
+        self.assertEqual(self.run_script("--check").returncode, 0)
+
+    def test_check_fails_when_an_edit_line_is_missing(self):
+        self.config(["Dil"], ["demo"], [{"section": "Dil", "old": "No such line.", "new": None}])
+        result = self.run_script("--check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No such line.", result.stdout)
+
+    def test_check_fails_for_an_edit_in_a_section_that_is_not_exported(self):
+        self.config(["Dil"], ["demo"], [{"section": "Terimler", "old": "@local/override.md", "new": None}])
+        result = self.run_script("--check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Terimler", result.stdout)
 
     def test_manifest_hashes_match_the_text_and_files(self):
         printed = self.run_script("--print").stdout

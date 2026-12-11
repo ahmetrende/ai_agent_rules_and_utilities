@@ -1,8 +1,7 @@
 {
-  "about": "What scripts/bot_rules.py exports for a bot that does not read CLAUDE.md, for example a Claude Agent SDK bot that runs with setting_sources=[]. sections: the '## ' sections of AGENTS.md, by heading text, in this order. skills: folders in skills/. Sections about the Desktop app, Claude Code tools and personal data stay out.",
+  "about": "What scripts/bot_rules.py exports for a bot that does not read CLAUDE.md, for example a Claude Agent SDK bot that runs with setting_sources=[]. sections: the '## ' sections of AGENTS.md, by heading text, in this order. skills: folders in skills/. line_edits: lines of those sections that the bot gets in another form or not at all. Sections about the Desktop app, Claude Code tools and personal data stay out. Kahya decisions of 2026-12-11: no Saat section (the bot keeps its own clock rule), no language lines for Claude Code, no override.md step and no term profile.",
   "sections": [
     "Dil",
-    "Saat",
     "Terimler: Türkçe mi, İngilizce mi",
     "Doğrulama",
     "Yazım stili: Sade Teknik Türkçe (her zaman açık)",
@@ -12,5 +11,67 @@
     "adhd-tr",
     "humanizer-tr",
     "sade-teknik-turkce"
+  ],
+  "line_edits": [
+    {
+      "section": "Dil",
+      "old": "- Benimle her zaman Türkçe konuş.",
+      "new": null
+    },
+    {
+      "section": "Dil",
+      "old": "- Düşünme (thinking) metnini de Türkçe yaz. Desktop uygulaması bu metni bazen ekranda mesaj gibi gösterir.",
+      "new": null
+    },
+    {
+      "section": "Dil",
+      "old": "- Uygulamanın sana gösterdiği kısa metinleri de Türkçe yaz: sonraki adım kutusu (özet, soru, düğmeler), görev listesi maddeleri, araç çağrısı açıklamaları. Bunlar proje dosyası değildir. \"Projelerin dili\" kuralı bunlara uygulanmaz.",
+      "new": null
+    },
+    {
+      "section": "Dil",
+      "old": "- Skill'in istediği duyuru cümlesini Türkçe yaz. Örnek: \"writing-plans skill'ini kullanıyorum.\" Skill metnindeki İngilizce cümleyi kopyalama.",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "1. **Override:** `local/override.md`. Benim bilerek verdiğim kararlar.",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "2. **Profil:** `generated/term_profile.md`. Benim mesajlarımdan otomatik üretilir. Elle düzenlenmez.",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "3. **Benim mesajım:** Terim ilk iki kaynakta yoksa ve ben bu oturumda kullandıysam benim yazdığım biçimi kullan. Örnek: ben \"breaking change\" yazdıysam \"kırıcı değişiklik\" yazma.",
+      "new": "1. **Benim mesajım:** Terimi ben bu konuşmada kullandıysam benim yazdığım biçimi kullan. Örnek: ben \"breaking change\" yazdıysam \"kırıcı değişiklik\" yazma."
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "4. **İlke:** Terim ilk üç kaynakta yoksa bu kuralları uygula:",
+      "new": "2. **İlke:** Terimi ben kullanmadıysam bu kuralları uygula:"
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "- \"Bundan sonra X yaz\" dersem X'i `local/override.md` dosyasına ekle. Sonra bana haber ver.",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "Override ve profil dosyaları buradan yüklenir:",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "@local/override.md",
+      "new": null
+    },
+    {
+      "section": "Terimler: Türkçe mi, İngilizce mi",
+      "old": "@generated/term_profile.md",
+      "new": null
+    }
   ]
 }

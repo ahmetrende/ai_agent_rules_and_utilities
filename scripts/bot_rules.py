@@ -10,6 +10,12 @@ exports/bot.json names what goes out:
   sections  "## " sections of AGENTS.md, by heading text, in this order. An
             import line in a section is replaced by the text of its file.
   skills    folders in skills/. The bot copies their files.
+  line_edits  changes to single lines of the listed sections, for lines that do
+            not fit a bot. Each edit has "section", "old" (the whole line, as in
+            AGENTS.md) and "new" (the new line, or null to delete the line).
+            Edits run before import lines are replaced, so an edit can delete an
+            import line. After the edits, runs of empty lines outside code
+            blocks become one empty line.
 
 The rules text includes the local/ files of the machine that runs the script,
 for example local/override.md.
@@ -19,7 +25,8 @@ Usage:
   bot_rules.py --manifest   Print a JSON manifest: the source commit, the sha256
                             of the rules text and the sha256 of each skill file.
   bot_rules.py --check      Check that each section and skill in exports/bot.json
-                            exists once. Exit 1 when one does not.
+                            exists once, and that the "old" line of each edit is
+                            in its section once. Exit 1 when one is not.
 """
 
 import hashlib
@@ -44,7 +51,8 @@ SKIP_PARTS = ("__pycache__",)
 def load_config():
     with open(CONFIG_FILE, encoding="utf-8") as handle:
         data = json.load(handle)
-    return list(data.get("sections", [])), list(data.get("skills", []))
+    return (list(data.get("sections", [])), list(data.get("skills", [])),
+            list(data.get("line_edits", [])))
 
 
 def split_sections(text):
@@ -88,11 +96,34 @@ def expand_lines(lines, base_dir):
     return out
 
 
-def render(names):
+def apply_edits(lines, edits):
+    out = list(lines)
+    for edit in edits:
+        index = out.index(edit["old"])
+        if edit.get("new") is None:
+            del out[index]
+        else:
+            out[index] = edit["new"]
+    return out
+
+
+def collapse_empty_lines(lines):
+    out, in_fence = [], False
+    for line in lines:
+        if codex_rules.FENCE.match(line):
+            in_fence = not in_fence
+        if not in_fence and not line.strip() and out and not out[-1].strip():
+            continue
+        out.append(line)
+    return out
+
+
+def render(names, edits):
     sections, _ = split_sections(codex_rules.read_text(AGENTS_FILE))
     parts = [HEADER]
     for name in names:
-        lines = expand_lines(sections[name], os.path.dirname(AGENTS_FILE))
+        lines = apply_edits(sections[name], [e for e in edits if e.get("section") == name])
+        lines = expand_lines(collapse_empty_lines(lines), os.path.dirname(AGENTS_FILE))
         parts.append("\n".join(lines).strip("\n"))
     return "\n\n".join(parts) + "\n"
 
@@ -132,20 +163,20 @@ def git_state():
     return commit, bool(status)
 
 
-def manifest(names, skills):
+def manifest(names, skills, edits):
     commit, dirty = git_state()
     return {
         "source": "ai_agent_rules",
         "commit": commit,
         "dirty": dirty,
         "sections": names,
-        "rules_sha256": sha256_text(render(names)),
+        "rules_sha256": sha256_text(render(names, edits)),
         "skills": [{"name": skill, "files": skill_files(skill)} for skill in skills],
     }
 
 
-def problems(names, skills):
-    _, counts = split_sections(codex_rules.read_text(AGENTS_FILE))
+def problems(names, skills, edits):
+    sections, counts = split_sections(codex_rules.read_text(AGENTS_FILE))
     found = []
     for name in names:
         if counts.get(name, 0) == 0:
@@ -156,6 +187,17 @@ def problems(names, skills):
         if not codex_rules.SKILL_NAME.match(skill) or \
                 not os.path.isfile(os.path.join(REPO_DIR, "skills", skill, "SKILL.md")):
             found.append("no skill %r in skills/" % skill)
+    for edit in edits:
+        name, old = edit.get("section"), edit.get("old")
+        if name not in names:
+            found.append("line edit for a section that is not exported: %r" % name)
+        elif not isinstance(old, str):
+            found.append("line edit in \"## %s\" has no \"old\" line" % name)
+        elif name not in sections:
+            continue
+        elif sections[name].count(old) != 1:
+            found.append("line edit: %d lines in \"## %s\" are %r"
+                         % (sections[name].count(old), name, old[:60]))
     return found
 
 
@@ -163,23 +205,24 @@ def main(argv):
     if len(argv) != 1 or argv[0] not in ("--print", "--manifest", "--check"):
         print("usage: bot_rules.py --print|--manifest|--check", file=sys.stderr)
         return 2
-    names, skills = load_config()
-    found = problems(names, skills)
+    names, skills, edits = load_config()
+    found = problems(names, skills, edits)
     if argv[0] == "--check":
         for problem in found:
             print("bot_rules: %s (exports/bot.json)" % problem)
         if found:
             return 1
-        print("bot_rules check: %d sections, %d skills, ok" % (len(names), len(skills)))
+        print("bot_rules check: %d sections, %d skills, %d line edits, ok"
+              % (len(names), len(skills), len(edits)))
         return 0
     if found:
         for problem in found:
             print("bot_rules: %s (exports/bot.json)" % problem, file=sys.stderr)
         return 1
     if argv[0] == "--print":
-        sys.stdout.write(render(names))
+        sys.stdout.write(render(names, edits))
     else:
-        json.dump(manifest(names, skills), sys.stdout, ensure_ascii=False, indent=2)
+        json.dump(manifest(names, skills, edits), sys.stdout, ensure_ascii=False, indent=2)
         sys.stdout.write("\n")
     return 0
 
