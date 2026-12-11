@@ -34,6 +34,11 @@
       "new": null
     },
     {
+      "section": "Dil",
+      "old": "- Otomatik bir olayla başlayan turda da Türkçe yaz. Örnek: background task bildirimi, hook notu, subagent'ın veya başka bir oturumun mesajı. Bu metinler İngilizce olsa da yanıt dili değişmez.",
+      "new": null
+    },
+    {
       "section": "Terimler: Türkçe mi, İngilizce mi",
       "old": "1. **Override:** `local/override.md`. Benim bilerek verdiğim kararlar.",
       "new": null
