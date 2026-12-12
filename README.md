@@ -44,7 +44,7 @@ Tanıtım slaytları (LinkedIn için, 7 PNG ve HTML kaynağı): [assets/social](
 - `~/.claude/CLAUDE.md` dosyasını yeniden yazar. İşaretli blokların dışındaki satırlar yeni dosyaya geçmez, yalnız yedekte kalır.
 - `~/.claude/settings.json` dosyasına hook kayıtlarını ve iki `deny` kuralını ekler. Diğer ayarlarına dokunmaz.
 - `secret-guard` hook'unu kurar. Hook, gizli dosyaları okuyan veya ortam değişkenlerini döken komutları engeller.
-- Kullanım limiti hook'unu kurar. Limit %91 ve %96'yı geçince hook çalışan işi durdurur ve devir notu ister.
+- Kullanım limiti hook'unu kurar. 5 saatlik limit %95'e gelince hook çalışan işi durdurur ve devir notu ister. Haftalık limitte %90'da durmak isteyip istemediğini sorar, %95'te durdurur.
 - Devir notları her projenin `.claude/` klasörüne yazılır. Oturum dökümleri `~/.claude/handoff-dumps/` altına yazılır.
 - Skill'leri `~/.claude/skills/`, agent'ları `~/.claude/agents/`, modları `~/.claude/local-mods/` altına kurar.
 - Terim profilini senin transcript'lerindeki mesajlarından üretir. Cache `~/.cache/ai_agent_rules/` altındadır.

@@ -51,6 +51,9 @@ new_env() {
     ACCT="$ACCT_A"
     ORG="$ORG_A"
     AD="$ST/${ORG}_${ACCT}"
+    # Most tests use the old keys (one pair of stops for both windows). The per-window
+    # defaults of 2026-12-13 are tested in the "per-window" part with an empty conf.
+    printf 'STOP1_PCT=91\nSTOP2_PCT=96\n' > "$CONF"
 }
 
 # run <stdin json> [VAR=value ...] -> OUT RC
@@ -364,7 +367,7 @@ t_true "written: hold set" test -n "$(sv hold)"
 t_has "written: no other work" "$C" "Do not do any other work"
 t_has "written: CLEAR line goes before the block" "$C" "right before this block"
 t_has "written: warning line" "$C" "⚠️ Kullanım limiti eşiği aşıldı: 5 saatlik limit %92"
-t_has "written: warning names default thresholds" "$C" "Durak eşikleri: %91 ve %96."
+t_has "written: warning names the old-key thresholds" "$C" "Durak eşikleri: %91 ve %96 (eski ayar STOP1_PCT/STOP2_PCT"
 t_no "written: no test note at default thresholds" "$C" "varsayılan %91"
 t_has "written: same account may continue" "$C" "Aynı hesapla devam etmek için bu oturumda tekrar yaz."
 t_no "written: no claim that the limit is full" "$C" "limiti doldu"
@@ -418,10 +421,10 @@ t_has "warn: session name block" "$C" "$(printf 'Claude oturum ismi:\n```text\nS
 t_has "warn: short prompt" "$C" "$HF devir notunu ve bağlı detay notunu tamamen oku. READ FIRST"
 t_has "warn: prompt file named" "$C" ".prompt.txt"
 t_has "warn: systemMessage" "$(sys_of)" "⚠️ Kullanım limiti eşiği aşıldı"
-t_has "warn: systemMessage names thresholds" "$(sys_of)" "Durak eşikleri: %91 ve %96."
+t_has "warn: systemMessage names thresholds" "$(sys_of)" "Durak eşikleri: %91 ve %96 (eski ayar"
 run "$(ups "devam")" STOP1_PCT=50 STOP2_PCT=95
-t_has "warn: lowered thresholds named as not default" "$(ctx_of)" "Durak eşikleri: %50 ve %95 (varsayılan %91 ve %96, ayar: usage-limit.conf)."
-t_has "warn: lowered thresholds in systemMessage" "$(sys_of)" "Durak eşikleri: %50 ve %95 (varsayılan"
+t_has "warn: lowered thresholds named" "$(ctx_of)" "Durak eşikleri: %50 ve %95 (eski ayar STOP1_PCT/STOP2_PCT, usage-limit.conf)."
+t_has "warn: lowered thresholds in systemMessage" "$(sys_of)" "Durak eşikleri: %50 ve %95 (eski ayar"
 t_no "warn: no stop" "$C" "USAGE LIMIT STOP"
 run "$(pre Bash)"
 t_eq "warn: Bash allowed" "$OUT" ""
@@ -921,6 +924,67 @@ t_eq "worktree: the copy is complete" "$(dm "$DET")" ""
 t_false "worktree: detail draft removed" test -e "$DD"
 t_has "worktree: the copy is named" "$(ctx_of)" "The hook copied $DD to $DET"
 t_has "worktree: the handoff comes next" "$(ctx_of)" "Now write the handoff"
+
+CUR="per-window"
+# Defaults of 2026-12-13 (empty conf): 5-hour stop at 95, weekly question at 90, stop at 95.
+new_env; : > "$CONF"; mk_usage 94 7000 10 200000 10; run "$(batch)"
+t_eq "per-window: 5h 94 is below the 5h stop" "$OUT" ""
+mk_usage 95 7000 10 200000 10; run "$(batch)"
+t_has "per-window: 5h 95 stops" "$(ctx_of)" "USAGE LIMIT STOP for this account: 5 saatlik limit %95"
+t_has "per-window: stop names the per-window thresholds" "$(ctx_of)" "Thresholds: 5-hour window: stop at 95%; weekly window: question at 90%, stop at 95%."
+t_no "per-window: no stage count" "$(ctx_of)" "of 2"
+t_eq "per-window: 5h stop flag active" "$(sflag 1 five)" "active"
+
+new_env; : > "$CONF"; mk_usage 10 7000 89 200000 10; run "$(ups "devam")"
+t_eq "per-window: weekly 89 is quiet" "$(ctx_of)" ""
+mk_usage 10 7000 90 200000 10; run "$(batch)"
+t_eq "per-window: weekly 90 does not stop in a batch" "$OUT" ""
+run "$(ups "devam")"
+C=$(ctx_of)
+t_has "per-window: weekly 90 asks" "$C" "USAGE QUESTION for this account: haftalık limit %90"
+t_has "per-window: question uses the card" "$C" "AskUserQuestion"
+t_has "per-window: question names the next stop" "$C" "stops the session automatically at 95%"
+t_has "per-window: warning comes with the question" "$C" "USAGE ABOVE A LIMIT THRESHOLD"
+t_no "per-window: question is not a stop" "$C" "USAGE LIMIT STOP"
+t_has "per-window: question systemMessage" "$(sys_of)" "❓ Kullanım limiti sorusu: haftalık limit %90"
+t_has "per-window: default thresholds in Turkish" "$(sys_of)" "Durak eşikleri: 5 saatlik %95 durak, haftalık %90 soru ve %95 durak."
+t_no "per-window: no conf note at defaults" "$(sys_of)" "Ayar: usage-limit.conf"
+t_eq "per-window: question flag done" "$(sflag ask week)" "done"
+t_has "per-window: question logged" "$(cat "$LOGF")" "limit: question for session $SID (haftalık limit %90)"
+run "$(ups "devam")"
+t_no "per-window: asked once" "$(ctx_of)" "USAGE QUESTION"
+t_has "per-window: warnings go on" "$(ctx_of)" "USAGE ABOVE A LIMIT THRESHOLD"
+mk_usage 10 7000 95 200000 10; run "$(batch)"
+t_has "per-window: weekly 95 stops" "$(ctx_of)" "USAGE LIMIT STOP for this account: haftalık limit %95"
+
+new_env; : > "$CONF"; mk_usage 10 7000 96 200000 10; run "$(ups "devam")"
+t_has "per-window: jump to weekly 96 stops" "$(ctx_of)" "USAGE LIMIT STOP"
+t_no "per-window: no question with the stop" "$(ctx_of)" "USAGE QUESTION"
+t_true "per-window: no question flag during the stop" test "$(sflag ask week)" != "done"
+
+new_env; : > "$CONF"; printf '%s\n' '{"type":"user","message":{"role":"user","content":"hi"}}' > "$TR"
+mk_usage 10 7000 91 200000 10; run "$(ups "ilk mesaj")"
+t_no "per-window: new session is not asked" "$(ctx_of)" "USAGE QUESTION"
+t_has "per-window: new session gets warnings" "$(ctx_of)" "USAGE ABOVE A LIMIT THRESHOLD"
+
+new_env; printf 'WEEK_STOP1_MODE=stop\n' > "$CONF"; mk_usage 10 7000 90 200000 10; run "$(batch)"
+t_has "per-window: WEEK_STOP1_MODE=stop stops at 90" "$(ctx_of)" "USAGE LIMIT STOP"
+t_has "per-window: changed thresholds named" "$(ctx_of)" "weekly window: stop at 90%, stop at 95%"
+new_env; printf 'WEEK_STOP1_MODE=maybe\n' > "$CONF"; mk_usage 10 7000 90 200000 10; run "$(batch)"
+t_eq "per-window: invalid mode falls back to ask" "$OUT" ""
+t_has "per-window: invalid mode logged" "$(cat "$LOGF")" "invalid WEEK_STOP1_MODE"
+new_env; : > "$CONF"; mk_usage 60 7000 10 200000 10; run "$(batch)" FIVE_STOP1_PCT=50 FIVE_STOP2_PCT=55
+t_has "per-window: FIVE env keys respected" "$(ctx_of)" "USAGE LIMIT STOP"
+t_has "per-window: FIVE stop 2 named" "$(ctx_of)" "5-hour window: stop at 50%, stop at 55%"
+new_env; : > "$CONF"; mk_usage 10 7000 60 200000 10; run "$(ups "devam")" WEEK_STOP1_PCT=50
+t_has "per-window: changed thresholds noted" "$(sys_of)" "Durak eşikleri: 5 saatlik %95 durak, haftalık %50 soru ve %95 durak. Ayar: usage-limit.conf."
+
+new_env; : > "$CONF"; mk_usage 10 7000 91 200000 10; run "$(ups "devam")"
+t_has "per-window: window 1 asks" "$(ctx_of)" "USAGE QUESTION"
+mk_usage 10 7000 20 200000 10; run "$(ups "devam")"
+t_eq "per-window: limit over clears the question flag" "$(sv stopask_week)" ""
+mk_usage 10 7000 91 400000 10; run "$(ups "devam")"
+t_has "per-window: next window asks again" "$(ctx_of)" "USAGE QUESTION"
 
 printf '%s: %s pass, %s fail\n' "$LABEL" "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then printf '%s\n' "$FAILS" | head -n 60; exit 1; fi

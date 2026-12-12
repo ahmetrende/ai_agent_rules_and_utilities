@@ -83,7 +83,7 @@ Senden: <Benden beklenen karar, aksiyon veya cevap.>
 - En çok 3 madde yaz. Her madde tek kısa cümle olsun. Madde gerekmiyorsa madde yazma.
 - Madde başına bold etiket koyma.
 - Başlık (`##`) ve bold bölüm etiketi kullanma. Örnek bold bölüm etiketi: `**Yapıldı**`. Başlık yalnız detaylı cevapta olur.
-- "Kararlar" başlığı yazma. `[TL;DR]` için bkz. "Uzun yanıtta `[TL;DR]`" bölümü.
+- "Kararlar" başlığı yazma. 🎯 işareti için bkz. "Uzun yanıtta 🎯" bölümü.
 - Yanıtı 6 satırda tut.
 
 ### Eksik bilgi kontrolü
@@ -98,21 +98,21 @@ Kısa cevap, bilmem gereken bir bilgiyi atmaz. Göndermeden önce yanıtta şu b
 
 Bu bilgilerden biri yanıtta yoksa ekle. Bilgi 6 satıra sığmıyorsa 6 satırı aş. Bilgiyi atma.
 
-### Uzun yanıtta `[TL;DR]`
+### Uzun yanıtta 🎯
 
-Yanıt 10 satırdan uzunsa çizgiden sonraki satıra `[TL;DR]` yaz. Sonuç cümlesini bunun altındaki satıra yaz. Bu kural iki biçim için de geçerlidir.
+Yanıt 10 satırdan uzunsa sonuç cümlesinin başına 🎯 koy. 🎯 dikkati cevabın okunacağı satıra çeker. Bu kural iki biçim için de geçerlidir.
 
-- Satırları sayarken çizgiyi ve "Senden:" kısmını da say. Boş satırları ve `[TL;DR]` satırını sayma.
-- `[TL;DR]` satırında başka metin olmaz. Etiketi bold veya code içine alma.
-- `[TL;DR]` altındaki sonuç tek cümledir. Yalnız bu cümleyi okusam da sonucu bilirim.
-- Yanıt 10 satır veya daha kısaysa `[TL;DR]` yazma.
+- Sonuç satırı çizgiden sonraki ilk satırdır. Satır 🎯 ve bir boşlukla başlar. Sonra sonuç cümlesi gelir.
+- Sonuç tek cümledir. Yalnız bu cümleyi okusam da sonucu bilirim.
+- `[TL;DR]` veya `tl;dr` etiketi yazma. 🎯'yi bold veya code içine alma.
+- Satırları sayarken çizgiyi ve "Senden:" kısmını da say. Boş satırları sayma.
+- Yanıt 10 satır veya daha kısaysa 🎯 koyma.
 
-Örnek ilk üç satır:
+Örnek ilk iki satır:
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-[TL;DR]
-Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
+🎯 Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
 ```
 
 ### Detaylı cevap
@@ -218,20 +218,20 @@ Desktop uygulaması yanıtın altında bir sonraki adım kutusu gösterir. Kutuy
 Ara durum, arka planda iş sürerken biten turun yanıtıdır. Örnek iş: agent, background komut, loop, planlı kontrol. Turu kimin başlattığı fark etmez.
 
 ````
-```
-⏳ Arka planda devam ediyor.
-```
-
 <Durum: tek satır düz yazı.>
 
 <Açık karar varsa tek satır hatırlatma.>
+
+```
+⏳ Arka planda devam ediyor.
+```
 ````
 
 Şablondaki dış code bloğu yalnız örnektir. İç code bloğu gerçek yanıtta da yazılır.
 
 - Ara durumda çizgiyi yazma.
-- Yanıt bir code block ile başlar. Code block'ta yalnız şu satır olur: `⏳ Arka planda devam ediyor.`
-- Code block'tan sonra bir boş satır bırak. Sonra durumu tek satır düz yazıyla yaz. Örnek: `Kart testleri çalışıyor. Migration düzeltmesini bir agent yazıyor.`
+- Yanıt durum satırıyla başlar. Durumu tek satır düz yazıyla yaz. Örnek: `Kart testleri çalışıyor. Migration düzeltmesini bir agent yazıyor.`
+- Yanıt bir code block ile biter. Code block'ta yalnız şu satır olur: `⏳ Arka planda devam ediyor.` Code block'tan önce bir boş satır bırak. Code block'tan sonra metin yazma.
 - Bekleyen bir karar yoksa "Senden:" satırı yazma.
 - Yeni bir karar ilk kez çıktıysa tam biçimi kullan: çizgi, sonuç ve tek başına anlaşılır "Senden:" kısmı.
 - Bekleyen karar daha önce sorulduysa tekrar sorma. Durum satırının altına bir boş satır bırak. Sonra tek satır hatırlatma yaz. Hatırlatmada kimlik yerine konuyu yaz. Örnek: `Senden: 2 karar açık: eski kart kopyaları, CPU alarm eşiği. İş durunca ikisini yeniden özetleyeceğim.`

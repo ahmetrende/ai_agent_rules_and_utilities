@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Usage-limit guard: two automatic stops near the plan limit, and a warning with a copyable
-# prompt at the end of every reply once the first threshold is reached.
+# Usage-limit guard: automatic stops (or a question) near the plan limit, and a warning with a
+# copyable prompt at the end of every reply once the first threshold of a window is reached.
 #
 # TARGET: Linux and macOS, one file. Bash 3.2 compatible. No uname branching.
 #
 # A command hook cannot read the plan usage itself. The Desktop app gives the model a
 # tool, mcp__ccd_session_mgmt__get_usage, and this script is the hook around it.
 #
-# Stages (the 5-hour and the weekly "all models" window both count):
-#   stage 1   a reading at or above STOP1_PCT (default 91, "over 90 %")
-#   stage 2   a reading at or above STOP2_PCT (default 96, "over 95 %")
+# Stages, per window (the 5-hour and the weekly "all models" window both count):
+#   5-hour    stage 1 at FIVE_STOP1_PCT (default 95): stop. FIVE_STOP2_PCT default 101 (off).
+#   weekly    stage 1 at WEEK_STOP1_PCT (default 90): question. stage 2 at WEEK_STOP2_PCT
+#             (default 95): stop.
+# <W>_STOP1_MODE is "stop" or "ask" (defaults: FIVE stop, WEEK ask). In ask mode stage 1
+# asks the user once per window whether to stop now; the warnings start there too.
+# Old keys STOP1_PCT / STOP2_PCT (before 2026-12-13): when one of them is set, both windows
+# use them, in stop mode (stage 1 and stage 2 stop).
 # A session that already had a conversation stops once per stage and window (the stop flags
 # carry the window's reset time, so a new window arms the stops again): it writes its handoff,
 # shows the prompt for the other account and ends the turn. A session that starts after
@@ -391,26 +396,26 @@ load_feed() {
 # later reset of the windows that count).
 eval_stage() {
     stage=0; limit_text=""; limit_pct=0; limit_reset=0
-    five_stage=$(win_stage "$five_pct" "$five_reset")
-    week_stage=$(win_stage "$week_pct" "$week_reset")
-    add_window "$five_pct" "$five_reset" "5 saatlik limit"
-    add_window "$week_pct" "$week_reset" "haftalık limit"
+    five_stage=$(win_stage "$five_pct" "$five_reset" "$F1" "$F2")
+    week_stage=$(win_stage "$week_pct" "$week_reset" "$W1" "$W2")
+    add_window "$five_pct" "$five_reset" "5 saatlik limit" "$F1" "$F2"
+    add_window "$week_pct" "$week_reset" "haftalık limit" "$W1" "$W2"
 }
 
-win_stage() { # pct, reset epoch -> 0, 1 or 2
-    if [ "$now" -lt "$2" ] && [ "$1" -ge "$S1" ]; then
-        if [ "$1" -ge "$S2" ]; then printf '2'; else printf '1'; fi
+win_stage() { # pct, reset epoch, stage 1 pct, stage 2 pct -> 0, 1 or 2
+    if [ "$now" -lt "$2" ] && [ "$1" -ge "$3" ]; then
+        if [ "$1" -ge "$4" ]; then printf '2'; else printf '1'; fi
     else
         printf '0'
     fi
 }
 
-add_window() { # pct, reset epoch, label
+add_window() { # pct, reset epoch, label, stage 1 pct, stage 2 pct
     local s
     [ "$now" -lt "$2" ] || return 0
-    [ "$1" -ge "$S1" ] || return 0
+    [ "$1" -ge "$4" ] || return 0
     s=1
-    [ "$1" -ge "$S2" ] && s=2
+    [ "$1" -ge "$5" ] && s=2
     [ "$s" -gt "$stage" ] && stage="$s"
     [ "$1" -gt "$limit_pct" ] && limit_pct="$1"
     [ "$2" -gt "$limit_reset" ] && limit_reset="$2"
@@ -561,12 +566,19 @@ flag_state() { # n, window, current reset epoch -> active, done, skipped or empt
     return 0
 }
 
+# The first stage of a window that stops: 2 when its stage 1 only asks.
+stop_from() { # window
+    local m
+    if [ "$1" = five ]; then m="$FMODE"; else m="$WMODE"; fi
+    if [ "$m" = ask ]; then printf '2'; else printf '1'; fi
+}
+
 # Set every unset flag of the windows that count to "<state> <reset epoch>".
 arm_flags() { # state
     local w n r s
     for w in five week; do
         if [ "$w" = five ]; then s="$five_stage"; r="$five_reset"; else s="$week_stage"; r="$week_reset"; fi
-        n=1
+        n=$(stop_from "$w")
         while [ "$n" -le "$s" ]; do
             [ -n "$(flag_state "$n" "$w" "$r")" ] || sset "stop${n}_${w}" "$1 $r"
             n=$(( n + 1 ))
@@ -582,7 +594,7 @@ decide_stop() {
     unset_found=0
     for w in five week; do
         if [ "$w" = five ]; then s="$five_stage"; r="$five_reset"; else s="$week_stage"; r="$week_reset"; fi
-        n=1
+        n=$(stop_from "$w")
         while [ "$n" -le "$s" ]; do
             f=$(flag_state "$n" "$w" "$r")
             [ "$f" = "active" ] && stopping=1
@@ -602,6 +614,35 @@ decide_stop() {
     stopping=1
     ensure_handoff
     log "limit: stop $stage of 2 for session $sid (${limit_text})"
+}
+
+# Sets asking=1 when this session asks the user now. A window in ask mode asks once, at its
+# stage 1. No question during a stop, at stage 2 or in a session that started after stage 1
+# was reached: the flag stopask_<window> is set to skipped then.
+decide_ask() {
+    local w s r m f
+    asking=0
+    for w in five week; do
+        if [ "$w" = five ]; then s="$five_stage"; r="$five_reset"; m="$FMODE"
+        else s="$week_stage"; r="$week_reset"; m="$WMODE"; fi
+        [ "$m" = ask ] && [ "$s" -ge 1 ] || continue
+        f=$(flag_state ask "$w" "$r")
+        [ -z "$f" ] || continue
+        if [ "$s" -ge 2 ] || [ "$stopping" -eq 1 ] || is_new_session; then
+            sset "stopask_${w}" "skipped $r"
+            continue
+        fi
+        sset "stopask_${w}" "done $r"
+        asking=1
+        ask_reset="$r"
+        if [ "$w" = five ]; then
+            ask_win="5 saatlik limit %${five_pct}"; ask_next="$F2"
+        else
+            ask_win="haftalık limit %${week_pct}"; ask_next="$W2"
+        fi
+        log "limit: question for session $sid (${ask_win})"
+    done
+    return 0
 }
 
 finish_stop() {
@@ -831,10 +872,42 @@ warn_line() {
 
 # The thresholds in the warning, so a lowered test value is not read as a full limit.
 stop_pcts_text() {
-    if [ "$S1" -eq 91 ] && [ "$S2" -eq 96 ]; then
-        printf '%s' "Durak eşikleri: %${S1} ve %${S2}."
+    if [ -n "$LEGACY" ]; then
+        printf '%s' "Durak eşikleri: %${S1} ve %${S2} (eski ayar STOP1_PCT/STOP2_PCT, usage-limit.conf)."
+        return 0
+    fi
+    printf '%s' "Durak eşikleri: 5 saatlik $(win_pcts_tr "$F1" "$F2" "$FMODE"), haftalık $(win_pcts_tr "$W1" "$W2" "$WMODE")."
+    if [ "$F1 $F2 $FMODE $W1 $W2 $WMODE" != "95 101 stop 90 95 ask" ]; then
+        printf '%s' " Ayar: usage-limit.conf."
+    fi
+}
+
+win_pcts_tr() { # stage 1 pct, stage 2 pct, mode
+    local a="durak"
+    [ "$3" = ask ] && a="soru"
+    if [ "$2" -le 100 ] && [ "$2" -gt "$1" ]; then
+        printf '%s' "%$1 $a ve %$2 durak"
     else
-        printf '%s' "Durak eşikleri: %${S1} ve %${S2} (varsayılan %91 ve %96, ayar: usage-limit.conf)."
+        printf '%s' "%$1 $a"
+    fi
+}
+
+win_pcts_model() { # stage 1 pct, stage 2 pct, mode
+    local a="stop"
+    [ "$3" = ask ] && a="question"
+    if [ "$2" -le 100 ] && [ "$2" -gt "$1" ]; then
+        printf '%s' "$a at $1%, stop at $2%"
+    else
+        printf '%s' "$a at $1%"
+    fi
+}
+
+# The thresholds for the model, in the stop and warning instructions.
+thresholds_model() {
+    if [ -n "$LEGACY" ]; then
+        printf '%s' "Automatic stops happen when usage first passes ${S1}% and ${S2}%."
+    else
+        printf '%s' "Thresholds: 5-hour window: $(win_pcts_model "$F1" "$F2" "$FMODE"); weekly window: $(win_pcts_model "$W1" "$W2" "$WMODE")."
     fi
 }
 
@@ -874,7 +947,9 @@ Sections, in this order: READ FIRST (what is in progress at this exact moment, h
 }
 
 stop_text_model() {
-    printf '%s' "USAGE LIMIT STOP ${stage} of 2 for this account: ${limit_text}, resets $(reset_tr) (Europe/Istanbul). Automatic stops happen when usage first passes ${S1}% and ${S2}%. Stop the current work now: do not start or continue any task and do not run commands. Write a complete handoff so that a session on another account can continue this work cold. File: ${handoff}$(draft_text)
+    local head="USAGE LIMIT STOP"
+    [ -n "$LEGACY" ] && head="USAGE LIMIT STOP ${stage} of 2"
+    printf '%s' "${head} for this account: ${limit_text}, resets $(reset_tr) (Europe/Istanbul). $(thresholds_model) Stop the current work now: do not start or continue any task and do not run commands. Write a complete handoff so that a session on another account can continue this work cold. File: ${handoff}$(draft_text)
 $(handoff_rules)
 Also save durable feedback or lessons from this session to memory (update an existing memory file instead of adding a duplicate).
 Allowed now: Read, Grep, Glob, writing the detail note and that handoff file (or their worktree drafts) and memory files. A hook blocks everything else.
@@ -882,10 +957,22 @@ After the handoff is saved, a hook gives you a warning line and a short prompt f
 }
 
 warn_text_model() {
-    printf '%s' "USAGE ABOVE ${S1}% for this account: ${limit_text}, resets $(reset_tr) (Europe/Istanbul). Do the user's request normally. Before you end your reply, do two things:
+    local head="USAGE ABOVE A LIMIT THRESHOLD"
+    [ -n "$LEGACY" ] && head="USAGE ABOVE ${S1}%"
+    printf '%s' "${head} for this account: ${limit_text}, resets $(reset_tr) (Europe/Istanbul). $(thresholds_model) Do the user's request normally. Before you end your reply, do two things:
 1. Write or update the handoff ${handoff} so that it matches the current state (a hook stamps line 2).$(draft_text)
 $(handoff_rules)
 2. After the handoff is saved, end your reply as follows. $(show_text_model)"
+}
+
+ask_text_model() {
+    local next
+    if [ "$ask_next" -le 100 ]; then
+        next="the hook stops the session automatically at ${ask_next}%"
+    else
+        next="no automatic stop is set for this window"
+    fi
+    printf '%s' "USAGE QUESTION for this account: ${ask_win}, resets $(fmt_tr "$ask_reset") (Europe/Istanbul). Before you do the user's request, ask the user with AskUserQuestion, one single-select question in the user's language: should this session stop now and write the handoff? Option 1: stop now and write the handoff. Option 2: go on with the request (${next}). Ask it in the reply if AskUserQuestion is not available, and end the reply there. The hook asks this once per window. If the user chooses to stop: do not do the request; write the detail note and the handoff as the steps below say, show the warning line and the prompt block, and end the reply. If the user chooses to go on: do the request."
 }
 
 main() {
@@ -894,6 +981,7 @@ main() {
     re_sid='^[A-Za-z0-9_-]{1,128}$'
     re_num='^[0-9]+$'
     stopping=0
+    asking=0
     now=$(date +%s)
 
     input=$(cat) || return
@@ -929,11 +1017,29 @@ main() {
     SDIR="$ADIR/sessions/$sid"
     mkdir -p "$ADIR/sessions" 2>/dev/null && chmod 700 "$UL_STATE" "$ADIR" 2>/dev/null
 
-    S1=$(conf_num STOP1_PCT 91 1 100)
-    S2=$(conf_num STOP2_PCT 96 1 101)
-    if [ "$S2" -lt "$S1" ]; then
-        log "STOP2_PCT $S2 below STOP1_PCT $S1, using $S1"
-        S2="$S1"
+    LEGACY=""
+    [ -n "$(conf STOP1_PCT "")$(conf STOP2_PCT "")" ] && LEGACY=1
+    if [ -n "$LEGACY" ]; then
+        S1=$(conf_num STOP1_PCT 91 1 100)
+        S2=$(conf_num STOP2_PCT 96 1 101)
+        if [ "$S2" -lt "$S1" ]; then
+            log "STOP2_PCT $S2 below STOP1_PCT $S1, using $S1"
+            S2="$S1"
+        fi
+        F1="$S1"; F2="$S2"; W1="$S1"; W2="$S2"; FMODE=stop; WMODE=stop
+    else
+        F1=$(conf_num FIVE_STOP1_PCT 95 1 100)
+        F2=$(conf_num FIVE_STOP2_PCT 101 1 101)
+        W1=$(conf_num WEEK_STOP1_PCT 90 1 100)
+        W2=$(conf_num WEEK_STOP2_PCT 95 1 101)
+        if [ "$F2" -lt "$F1" ]; then log "FIVE_STOP2_PCT $F2 below FIVE_STOP1_PCT $F1, using $F1"; F2="$F1"; fi
+        if [ "$W2" -lt "$W1" ]; then log "WEEK_STOP2_PCT $W2 below WEEK_STOP1_PCT $W1, using $W1"; W2="$W1"; fi
+        FMODE=$(conf FIVE_STOP1_MODE stop)
+        WMODE=$(conf WEEK_STOP1_MODE ask)
+        case "$FMODE" in stop|ask) ;; *) log "invalid FIVE_STOP1_MODE '$(clean "$FMODE" 20)', using stop"; FMODE=stop ;; esac
+        case "$WMODE" in stop|ask) ;; *) log "invalid WEEK_STOP1_MODE '$(clean "$WMODE" 20)', using ask"; WMODE=ask ;; esac
+        S1="$F1"
+        [ "$W1" -lt "$S1" ] && S1="$W1"
     fi
     PLOW=$(conf_num POLL_LOW_MIN 10 1 1440)
     PHIGH=$(conf_num POLL_HIGH_MIN 2 1 1440)
@@ -957,8 +1063,9 @@ main() {
     eval_stage
 
     # Limit over (window reset or a lower reading): forget this session's limit event.
-    if [ "$stage" -eq 0 ] && { [ -n "$(sget stop1_five)$(sget stop1_week)" ] || [ -n "$(sget handoff)" ]; }; then
+    if [ "$stage" -eq 0 ] && { [ -n "$(sget stop1_five)$(sget stop1_week)$(sget stopask_five)$(sget stopask_week)" ] || [ -n "$(sget handoff)" ]; }; then
         sdel stop1_five; sdel stop2_five; sdel stop1_week; sdel stop2_week
+        sdel stopask_five; sdel stopask_week
         sdel written; sdel handoff; sdel title; sdel hold
         log "limit over for session $sid"
     fi
@@ -1197,6 +1304,7 @@ $(warn_block)" '{continue: false, stopReason: $r}'
                 esac
             fi
             ensure_handoff
+            [ "$stopping" -eq 1 ] || decide_ask
             if [ "$stopping" -eq 1 ]; then
                 msg="$(stop_text_model)
 The user wrote a new message during this automatic stop. Start your reply with: '⏸️ Otomatik durak (${limit_text}): bu mesajı işlemedim. Tekrar yazarsan bu oturumda devam ederim.' Then write the handoff. Do not do the request itself."
@@ -1205,6 +1313,12 @@ The user wrote a new message during this automatic stop. Start your reply with: 
                 return
             fi
             msg="$(warn_text_model)"
+            if [ "$asking" -eq 1 ]; then
+                msg="$(ask_text_model)
+
+$msg"
+                [ -n "$sys" ] || sys="❓ Kullanım limiti sorusu: ${ask_win}. $(stop_pcts_text)"
+            fi
             [ -n "$sys" ] || sys="⚠️ Kullanım limiti eşiği aşıldı: ${limit_text}. $(stop_pcts_text)"
         fi
         ov=$(sget poll_off_until)

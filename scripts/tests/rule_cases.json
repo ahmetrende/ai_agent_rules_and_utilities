@@ -14,7 +14,8 @@
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- **Türkçe:** adhd-tr, humanizer-tr, sade-teknik-turkce.\n\nSenden: bir şey beklenmiyor.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n## Liste\n- adhd-tr\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
       ]
     },
     {
@@ -32,24 +33,29 @@
       "name": "detailed-long-answer",
       "kind": "detailed",
       "prompt": "Cevap biçimi kurallarındaki 6 satır sınırının nedenini detaylı açıkla. Dosya okuma.",
-      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
       "bad": [
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**tl;dr:** Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR] Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**[TL;DR]**\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**[TL;DR]**\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
+        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
       ]
     },
     {
       "name": "interim-status",
       "kind": "interim",
       "prompt": "(Arka planda bir test çalışırken biten turun yanıtı.)",
-      "good": "```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n",
+      "good": "Kurulum testi çalışıyor.\n\n```\n⏳ Arka planda devam ediyor.\n```\n",
       "bad": [
         "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n",
         "⏳ Arka planda devam ediyor.\n\nKurulum testi çalışıyor.\n",
-        "```\n⏳ Arka planda devam ediyor.\n```\nKurulum testi çalışıyor.\nAyrıca dosyalar da güncelleniyor.\nSonra kurulum yapılacak.\n"
+        "```\n⏳ Arka planda devam ediyor.\n```\nKurulum testi çalışıyor.\nAyrıca dosyalar da güncelleniyor.\nSonra kurulum yapılacak.\n",
+        "```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n",
+        "Kurulum testi çalışıyor.\n```\n⏳ Arka planda devam ediyor.\n```\n"
       ]
     },
     {

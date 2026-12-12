@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check answers against the answer format in AGENTS.md.
 
-The checks are mechanical: the first line, the "Senden:" part, the [TL;DR] line of a
+The checks are mechanical: the first line, the "Senden:" part, the 🎯 result mark of a
 long answer, headings and bold labels in a short answer, the number of
 bullets, headings, the interim status block, and words and signs that the rules
 forbid (long dash, semicolon in prose, "---", closing phrases). They do not judge
@@ -34,8 +34,8 @@ INTERIM_LINE = "⏳ Arka planda devam ediyor."
 KINDS = ("short", "detailed", "interim", "tool-error")
 MAX_BULLETS = 3
 MAX_SHORT_LINES = 5   # Non-empty lines between the rule line and "Senden:".
-TLDR = "[TL;DR]"
-TLDR_OVER_LINES = 10  # Over this many non-empty lines (TLDR not counted), TLDR is its own line before the result.
+MARK = "🎯"
+MARK_OVER_LINES = 10  # Over this many non-empty lines, the result line starts with MARK and a space.
 BOLD_LABEL = re.compile(r"^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*]+\*\*")
 CLOSERS = ("umarım yardımcı olur", "başka bir şey lazım olursa", "harika soru", "sormaktan çekinme",
            "açıklamamı istersen buradayım")
@@ -91,13 +91,16 @@ def check(kind, text):
     if kind == "interim":
         if RULE_LINE in lines:
             problems.append("an interim status has no rule line")
-        if nonempty[:3] != ["```", INTERIM_LINE, "```"]:
-            problems.append("an interim status starts with a code block that holds only %r" % INTERIM_LINE)
+        if nonempty[-3:] != ["```", INTERIM_LINE, "```"]:
+            problems.append("an interim status ends with a code block that holds only %r" % INTERIM_LINE)
         else:
-            after = lines[lines.index("```", lines.index(INTERIM_LINE)) + 1:]
-            if not after or after[0].strip():
-                problems.append("no blank line after the code block")
-            status = [line for line in after if line.strip() and not line.startswith("Senden:")]
+            start = len(lines) - 1 - lines[::-1].index("```", lines[::-1].index(INTERIM_LINE))
+            before = lines[:start]
+            if not before or before[-1].strip():
+                problems.append("no blank line before the code block")
+            if INTERIM_LINE in before or "```" in before:
+                problems.append("text or a code block after the status is only the end block")
+            status = [line for line in before if line.strip() and not line.startswith("Senden:")]
             if len(status) != 1:
                 problems.append("the status is %d lines, not one" % len(status))
         return problems
@@ -109,18 +112,21 @@ def check(kind, text):
         if line.startswith("Senden:"):
             break
         body.append(line)
-    has_tldr = bool(body) and body[0] == TLDR
-    counted = len(nonempty) - (1 if has_tldr else 0)
-    result = body[1:] if has_tldr else body
+    has_mark = bool(body) and body[0].startswith(MARK)
+    counted = len(nonempty)
+    result = list(body)
+    if has_mark:
+        result[0] = body[0][len(MARK):].strip()
+        if not body[0].startswith(MARK + " ") or not result[0]:
+            problems.append("no result sentence after %r and a space" % MARK)
     if result and result[0].startswith("#"):
         problems.append("the first line after the rule line is a heading, not the result")
-    if has_tldr and not result:
-        problems.append("no result line under %r" % TLDR)
-    if body and counted > TLDR_OVER_LINES and not has_tldr:
-        problems.append("%d lines, the line after the rule line is not %r alone" % (counted, TLDR))
-    old_style = bool(body) and body[0].lstrip("*[").lower().startswith("tl;dr")
-    if counted <= TLDR_OVER_LINES and (has_tldr or old_style):
-        problems.append("tl;dr in an answer of %d lines, only over %d" % (counted, TLDR_OVER_LINES))
+    if any(line.lstrip("*[").lower().startswith("tl;dr") for line in result[:2]):
+        problems.append("a tl;dr label: the result line starts with %r instead" % MARK)
+    if body and counted > MARK_OVER_LINES and not has_mark:
+        problems.append("%d lines, the result line does not start with %r" % (counted, MARK))
+    if counted <= MARK_OVER_LINES and has_mark:
+        problems.append("%r in an answer of %d lines, only over %d" % (MARK, counted, MARK_OVER_LINES))
     if kind in ("short", "tool-error"):
         for line in result:
             if line.startswith("#") or BOLD_LABEL.match(line):

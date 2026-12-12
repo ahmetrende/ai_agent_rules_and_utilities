@@ -71,8 +71,8 @@ MIN_ONFAILURE_VERSION="2.1.295"
 # Expected number of passed tests in each run.
 EXPECT_A=609           # tests/run-tests.sh, normal PATH
 EXPECT_A_FALLBACK=546  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
-EXPECT_B=397           # tests/run-ul-tests.sh, normal PATH
-EXPECT_B_FALLBACK=388  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
+EXPECT_B=432           # tests/run-ul-tests.sh, normal PATH
+EXPECT_B_FALLBACK=423  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage-feed
 EXPECT_MOD_OTURUM=85   # claude plugin test, oturum
@@ -1073,6 +1073,12 @@ warn_old_conf_keys() {
     say "  WARNING: ${1} uses the old keys LIMIT_5H_PCT / LIMIT_WEEKLY_PCT."
     say "           usage-limit.sh reads STOP1_PCT and STOP2_PCT only. Replace the file by hand."
     note "WARNING: usage-limit.conf uses old keys (LIMIT_5H_PCT / LIMIT_WEEKLY_PCT)"
+  fi
+  if grep -q -E '^(STOP1_PCT|STOP2_PCT)=' "$1"; then
+    say "  WARNING: ${1} uses the keys STOP1_PCT / STOP2_PCT (before 2026-12-13)."
+    say "           Both windows then stop at these values and the weekly question is off."
+    say "           Delete the two lines to use FIVE_* and WEEK_* (hooks/usage-limit.conf)."
+    note "WARNING: usage-limit.conf uses STOP1_PCT / STOP2_PCT: per-window thresholds are off"
   fi
 }
 

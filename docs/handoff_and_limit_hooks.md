@@ -33,7 +33,7 @@ Testler: `hooks/tests/run-tests.sh` (Grup A) ve `hooks/tests/run-ul-tests.sh` (G
 | A | `~/.claude/hooks/context-pressure.sh` | `UserPromptSubmit`, `PostToolBatch`, `Stop` | Bağlam eşiği geçince Claude'a memory ve handoff yazdırır. Eşik 300K token'dır. usage-feed modu oturumun context penceresini bildirirse eşik pencerenin %60'ıdır, ama 300K'yı geçmez: 200K pencerede 120K, 1M pencerede 300K. Her kullanıcı mesajında ve her araç grubundan sonra bakar; uzun araç döngüsünde de uyarır. Eşik üstünde her yeni 10K adımında Claude'a güncel bağlam boyutunu verir. CLEAR veya COMPACT satırı bu boyutu yazar. `Stop`'ta denetler: CLEAR veya COMPACT satırıyla biten turda devir notu yazılmadıysa cevabı bir kez geri gönderir. |
 | A | `~/.claude/hooks/session-end-mark.sh` | `SessionEnd` | Biten oturumu proje kaydına ekler. |
 | A | `~/.claude/hooks/handoff-load.sh` | `SessionStart` | `/clear` sonrası biten oturumun notunu yükler. İlk cevap `Handoff yüklendi: …` satırıyla başlar. Nottan sonra oturumda yeni istem varsa notun önüne uyarı koyar. |
-| B | `~/.claude/hooks/usage-limit.sh` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolBatch` | 5 saatlik veya haftalık limit %90'ı ve %95'i geçince çalışan oturumları birer kez durdurur, devir notu yazdırır. %90 üstünde her cevabın sonunda uyarı ve yeni oturum prompt'u verir. |
+| B | `~/.claude/hooks/usage-limit.sh` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolBatch` | 5 saatlik limit %95'e gelince çalışan oturumları bir kez durdurur. Haftalık limit %90'a gelince durmak isteyip istemediğini bir kez sorar, %95'e gelince durdurur. Her durakta devir notu yazdırır. Bir pencerenin ilk eşiğinden sonra her cevabın sonunda uyarı ve yeni oturum prompt'u verir. |
 | B | `~/.claude/hooks/usage-limit.conf` | — | Grup B ayarları. |
 | Test | `~/.claude/hooks/tests/run-tests.sh`, `run-ul-tests.sh`, `shims/stat`, `shims/tail` | — | Grup A ve Grup B test paketleri. |
 
@@ -124,7 +124,7 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
    - İstekten sonra Claude `get_usage` çağırdıysa hook diğer araçları reddetmez. Çağrı hata verse veya zaman aşımına düşse de reddetmez.
    - Çağrı okuma getirmezse hook araç grubunun sonunda isteği kapatır. Bu oturumda 10 dakika yeni okuma istenmez. İstek metni Claude'a başarısız çağrıyı tekrarlamamasını söyler.
 2. Okuma aralığı: en yüksek yüzde %75 altındaysa 10 dakika, üstündeyse 2 dakika.
-3. **İki otomatik durak:** 5 saatlik veya haftalık (tüm modeller) yüzde %90'ı geçince (≥91) birinci durak, %95'i geçince (≥96) ikinci durak gelir. O an konuşması olan her oturum her durakta bir kez durur. Durakta izin verilen tek iş devir notunu yazmaktır.
+3. **Eşikler (2026-12-13'ten beri pencere başına):** 5 saatlik yüzde %95'e gelince (≥95) durak gelir. Haftalık (tüm modeller) yüzde %90'a gelince (≥90) Claude bir kez sorar: şimdi durup devir notu yazsın mı? "Dur" cevabında durak gibi devir notunu ve prompt'u verir. Haftalık %95'te (≥95) otomatik durak gelir. O an konuşması olan her oturum her durakta bir kez durur. Durakta izin verilen tek iş devir notunu yazmaktır.
 4. Durak anından sonra açılan yeni oturum durmaz, yalnız uyarı alır. Durak anında boşta olan oturum, ilk mesajında bir kez durur.
 5. Devir notu: `<proje>/.claude/<oturum-adı>-handoff-<session_id>.md`. Grup A ile aynı dosya ve aynı kurallar: en çok 6000 karakter, 1. satır oturum adıyla başlar (`# <oturum adı> — limit devir notu`), READ FIRST en üstte. Notun ikinci satırını hook doldurur: `Son güncelleme: … TR` (Türkiye saati).
    - **Worktree oturumu:** Desktop worktree oturumu `<proje>/.claude/worktrees/<ad>` altında çalışır. App bu oturumdan `<proje>/.claude/` altına Write ve Edit'i reddeder. Durak da Bash'i engeller. Bu yüzden hook, notu worktree'nin kendi `.claude/` klasörüne taslak olarak yazdırır: `<worktree>/.claude/<not adı>`. PostToolUse taslağı asıl yola kopyalar ve taslağı siler.
@@ -132,7 +132,7 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
    - Cevaptaki prompt kısadır: `Önceki oturumun işine devam ediyorum. <devir notu> devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle.` Bu metin `/oturum` komutunun verdiği prompt ile aynıdır. Başka hesapta da aynı hesapta da kullanılabilir. Uyarı satırının altında iki kod bloğu vardır: önce "Claude oturum ismi:" etiketiyle oturum adı, sonra "Prompt:" etiketiyle prompt. Her blok tek tıkla ayrı kopyalanır. Onaya kadar yalnız okur, iki kez yapıştırmak zarar vermez.
    - Uzun sürüm (devir notunun tamamı, oturum adı, proje, ek okuma listesi) `~/.claude/limit-handoffs/<not adı>.prompt.txt` dosyasındadır. Diğer hesap başka bir diskte çalışıyorsa bunu kullan.
    - Dizin dosyası `~/.claude/limit-handoffs/INDEX.md`, her oturumun devir notunu ve prompt dosyasını listeler.
-7. **Durak sonrası:** tekrar yazarsan oturum normal çalışır. %90 üstünde her cevap devir notunu günceller ve şu uyarıyla biter: `⚠️ Kullanım limiti eşiği aşıldı …` ve yeni oturum prompt'u. Uyarı durak eşiklerini de yazar. Eşikler varsayılandan (%91, %96) farklıysa bunu ayrıca belirtir.
+7. **Durak sonrası:** tekrar yazarsan oturum normal çalışır. Bir pencerenin ilk eşiğinden sonra her cevap devir notunu günceller ve şu uyarıyla biter: `⚠️ Kullanım limiti eşiği aşıldı …` ve yeni oturum prompt'u. Uyarı eşikleri de yazar. Eşikler varsayılandan farklıysa sonuna "Ayar: usage-limit.conf." ekler.
 8. Mesaja `#limit-devam` yazarsan bekleyen durak atlanır. Uyarılar sürer.
 9. Pencere sıfırlanınca duraklar ve uyarılar kendiliğinden kapanır. Sonraki pencerede duraklar yeniden geçerlidir.
 
@@ -148,8 +148,13 @@ Workspace'ler `CLAUDE_CODE_ORGANIZATION_UUID` + `CLAUDE_CODE_ACCOUNT_UUID` ile a
 
 | Anahtar | Varsayılan | Anlamı |
 |---|---|---|
-| `STOP1_PCT` | 91 | Birinci durak ve uyarıların başladığı yüzde (iki pencere için) |
-| `STOP2_PCT` | 96 | İkinci durak yüzdesi |
+| `FIVE_STOP1_PCT` | 95 | 5 saatlik pencerede ilk eşik. Uyarılar da burada başlar. |
+| `FIVE_STOP1_MODE` | stop | İlk eşikte ne olur: `stop` (durak) veya `ask` (soru) |
+| `FIVE_STOP2_PCT` | 101 | 5 saatlik ikinci durak. 101 kapalı demektir. |
+| `WEEK_STOP1_PCT` | 90 | Haftalık pencerede ilk eşik. Uyarılar da burada başlar. |
+| `WEEK_STOP1_MODE` | ask | İlk eşikte ne olur: `stop` (durak) veya `ask` (soru) |
+| `WEEK_STOP2_PCT` | 95 | Haftalık durak |
+| `STOP1_PCT`, `STOP2_PCT` | yok | Eski anahtarlar (2026-12-13 öncesi). Biri yazılıysa iki pencere de bu iki değerde durur, soru olmaz. Installer bu durumda uyarır. |
 | `POLL_LOW_MIN` | 10 | Okuma aralığı (dk), yüzde düşükken |
 | `POLL_HIGH_MIN` | 2 | Okuma aralığı (dk), yüzde yüksekken |
 | `POLL_HIGH_FROM_PCT` | 75 | Kısa aralığa geçiş yüzdesi |
@@ -165,7 +170,7 @@ Yalnız ortam değişkeni: `USAGE_FEED_DIR` modun dosya dizinini değiştirir. V
 
 - Boştaki oturum araç çağırmaz, bu yüzden durak anında durmaz. O oturuma ilk yazdığında bir kez durur.
 - Araçsız tek bir uzun cevap ortada kesilmez. Oturum cevap bitince durur.
-- Gecikme en çok bir okuma aralığı artı bir araç çağrısıdır. Oturum %91 yerine %92-93'te durabilir.
+- Gecikme en çok bir okuma aralığı artı bir araç çağrısıdır. Oturum %95 yerine %96-97'de durabilir.
 - Her okuma yaklaşık 1-2K token harcar. Hesap başına saatte yaklaşık 6 okuma yapılır, %75 üstünde 30. `usage-feed` modu yüklü ve dosyası tazeyse okuma istenmez.
 - %90 üstünde her cevap devir notunu günceller ve prompt'u yazar. Bu da limit harcar.
 - `UserPromptSubmit` kullanıcı yazmadan da gelir: zamanlanmış görev, arka plan subagent sonucu, başka oturumdan mesaj. Payload'da bunu ayıran alan yok (resmi hooks dokümanı). Durak sonrası böyle bir tur gelirse hook durağı kaldırır, ama Claude'a şu kuralı verir: tur kullanıcının kendi mesajı değilse durdurulan işe devam etme, ne geldiğini tek satırda söyle ve cevabı bitir.
