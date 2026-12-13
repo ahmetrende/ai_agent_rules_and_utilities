@@ -44,9 +44,14 @@ def render(current, personal_dir, profile):
         if skipping is None:
             parts.append(contents.get(IMPORTS.get(line), line).rstrip())
     rules = "\n".join(parts).strip()
-    rules = rules.replace("Claude'a sohbette", "Agent’a sohbette")
+    rules = rules.replace(
+        'Claude\'a sohbette "bundan sonra X yaz" dersen Claude bu dosyayı günceller.',
+        'Sohbette "bundan sonra X yaz" dersen agent terimi bu dosyaya ekler.',
+    )
     skill = shared.FRONTMATTER.sub("", read_text(ROOT / "skills/adhd-tr/SKILL.md"), count=1)
-    block = "\n\n".join((START, rules, skill.strip(), read_text(ROOT / "codex/rules.md").strip(), END)) + "\n"
+    codex = read_text(ROOT / "codex/rules.md").strip()
+    personal = f"Bu kurulumun kişisel klasörü {personal_dir}."
+    block = "\n\n".join((START, rules, skill.strip(), codex, personal, END)) + "\n"
 
     if current.count(START) or current.count(END):
         if current.count(START) != 1 or current.count(END) != 1 or current.index(START) >= current.index(END):
