@@ -96,7 +96,7 @@ def hook_settings(home):
     for event, (matcher, label) in CONFIG_EVENT.items():
         new = []
         handler = {"type": "command", "command": command(script, "--codex-home", home),
-                   "timeout": 3 if event == "Interrupt" else 8, "statusMessage": label}
+                   "timeout": 3 if event in ("Interrupt", "SessionEnd") else 8, "statusMessage": label}
         ours = {"hooks": [handler]}
         if matcher:
             ours["matcher"] = matcher
