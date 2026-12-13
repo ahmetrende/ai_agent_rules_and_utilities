@@ -11,16 +11,17 @@ import time
 from pathlib import Path
 
 import handoff
-from common import ROOT, codex_home, data_dir, json_bytes, lock, read_json, write_file
+from common import ROOT, codex_home, data_dir, json_bytes, lock, read_json, read_text, write_file
 from transcript import SESSION_ID, latest_tokens, local_transcript, metadata
-from usage import LimitPolicy, account_sample, warning
+from usage import LimitPolicy, account_sample, key_seen, warning
 
 
 NOTE_REQUEST = (
     "Güncel hedefi, biten işi, doğrulamayı, açık kararları ve sıradaki adımı yaz. "
     "Cevabın sonunda <codex-handoff> ile başlayan bir READ FIRST notu ver. "
-    "Notu </codex-handoff> ile kapat. Gizli değerleri yazma."
+    "Notu </codex-handoff> ile kapat. Not en çok 6000 karakter olsun. Gizli değerleri yazma."
 )
+ASSISTANT = re.compile(r'"role"\s*:\s*"assistant"')
 QUESTION = re.compile(r"(?:.*__)?(?:request_user_input(?:_async)?|ask_user_question)", re.I)
 
 
@@ -82,23 +83,33 @@ def handoff_message(note):
 
 
 def context_pressure(usage, state):
+    """Return (mode, tokens). Mode is "full" once per 100K bucket, "step" at each new 10K step."""
     window = usage.get("model_context_window")
     last = usage.get("last_token_usage")
     tokens = last.get("total_tokens", last.get("input_tokens")) if isinstance(last, dict) else None
     if not isinstance(window, int) or not isinstance(tokens, int) or window <= 0 or tokens <= 0:
-        return False
+        return None, 0
     threshold = min(300000, int(window * 0.6))
     if tokens < threshold:
         state.pop("context", None)
-        return False
-    step = (tokens - threshold) // 10000
-    if step <= state.get("context", -1):
-        return False
-    state["context"] = step
-    return True
+        return None, tokens
+    bucket, step = tokens // 100000, tokens // 10000
+    old = state.get("context")
+    last_bucket, shown = old if isinstance(old, list) and len(old) == 2 and all(type(n) is int for n in old) else (-1, -1)
+    state["context"] = [bucket, step]
+    if bucket > last_bucket:
+        return "full", tokens
+    if step != shown:
+        return "step", tokens
+    return None, tokens
 
 
-def handle_turn(home, event, kind, state, windows, usage, policy):
+def has_assistant(path):
+    """True when the transcript already holds an assistant entry."""
+    return bool(path) and ASSISTANT.search(read_text(path)) is not None
+
+
+def handle_turn(home, event, kind, state, windows, usage, policy, new_session=None):
     turn = str(event.get("turn_id") or "")
     message = str(event.get("prompt") or "")
     session_ids = policy.config["ONLY_SESSIONS"].split()
@@ -113,17 +124,26 @@ def handle_turn(home, event, kind, state, windows, usage, policy):
 
     seen = set(state.get("seen", []))
     override = policy.config["OVERRIDE_WORD"]
-    if kind == "UserPromptSubmit" and override and override in message:
+    override_word = override or "#limit-devam"
+    overridden = kind == "UserPromptSubmit" and bool(override) and override in message
+    if overridden:
         seen.update(window["key"] for window in windows)
         state.pop("pending", None)
     if kind == "UserPromptSubmit" and message.strip().casefold() in ("#limit-dur", "evet", "dur"):
         if state.pop("asked", False):
-            state["pending"] = {"kind": "stop", "directive": "Devir istendi. Bu turda işe ara ver."}
+            state["pending"] = {
+                "kind": "stop", "directive": "Devir istendi. Bu turda işe ara ver.\n" + NOTE_REQUEST,
+            }
     elif kind == "UserPromptSubmit":
         state.pop("asked", None)
 
     pending = state.get("pending")
-    new_window = next((window for window in windows if window["key"] not in seen), None)
+    new_window = next((window for window in windows if not key_seen(window["key"], seen)), None)
+    if new_window and new_session and new_session():
+        # The session started after the threshold was crossed: warn only, never stop.
+        for window in windows:
+            seen.update((window["key"], window["firstKey"]))
+        new_window = None
     activated = False
     if new_window and (not pending or (pending["kind"] == "ask" and new_window["kind"] == "stop")):
         title = warning(new_window)
@@ -131,7 +151,7 @@ def handle_turn(home, event, kind, state, windows, usage, policy):
         if new_window["kind"] == "ask":
             directive = (
                 f"{title}\nSoru kartı varsa sor. Haftalık limit için şimdi devir yapıp duralım mı? "
-                "Kullanıcı #limit-dur veya #limit-devam yazabilir. Cevap gelene kadar işi beklet.\n"
+                f"Kullanıcı #limit-dur veya {override_word} yazabilir. Cevap gelene kadar işi beklet.\n"
             )
         else:
             directive = f"{title}\nİşe bu turda ara ver. Kullanıcı yeni mesaj gönderince devam et.\n"
@@ -154,6 +174,8 @@ def handle_turn(home, event, kind, state, windows, usage, policy):
     if kind == "PreToolUse" and pending:
         if pending["kind"] != "ask" or not QUESTION.fullmatch(str(event.get("tool_name") or "")):
             return deny(pending["directive"])
+        # The question runs now. Once it is answered the turn continues normally.
+        state.pop("pending", None)
         return {}
 
     if kind == "Stop":
@@ -172,16 +194,37 @@ def handle_turn(home, event, kind, state, windows, usage, policy):
         if activated or kind == "UserPromptSubmit":
             return response(kind, pending["directive"])
 
-    if kind in ("UserPromptSubmit", "PostToolUse") and context_pressure(usage, state):
-        note = handoff.checkpoint(home, event, "bağlam eşiği")
-        if note:
-            return response(kind, f"Bağlam eşiği aşıldı. Devir notu {note}.\n{NOTE_REQUEST}")
+    if kind == "UserPromptSubmit" and windows and not overridden:
+        # The window is still above its first threshold: keep the handoff current.
+        note = handoff.checkpoint(home, event, "kullanım limiti")
+        return response(kind, warning(windows[0]) + "\n" + handoff_message(note) + "\n" + NOTE_REQUEST)
+
+    if kind in ("UserPromptSubmit", "PostToolUse"):
+        mode, tokens = context_pressure(usage, state)
+        size = (tokens + 500) // 1000
+        if mode == "full":
+            note = handoff.checkpoint(home, event, "bağlam eşiği")
+            if note:
+                return response(kind, (
+                    f"Bağlam eşiği aşıldı (~{size}K token). Devir notu {note}.\n{NOTE_REQUEST}\n"
+                    "Mevcut işe her zamanki gibi devam et. Yalnız doğal bir durma noktasında "
+                    "(doğrulanmış bir iş bitince) cevabı tek bir son satırla bitir: "
+                    f'"CLEAR · ~{size}K token · <durum> · handoff HH:MM · {note}". '
+                    "HH:MM, devir notunun son yazım saatidir (Türkiye saati, UTC+3). "
+                    "Varsayılan CLEAR. Yalnız yazılamayan canlı akıl yürütme varsa COMPACT yaz. "
+                    "Satırdan önce devir notunu bu turla güncelle."
+                ))
+        elif mode == "step":
+            return response(kind, (
+                f"Bağlam boyutu şimdi ~{size}K token. Cevap CLEAR satırıyla bitiyorsa boyutu "
+                f"~{size}K token yaz ve önce devir notunu bu turla güncelle."
+            ))
     return {}
 
 
-def dispatch(home, event):
+def dispatch(home, event, check_secrets=True):
     kind = event.get("hook_event_name")
-    if kind == "PreToolUse":
+    if kind == "PreToolUse" and check_secrets:
         blocked = secret_guard(event)
         if blocked:
             return blocked
@@ -192,6 +235,11 @@ def dispatch(home, event):
             note = handoff.load(home, event)
             if note:
                 return response(kind, f"Devir notu: {note}. Yeni isteği uygulamadan önce güncelliğini kontrol et.")
+            if event.get("source") == "clear":
+                found = handoff.clear_candidates(home, event)
+                if len(found) > 1:
+                    paths = "; ".join(str(path) for path in found)
+                    return response(kind, f"Bu klasörde birden çok devir notu var: {paths}. Hangisinin bu iş olduğunu kullanıcıya sor.")
         return {}
     if kind in ("PreCompact", "Interrupt", "SessionEnd"):
         reason = {"PreCompact": "bağlam sıkıştırma", "Interrupt": "iş durduruldu", "SessionEnd": "oturum sonu"}[kind]
@@ -217,7 +265,8 @@ def dispatch(home, event):
         return {}
     with lock(path.with_suffix(".lock")):
         state = read_json(path, {})
-        output = handle_turn(home, event, kind, state, windows, usage, policy)
+        output = handle_turn(home, event, kind, state, windows, usage, policy,
+                             lambda: not has_assistant(transcript))
         write_file(path, json_bytes(state))
         return output
 
@@ -227,15 +276,26 @@ def main():
     parser.add_argument("--codex-home", type=Path, default=codex_home())
     args = parser.parse_args()
     event = {}
+    output = {}
+    errors = (OSError, ValueError, TypeError, RecursionError, RuntimeError)
     try:
         payload = json.load(sys.stdin)
         if not isinstance(payload, dict):
             raise ValueError("Girdi JSON object olmalı.")
         event = payload
-        output = dispatch(args.codex_home.resolve(), event)
-    except (OSError, ValueError, TypeError, RecursionError, RuntimeError) as error:
+        if event.get("hook_event_name") == "PreToolUse":
+            # Fail closed: only the secret check may deny on an internal error.
+            output = secret_guard(event) or {}
+    except errors as error:
         print(f"Codex hook hatası: {type(error).__name__}", file=sys.stderr)
         output = deny("Secret Guard çağrıyı denetleyemedi.") if event.get("hook_event_name") == "PreToolUse" else {}
+    if event and not output:
+        # Fail open: limit, state and context errors never block a safe call.
+        try:
+            output = dispatch(args.codex_home.resolve(), event, check_secrets=False)
+        except errors as error:
+            print(f"Codex hook hatası: {type(error).__name__}", file=sys.stderr)
+            output = {}
     if output:
         print(json.dumps(output, ensure_ascii=False))
     return 0

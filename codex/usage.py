@@ -2,14 +2,39 @@
 
 import math
 import os
+from pathlib import Path
 
 from common import ROOT, read_text, timestamp
+
+
+RESET_TOL_S = 1800
+
+
+def key_seen(key, seen):
+    """A stored key with the same kind and stage and a reset within the tolerance is the same window."""
+    kind, _, rest = key.partition(":")
+    reset, _, stage = rest.partition(":")
+    for other in seen:
+        other_kind, _, other_rest = other.partition(":")
+        other_reset, _, other_stage = other_rest.partition(":")
+        if (other_kind, other_stage) == (kind, stage) and reset.isdigit() and other_reset.isdigit():
+            if abs(int(other_reset) - int(reset)) <= RESET_TOL_S:
+                return True
+    return False
+
+
+def claude_conf():
+    """The conf that Claude Code installed. It wins over the copy made at install time."""
+    explicit = os.environ.get("USAGE_LIMIT_CONF")
+    if explicit:
+        return Path(explicit)
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "hooks/usage-limit.conf"
 
 
 class LimitPolicy:
     def __init__(self, path=None):
         config = {}
-        for file in (ROOT / "hooks/usage-limit.conf", path):
+        for file in (ROOT / "hooks/usage-limit.conf", path, claude_conf()):
             if file:
                 for line in read_text(file).splitlines():
                     key, separator, value = line.partition("=")

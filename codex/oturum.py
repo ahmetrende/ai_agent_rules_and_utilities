@@ -158,7 +158,9 @@ def machines(home):
 
 def remote_call(machine, args, payload=None):
     _, ssh_args, path = machine
-    remote = f"cd {remote_cd_path(path)} && exec python3 -EsB codex/oturum.py {shlex.join([*args, '--json'])}"
+    # --json goes right after the subcommand, before any "--" that ends the options.
+    command = [*args[:1], "--json", *args[1:]]
+    remote = f"cd {remote_cd_path(path)} && exec python3 -EsB codex/oturum.py {shlex.join(command)}"
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *shlex.split(ssh_args), remote]
     reply = subprocess.run(
         argv, input=payload, stdin=subprocess.DEVNULL if payload is None else None,

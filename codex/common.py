@@ -22,10 +22,19 @@ def data_dir(home):
 
 
 def read_json(path, default=None):
+    if default is None:
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return default
+    # With a default, a corrupt file or a value of another type counts as empty state.
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return default
+    except ValueError:
+        return default
+    return value if isinstance(value, type(default)) else default
 
 
 def read_text(path, default=""):

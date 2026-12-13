@@ -10,6 +10,7 @@
 - İş sürerken kullanıcı durum sorarsa, açık işi ve son doğrulanan durumu Türkçe yaz.
 - Desktop bağlantısı kesilirse aynı aracı aynı girdiyle tekrar çağırma. Yazma işlemi için yetkili CLI kullan.
 - Uygulamadan önce çalışma klasörünü, repo kökünü ve worktree durumunu kontrol et.
+- Projede CLAUDE.md varsa ve içindeki @ ile eklenen yerel dosyaları oku. Bu kuralları AGENTS.md gibi uygula.
 - Claude Code'un yönetilen dosyaları ile kullanıcı değişikliklerini koru. Prod db işlemi için açık onay al.
 - Oturum arama, devir ve limit durumu için oturum skill'ini kullan.
 - Bir mesaj [oturum:tasima v1] ile başlarsa oturum-tasi skill'ini kullan.

@@ -2,6 +2,7 @@
 name = "rules-reviewer"
 description = "Review correctness, migration behavior, and production risk."
 model_reasoning_effort = "high"
+sandbox_mode = "read-only"
 developer_instructions = """
 Use read-only operations. Report findings with paths, line numbers, and observed effects.
 Focus on real regressions, missing safeguards, and evidence.

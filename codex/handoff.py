@@ -12,7 +12,20 @@ from transcript import SESSION_ID, local_transcript, metadata, normalized, objec
 
 
 NOTE_LIMIT = 6000
-HANDOFF_TEXT = re.compile(r"<codex-handoff>\s*(.{1,6000}?)\s*</codex-handoff>", re.S)
+HANDOFF_TEXT = re.compile(r"<codex-handoff>\s*(.+?)\s*</codex-handoff>", re.S)
+SUMMARY_LIMIT = NOTE_LIMIT - 1000
+CUT_MARK = "\n[... not 6000 karakter sınırı nedeniyle kesildi]"
+AGENT_BEGIN = "<!-- agent-summary -->"
+AGENT_END = "<!-- /agent-summary -->"
+AGENT_BLOCK = re.compile(re.escape(AGENT_BEGIN) + r".*?" + re.escape(AGENT_END), re.S)
+
+
+def agent_block(summary):
+    """Wrap the agent summary in markers. Cut it to the limit and mark the cut."""
+    summary = summary.strip()
+    if len(summary) > SUMMARY_LIMIT:
+        summary = summary[:SUMMARY_LIMIT - len(CUT_MARK)] + CUT_MARK
+    return f"{AGENT_BEGIN}\n{summary}\n{AGENT_END}"
 
 
 def directory(home, session):
@@ -64,22 +77,29 @@ def save(home, event, reason, summary=""):
     text = read_text(note)
     if not text and not path and not summary:
         return None
+    kept = AGENT_BLOCK.search(text)
+    project = f"- Proje: {cwd}\n\n" if cwd else ""
     if summary:
-        body = summary.strip()[:NOTE_LIMIT - 400]
-    elif text and "## Son konuşma kayıtları" not in text:
+        body = project + agent_block(summary)
+    elif text and not kept and "## Son konuşma kayıtları" not in text:
         return note
     else:
         latest = last_messages(path)
-        prompt_text = next((value for role, value in reversed(latest) if role == "Kullanıcı"), "")
-        body = (
-            "## READ FIRST\n"
-            f"- Devir nedeni: {reason}.\n"
-            f"- Proje: {cwd}\n"
-            f"- Son kullanıcı isteği: {' '.join(prompt_text.split())[:1000] or 'Transkriptte bulunamadı.'}\n"
-            "- İşe devam etmeden önce güncel durumu özetle ve kullanıcı onayını bekle.\n\n"
-            "## Son konuşma kayıtları\n"
-            + "\n\n".join(f"### {role}\n\n{value}" for role, value in latest[-2:])
-        )
+        records = "## Son konuşma kayıtları\n" + "\n\n".join(
+            f"### {role}\n\n{value}" for role, value in latest[-2:])
+        if kept:
+            # Keep the agent summary. Refresh only the automatic records.
+            body = project + kept[0] + "\n\n" + records
+        else:
+            prompt_text = next((value for role, value in reversed(latest) if role == "Kullanıcı"), "")
+            body = (
+                "## READ FIRST\n"
+                f"- Devir nedeni: {reason}.\n"
+                f"- Proje: {cwd}\n"
+                f"- Son kullanıcı isteği: {' '.join(prompt_text.split())[:1000] or 'Transkriptte bulunamadı.'}\n"
+                "- İşe devam etmeden önce güncel durumu özetle ve kullanıcı onayını bekle.\n\n"
+                + records
+            )
         if latest:
             detail_text = "\n\n".join(f"## {role}\n\n{value}" for role, value in latest)
             write_file(detail, (f"# {title} | detay notu\n\n{detail_text}\n").encode())
@@ -108,14 +128,21 @@ def load(home, event):
         if parent and (parent / "handoff.md").is_file():
             return parent / "handoff.md"
     if source == "clear":
-        cwd = str(event.get("cwd") or "")
-        if cwd:
-            candidates = [
-                candidate for candidate in (data_dir(home) / "handoffs").glob("*/handoff.md")
-                if f"- Proje: {cwd}\n" in read_text(candidate)
-            ]
-            return max(candidates, key=lambda p: p.stat().st_mtime, default=None)
+        found = clear_candidates(home, event)
+        if len(found) == 1:
+            return found[0]
     return None
+
+
+def clear_candidates(home, event):
+    """Return the notes of the same project folder. /clear loads a note only if there is one."""
+    cwd = str(event.get("cwd") or "")
+    if not cwd:
+        return []
+    return sorted(
+        candidate for candidate in (data_dir(home) / "handoffs").glob("*/handoff.md")
+        if f"- Proje: {cwd}\n" in read_text(candidate)
+    )
 
 
 def dump(path, folder, title, session, project):

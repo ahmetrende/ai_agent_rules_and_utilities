@@ -1,5 +1,6 @@
 """Regression tests for the Codex installer and platform adapters."""
 
+import io
 import json
 import shlex
 import subprocess
@@ -22,7 +23,7 @@ import oturum
 import term_sync
 import transcript
 from common import data_dir
-from usage import LimitPolicy, account_sample
+from usage import LimitPolicy, account_sample, key_seen
 
 
 SESSION = "12345678-1234-1234-1234-123456789012"
@@ -53,6 +54,10 @@ class CodexTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        # Keep the real Claude Code conf of this machine out of the tests.
+        env = patch.dict("os.environ", {"USAGE_LIMIT_CONF": str(self.root / "no-claude-conf")})
+        env.start()
+        self.addCleanup(env.stop)
         self.home = self.root / "codex"
         self.skills = self.root / "skills"
         self.personal = self.root / "shared" / "local"
@@ -156,7 +161,7 @@ class CodexTest(unittest.TestCase):
 
     def test_limits_pause_each_turn_once_and_can_be_skipped(self):
         usage = row("event_msg", {"type": "token_count", "rate_limits": {"primary": rate(96)}})
-        path = self.transcript(text("user", "Bu görev için durum yaz.") + usage)
+        path = self.transcript(text("user", "Bu görev için durum yaz.") + text("assistant", "Tamam.") + usage)
         with patch.object(handoff, "checkpoint", side_effect=handoff.save):
             begin = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, prompt="Devam edelim"))
             self.assertIn("ara ver", begin["hookSpecificOutput"]["additionalContext"])
@@ -252,7 +257,7 @@ class CodexTest(unittest.TestCase):
         daemon.assert_not_called()
         call = ssh.call_args
         self.assertEqual(call.args[0][-2], "codex-test-host")
-        self.assertIn("al --uygula --yerel --json", call.args[0][-1])
+        self.assertIn("al --json --uygula --yerel", call.args[0][-1])
         self.assertNotIn("Synthetic test handoff.", call.args[0][-1])
         payload, = oturum.parse_transfer(call.kwargs["input"])
         self.assertEqual(payload["Makine"], "localhost")
@@ -273,6 +278,119 @@ class CodexTest(unittest.TestCase):
         path = self.root / "outside.jsonl"
         path.write_text("")
         self.assertIsNone(transcript.local_transcript(self.home, str(path)))
+
+    def run_main(self, payload):
+        stdout = io.StringIO()
+        with patch.object(sys, "argv", ["hooks.py", "--codex-home", str(self.home)]), \
+                patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", io.StringIO()):
+            self.assertEqual(hooks.main(), 0)
+        return stdout.getvalue()
+
+    def test_remote_call_puts_json_before_double_dash(self):
+        reply = subprocess.CompletedProcess([], 0, stdout="[]")
+        with patch.object(oturum.subprocess, "run", return_value=reply) as ssh:
+            oturum.remote_call(("lab", "codex-test-host", "/opt/repo"), ["ara", "--sonuc", "30", "--", "x"])
+        remote = ssh.call_args.args[0][-1]
+        self.assertIn("oturum.py ara --json --sonuc 30 -- x", remote)
+        self.assertLess(remote.index("--json"), remote.index(" -- "))
+
+    def test_bad_state_file_does_not_deny_but_secret_guard_error_does(self):
+        path = self.transcript(text("user", "Merhaba.") + text("assistant", "Selam."))
+        state = data_dir(self.home) / "sessions" / (SESSION + ".json")
+        state.parent.mkdir(parents=True)
+        safe = self.event("PreToolUse", path, tool_name="Bash", tool_input={"command": "ls"})
+        for content in ("{broken", "[1, 2]"):
+            state.write_text(content)
+            self.assertEqual(self.run_main(safe), "")
+        with patch.object(hooks, "dispatch", side_effect=OSError("boom")):
+            self.assertEqual(self.run_main(safe), "")
+        with patch.object(hooks, "secret_guard", side_effect=OSError("boom")):
+            out = json.loads(self.run_main(safe))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_reset_jitter_is_the_same_window(self):
+        policy = LimitPolicy()
+        now = int(time.time())
+        reset = now + 600
+        first, = policy.windows({"primary": rate(96, reset=reset)}, now)
+        seen = {first["key"]}
+        near, = policy.windows({"primary": rate(96, reset=reset + 2)}, now)
+        later, = policy.windows({"primary": rate(96, reset=reset + 18000)}, now)
+        self.assertTrue(key_seen(near["key"], seen))
+        self.assertFalse(key_seen(later["key"], seen))
+        usage = row("event_msg", {"type": "token_count", "rate_limits": {"primary": rate(96, reset=reset)}})
+        path = self.transcript(text("assistant", "Tamam.") + usage)
+        with patch.object(handoff, "checkpoint", side_effect=handoff.save):
+            first_turn = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, prompt="Bir"))
+            self.assertIn("ara ver", first_turn["hookSpecificOutput"]["additionalContext"])
+            usage = row("event_msg", {"type": "token_count", "rate_limits": {"primary": rate(96, reset=reset + 2)}})
+            path = self.transcript(text("assistant", "Tamam.") + usage)
+            second = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, turn_id="turn-2", prompt="İki"))
+        self.assertNotIn("ara ver", second["hookSpecificOutput"]["additionalContext"])
+
+    def test_later_prompts_after_a_stop_ask_for_handoff_update(self):
+        usage = row("event_msg", {"type": "token_count", "rate_limits": {"primary": rate(96)}})
+        path = self.transcript(text("assistant", "Tamam.") + usage)
+        with patch.object(handoff, "checkpoint", side_effect=handoff.save):
+            first = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, prompt="Bir"))
+            self.assertIn(hooks.NOTE_REQUEST, first["hookSpecificOutput"]["additionalContext"])
+            second = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, turn_id="turn-2", prompt="İki"))
+        context = second["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(hooks.NOTE_REQUEST, context)
+        self.assertIn("Kullanım limiti", context)
+        self.assertNotIn("ara ver", context)
+
+    def test_ask_directive_names_override_and_question_unlocks_tools(self):
+        usage = row("event_msg", {"type": "token_count", "rate_limits": {"secondary": rate(90, 10080)}})
+        path = self.transcript(text("assistant", "Tamam.") + usage)
+        word = LimitPolicy().config["OVERRIDE_WORD"] or "#limit-devam"
+        with patch.object(handoff, "checkpoint", side_effect=handoff.save):
+            begin = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, prompt="Bir"))
+        context = begin["hookSpecificOutput"]["additionalContext"]
+        self.assertIn(word, context)
+        self.assertIn(hooks.NOTE_REQUEST, context)
+        shell = self.event("PreToolUse", path, tool_name="Bash", tool_input={"command": "ls"})
+        self.assertEqual(hooks.dispatch(self.home, shell)["hookSpecificOutput"]["permissionDecision"], "deny")
+        question = self.event("PreToolUse", path, tool_name="request_user_input", tool_input={})
+        self.assertEqual(hooks.dispatch(self.home, question), {})
+        self.assertEqual(hooks.dispatch(self.home, shell), {})
+
+    def test_new_session_gets_warning_without_stop(self):
+        usage = row("event_msg", {"type": "token_count", "rate_limits": {"primary": rate(96)}})
+        path = self.transcript(text("user", "Merhaba.") + usage)
+        with patch.object(handoff, "checkpoint", side_effect=handoff.save):
+            begin = hooks.dispatch(self.home, self.event("UserPromptSubmit", path, prompt="Merhaba."))
+        context = begin["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Kullanım limiti", context)
+        self.assertNotIn("ara ver", context)
+        shell = self.event("PreToolUse", path, tool_name="Bash", tool_input={"command": "ls"})
+        self.assertEqual(hooks.dispatch(self.home, shell), {})
+
+    def test_installed_claude_conf_wins_over_the_copy(self):
+        conf = self.root / "usage-limit.conf"
+        conf.write_text("OVERRIDE_WORD=#test-word\n")
+        with patch.dict("os.environ", {"USAGE_LIMIT_CONF": str(conf)}):
+            self.assertEqual(LimitPolicy().config["OVERRIDE_WORD"], "#test-word")
+
+    def test_context_pressure_full_request_once_per_bucket(self):
+        def usage(tokens):
+            return {"model_context_window": 1000000, "last_token_usage": {"total_tokens": tokens}}
+
+        state = {}
+        self.assertEqual(hooks.context_pressure(usage(350000), state)[0], "full")
+        self.assertIsNone(hooks.context_pressure(usage(355000), state)[0])
+        self.assertEqual(hooks.context_pressure(usage(360000), state)[0], "step")
+        self.assertEqual(hooks.context_pressure(usage(400000), state)[0], "full")
+        event = {"session_id": SESSION, "turn_id": "t", "prompt": "x", "hook_event_name": "UserPromptSubmit"}
+        state = {}
+        with patch.object(handoff, "checkpoint", return_value=Path("/work/.claude/test-handoff.md")):
+            full = hooks.handle_turn(self.home, event, "UserPromptSubmit", state, [], usage(350000), LimitPolicy())
+            step = hooks.handle_turn(self.home, event, "UserPromptSubmit", state, [], usage(360000), LimitPolicy())
+        text_full = full["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("CLEAR · ~350K token · <durum> · handoff HH:MM · /work/.claude/test-handoff.md", text_full)
+        self.assertIn("~360K token", step["hookSpecificOutput"]["additionalContext"])
+        self.assertNotIn("CLEAR ·", step["hookSpecificOutput"]["additionalContext"])
 
 
 if __name__ == "__main__":

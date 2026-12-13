@@ -56,6 +56,8 @@ Bağlam %60'a ulaştığında hook devir notu yazar. Eşik en fazla 300.000 toke
 
 Kullanım eşiği, ortak [usage-limit.conf](../hooks/usage-limit.conf) dosyasından gelir. 5 saatlik pencere %95'te durur. Haftalık pencere %90'da sorar. %95'te durur. Hook, Codex transcript'inde gelen limit bilgisini kullanır. `kullanim` komutu anlık bilgiyi App Server'dan okur. `#limit-devam` o pencerenin bekleyen durağını atlar.
 
+Hook eşik dosyasını önce `~/.claude/hooks/usage-limit.conf` yolundan okur. Dosya yoksa `codex/install.py` tarafından yazılan kopyayı kullanır. Repo'daki `hooks/usage-limit.conf` değişirse `codex/install.py` dosyasını yeniden çalıştır.
+
 `rules-reader`, `rules-coder` ve `rules-reviewer` Codex'in özel agent rolleridir. Kullanılabilir modeli devralırlar. Okuma ve review rollerinin çalışma sınırları rol talimatında açıklanır.
 
 ## Test

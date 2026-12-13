@@ -138,6 +138,34 @@ def skill_files(root, name, skills_dir, home):
         yield destination / source.relative_to(root), File(data)
 
 
+def foreign_skill_differences(skills_dir, names=SHARED_SKILLS):
+    """Return skills installed by someone else whose files differ from the repo copy.
+
+    Such copies are never overwritten. A copy marked with OWNER is ours and is
+    handled by the normal plan.
+    """
+    different = []
+    for name in names:
+        root = ROOT / "skills" / name
+        destination = skills_dir / name
+        if not root.is_dir() or not (destination.exists() or destination.is_symlink()):
+            continue
+        if OWNER in read_text(destination / "SKILL.md"):
+            continue
+        for source in sorted(root.rglob("*")):
+            if not source.is_file() or "__pycache__" in source.parts:
+                continue
+            target = destination / source.relative_to(root)
+            try:
+                same = target.is_file() and target.read_bytes() == source.read_bytes()
+            except OSError:
+                same = False
+            if not same:
+                different.append(name)
+                break
+    return different
+
+
 def plan(home, skills_dir, personal_dir):
     installed = runtime(home)
     desired = {}
@@ -291,6 +319,8 @@ def main():
         differences = [str(path) for path, want in desired.items() if snapshot(path) != want]
         for path in differences:
             print(f"  güncellenecek {path}")
+        for name in foreign_skill_differences(skills_dir):
+            print(f"  uyarı: {name} skill'inin kurulu kopyası repo kopyasından farklı. Üzerine yazılmaz.")
         if not differences:
             print("Codex kurulumu güncel.")
         return int(bool(differences))

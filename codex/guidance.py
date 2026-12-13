@@ -60,8 +60,12 @@ def render(current, personal_dir, profile):
         _, _, after = rest.partition(END)
         return before + block.rstrip("\n") + after
     legacy = shared.MARKER.match(current)
-    if legacy and Path(legacy[1]).resolve() == personal_dir.parent.resolve():
-        return block
+    if legacy:
+        if Path(legacy[1]).resolve() == personal_dir.parent.resolve():
+            return block
+        raise ValueError(
+            "AGENTS.md başka bir repo klasörü tarafından yazılmış. Dosyayı taşı ve kurulumu yeniden çalıştır."
+        )
     return (current.rstrip() + "\n\n" if current.strip() else "") + block
 
 

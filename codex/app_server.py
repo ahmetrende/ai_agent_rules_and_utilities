@@ -3,13 +3,26 @@
 import json
 import os
 import selectors
+import shutil
 import subprocess
 import time
+from pathlib import Path
+
+
+def codex_binary():
+    """Return `codex` from PATH, else the daemon copy under CODEX_HOME (default ~/.codex)."""
+    found = shutil.which("codex")
+    if found:
+        return found
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    fallback = home / "packages/app-server-daemon/current/bin/codex"
+    return str(fallback) if fallback.is_file() else "codex"
 
 
 class AppServer:
     def __init__(self, proxy=False, timeout=5):
-        self.command = ["codex", "app-server", "proxy"] if proxy else ["codex", "app-server", "--listen", "stdio://"]
+        binary = codex_binary()
+        self.command = [binary, "app-server", "proxy"] if proxy else [binary, "app-server", "--listen", "stdio://"]
         self.timeout = timeout
         self.process = None
         self.sequence = 0
@@ -81,7 +94,7 @@ class AppServer:
 
 def start_daemon():
     proc = subprocess.run(
-        ["codex", "app-server", "daemon", "start"], stdout=subprocess.DEVNULL,
+        [codex_binary(), "app-server", "daemon", "start"], stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, check=False, timeout=15,
     )
     if proc.returncode:
