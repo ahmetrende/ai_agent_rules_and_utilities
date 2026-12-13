@@ -32,7 +32,7 @@ SHARED_ASSETS = (
     "hooks/handoff-dump.py", "local-mods/oturum/bin/content_search.py",
     "local-mods/oturum/bin/sessions.py",
 )
-SHARED_SKILLS = ("humanizer-tr", "sade-teknik-turkce", "humanizer", "i-have-adhd", "asd-ste100")
+SHARED_SKILLS = ("humanizer-tr", "sade-teknik-turkce", "humanizer", "ai-writing-signs", "i-have-adhd", "asd-ste100")
 OWNER = "<!-- Managed by ai-agent-rules for Codex. -->"
 
 

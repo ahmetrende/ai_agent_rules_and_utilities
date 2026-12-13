@@ -82,7 +82,7 @@ ALWAYS_ON_SKILLS=(adhd-tr)
 
 # All skills in this repo. English versions load on demand. oturum-tasi loads when a message
 # starts with the transfer marker of the /oturum pane ([oturum:tasima v1]).
-ALL_SKILLS=(adhd-tr humanizer-tr sade-teknik-turkce i-have-adhd humanizer asd-ste100 oturum-tasi)
+ALL_SKILLS=(adhd-tr humanizer-tr sade-teknik-turkce i-have-adhd humanizer ai-writing-signs asd-ste100 oturum-tasi)
 
 # Skills to link into ~/.agents/skills. Skills managed by the skills CLI are not touched.
 SHARED_SKILLS=(sade-teknik-turkce)

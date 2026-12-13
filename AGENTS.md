@@ -315,6 +315,9 @@ Yazarken şu örüntülerden kaçın. Bu liste `humanizer-tr` skill'inin özetid
 - Cümleyi "-arak / -erek" kuyruğuyla uzatma.
 - Kalıp AI sözcüklerini kullanma: kritik, kapsamlı, derinlemesine, ekosistem, kilit rol, altını çizmek, katkı sağlamak, bu bağlamda.
 - Önemi şişirme. Satış dili ve ödünç otorite kullanma.
+- Belirsiz bağ kurma. "X ile ilişkilidir" veya "X ile bağlantılıdır" yerine gerçek rolü yaz.
+- "-dır" yerine "olarak hizmet eder" veya "niteliği taşır" yazma.
+- Kalıp çekince kurma. Örnek: "X olarak değerlendirilmeli, Y olarak değil", "tek başına X'i kanıtlamaz". Gerçek bir sınır varsa bir kez, düz yaz.
 - Bold'u süs olarak kullanma. Başlıkları süsleme.
 - Chatbot artığı yazma: "Harika soru", "Umarım yardımcı olur".
 - Okuyucunun zaten bildiğini yeniden anlatma.
@@ -336,6 +339,6 @@ Türkçe sürümler:
 
 İngilizce sürümler kuruludur ama her oturumda yüklenmez:
 
-- `i-have-adhd`, `humanizer`, `asd-ste100`.
-- İngilizce metin yazarken (code yorumu, İngilizce doküman, İngilizce yanıt) `humanizer` ve `asd-ste100` skill'lerini yükle ve uygula.
+- `i-have-adhd`, `humanizer`, `ai-writing-signs`, `asd-ste100`.
+- İngilizce metin yazarken (code yorumu, İngilizce doküman, İngilizce yanıt) `humanizer`, `ai-writing-signs` ve `asd-ste100` skill'lerini yükle ve uygula. `ai-writing-signs`, Wikipedia'nın "Signs of AI writing" sayfasında olup humanizer'da olmayan işaretleri taşır.
 - `i-have-adhd` yalnızca `/i-have-adhd` ile elle çağrılır. `adhd-tr` kuralları İngilizce yanıtta da geçerlidir.
