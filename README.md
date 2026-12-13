@@ -4,6 +4,8 @@
 
 Claude Code ve Codex ile çalışırken her oturumda geçerli olan kurallar, skill'ler, hook'lar ve araçlar.
 
+[Claude Code kurulumu](#claude-code-kurulumu) · [Codex kurulumu](codex/README.md)
+
 > **English:** Rules, skills, hooks and tools for Claude Code (and Codex), written for Turkish speakers: the rules make the agent answer in Turkish. Some parts work for anyone: handoff notes when the context or the usage limit runs out, a secret guard that blocks commands which would print secrets, a `/oturum` pane that lists your sessions, and a subagent setup. Needs macOS or Linux with bash, python3, jq and iconv. Windows support is planned for a later release. Run `./install.sh --check` first: it shows what would change and changes nothing. `./install.sh` backs up and rewrites `~/.claude/CLAUDE.md`, adds hooks to `~/.claude/settings.json`, and installs skills, agents and mods. Tip: give this repo's URL to Claude Code or Codex and say "install this"; ask it to show the `--check` output first. This is a community project, not affiliated with Anthropic or OpenAI.
 
 Repo Türkçe konuşan kullanıcılar için yazıldı. Kurallar ve Türkçe skill'ler Türkçedir. Bir terimin Türkçe mi İngilizce mi yazılacağına "Terimler" bölümündeki sistem karar verir.
@@ -22,7 +24,7 @@ Claude ile her gün çalışıyorsan bu sorunları tanırsın:
 
 Tek komutla kurulur. Bir makineye de kurabilirsin, istediğin kadar makineye de.
 
-> İpucu: Bu repo'nun adresini Claude Code'a veya Codex'e ver ve "bunu kur" de. Agent repo'yu indirip kurulumu senin yerine yapabilir. Önce `./install.sh --check` çıktısını göstermesini iste: böylece neyin değişeceğini kurulumdan önce görürsün.
+> İpucu: Bu repo'nun adresini Claude Code'a veya Codex'e ver ve "bunu kur" de. Agent repo'yu indirip kurulumu senin yerine yapabilir. Claude Code için `./install.sh --check` çıktısını iste. Codex için `python3 -EsB codex/install.py --check` çıktısını iste.
 
 Tanıtım slaytları (LinkedIn için, 7 PNG ve HTML kaynağı): [assets/social](assets/social/).
 
@@ -70,6 +72,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/install_subagents.sh` | Subagent düzenini kurar. `--check` ile yalnız karşılaştırır. |
 | `scripts/local_info.sh` | Eksik `local/ben.md` ve `local/reader-tools.txt` dosyaları için soru sorar. `--check` ile yalnız durumu gösterir. |
 | `scripts/status.sh` | Kurulumun durumunu tek tabloda gösterir. `./install.sh --status` bu script'i çalıştırır. |
+| [`codex/`](codex/README.md) | Codex kurulumu, hook'lar, oturum araçları ve test'ler. |
 | `scripts/codex_rules.py` | Kuralları Codex için tek dosyaya yazar: `~/.codex/AGENTS.md`. |
 | `scripts/bot_rules.py` | Kuralların bir bot'a uyan kısmını verir. Liste: `exports/bot.json`. Ayrıntı: `docs/bot_export.md`. |
 | `scripts/verify.sh` | Test'leri kurulum yapmadan çalıştırır. CI da bunu çalıştırır. |
@@ -172,20 +175,17 @@ Yeni makinede profil boş başlar, çünkü o makinede mesaj geçmişi yoktur. P
 - Önerilen yol: terim tercihlerini export ve import et. Adımlar "Terim tercihlerini başka makineye taşıma" bölümündedir. Taşınan dosyada mesaj metni yoktur.
 - `install.sh` çalışmadan önce `~/.cache/ai_agent_rules/messages.json` dosyasını yeni makinede aynı yola kopyala. Bu dosya senin temizlenmiş mesajlarını içerir.
 
-### Codex
-
-Claude Code, `AGENTS.md` içindeki `@dosya` satırlarını izler. Codex bu satırları düz metin olarak okur. Bu yüzden `install.sh` Codex için tek bir dosya yazar: `~/.codex/AGENTS.md`.
-
-- Dosyada `AGENTS.md` metni, import edilen dosyaların metni ve `adhd-tr` skill'i vardır. `rules/subagent-routing.md` Claude'a özeldir, dosyada yoktur.
-- `install.sh` dosyayı yalnız `~/.codex` klasörü varsa yazar. `CODEX_HOME` ayarlıysa o klasörü kullanır.
-- Boş bir dosyayı veya bu repo'nun yazdığı dosyayı değiştirir. Başka bir dosyayı değiştirmez, uyarı yazar.
-- Terim profili değişince `scripts/term_profile.py` dosyayı yeniden yazar. `AGENTS.md` değişince `./install.sh` çalıştır. `./install.sh --check` eski dosyayı `outdated` olarak gösterir.
-- Codex önce `~/.codex/AGENTS.override.md` dosyasını okur. O dosya boş değilse bu dosyayı okumaz. Kaynak: [Codex · AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md).
-- Codex'te gerçek bir oturumla yükleme testi yapılmadı.
-
 ### SSH oturumları
 
 Desktop'taki SSH oturumlarında Claude Code uzak makinede çalışır. Kuralların orada da geçerli olması için repo'yu uzak makineye de kur. Uzak makinedeki kullanıcı hesabını başkaları da kullanıyorsa kurma. Kurulum o hesabın bütün Claude Code oturumlarını değiştirir.
+
+## Codex kurulumu
+
+[Codex kurulum belgesi](codex/README.md), kurulum komutlarını ve hook onayını açıklar.
+
+Codex kurulumu ortak kuralları, skill'leri, hook'ları ve oturum araçlarını kurar. Repo kökünde önce `python3 -EsB codex/install.py --check` çalıştır.
+
+`./install.sh` içindeki [Codex kural export'u](scripts/codex_rules.py), global `AGENTS.md` dosyasını oluşturur.
 
 ## Terimler
 
