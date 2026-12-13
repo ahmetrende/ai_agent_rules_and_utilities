@@ -88,9 +88,10 @@ def start_daemon():
         raise RuntimeError("Yerel Codex App Server daemon başlatılamadı.")
 
 
-def list_threads(server, archived=False):
+def list_threads(server, archived=False, *, current_account_only=False):
     for group in ((False, True) if archived else (False,)):
-        options = {"limit": 100, "archived": group, "currentAccountOnly": False, "useStateDbOnly": True}
+        options = {"limit": 100, "archived": group, "currentAccountOnly": current_account_only,
+                   "useStateDbOnly": True}
         seen = set()
         while True:
             result = server.call("thread/list", options)

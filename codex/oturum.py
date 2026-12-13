@@ -8,12 +8,13 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import handoff
 from app_server import AppServer, list_threads, start_daemon
 from common import ROOT, codex_home, data_dir, json_bytes, lock, read_json, read_text, timestamp, write_file
-from transcript import local_transcript, metadata, normalized, paths, records
+from transcript import SESSION_ID, local_transcript, metadata, normalized, paths, records
 
 
 sys.path.insert(0, str(ROOT / "local-mods/oturum/bin"))
@@ -150,17 +151,33 @@ def search(home, rows, query, maximum):
     return sorted(result, key=lambda row: row["updatedAt"], reverse=True)[:maximum]
 
 
+def machines(home):
+    entries, _ = parse_machines(read_text(personal_dir(home) / "machines.md"))
+    return entries
+
+
+def remote_call(machine, args, payload=None):
+    _, ssh_args, path = machine
+    remote = f"cd {remote_cd_path(path)} && exec python3 -EsB codex/oturum.py {shlex.join([*args, '--json'])}"
+    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *shlex.split(ssh_args), remote]
+    reply = subprocess.run(
+        argv, input=payload, stdin=subprocess.DEVNULL if payload is None else None,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, timeout=30, text=True,
+    )
+    if not reply.stdout.strip():
+        raise RuntimeError(f"Uzak Codex oturum aracı sonuç vermedi ({reply.returncode}).")
+    rows = json.loads(reply.stdout)
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("Uzak Codex oturum aracı geçersiz sonuç verdi.")
+    return rows
+
+
 def remote_data(home, args):
-    machines, _ = parse_machines(read_text(personal_dir(home) / "machines.md"))
     result = []
-    for name, ssh_args, path in machines:
-        remote = f"cd {remote_cd_path(path)} && exec python3 -EsB codex/oturum.py {shlex.join(args + ['--json'])}"
+    for machine in machines(home):
+        name = machine[0]
         try:
-            reply = subprocess.run(
-                ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *shlex.split(ssh_args), remote],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30, text=True,
-            )
-            result.extend({**row, "machine": name} for row in json.loads(reply.stdout))
+            result.extend({**row, "machine": name} for row in remote_call(machine, args))
         except ERRORS as error:
             print(f"{name}: oturum listesi okunamadı ({type(error).__name__}).", file=sys.stderr)
     return result
@@ -228,9 +245,10 @@ def transfer_text(rows, selected, portable=False):
         if row.get("handoff"):
             note = Path(row["handoff"])
             instructions = handoff.prompt(note)
-            if portable:
+            if portable and row["machine"] == machine_name():
                 body = read_text(note)
-                instructions = "READ FIRST devir metnini özetle. Onay gelene kadar bekle. " + body
+                if body:
+                    instructions = "READ FIRST devir metnini özetle. Onay gelene kadar bekle. " + body
         else:
             instructions = f"devir notu yok. Transcript: {row.get('path') or 'bilinmiyor'}"
         for label, value in (("Oturum ismi", row["name"]), ("Makine", row["machine"]),
@@ -275,49 +293,91 @@ def parse_transfer(text):
     return result
 
 
-def apply_transfer(home, rows, blocks):
+def target_machine(name, available):
+    key = fold(name)
+    if key in ("", "localhost", fold(machine_name())):
+        return None
+    exact = [machine for machine in available if fold(machine[0]) == key]
+    matches = exact or [machine for machine in available if key in fold(machine[0]).split("/")]
+    if len(matches) != 1:
+        raise ValueError("Makine için tek bir SSH bağlantısı doğrulanamadı.")
+    return matches[0]
+
+
+def local_transfer(server, threads, block):
+    title, folder = block["name"], block["Klasör"]
+    if not Path(folder).is_absolute() or not Path(folder).is_dir():
+        raise ValueError("Klasör bu makinede bulunamadı.")
+    choices = [thread for thread in threads if thread.get("cwd") == folder and thread.get("name") == title]
+    if len(choices) > 1:
+        raise ValueError("Bu login'de aynı adlı birden çok oturum bulundu.")
+    text = ("Önce devir notunu salt okunur incele ve READ FIRST bölümünü özetle. "
+            "İşe başlamadan önce onay bekle.\n\n" + block["Prompt"])
+    if choices:
+        session = choices[0]["id"]
+        if not queue(session, text):
+            raise RuntimeError("Devir isteği sıraya alınamadı.")
+        return session
+    thread = server.call("thread/start", {"cwd": folder, "approvalPolicy": "on-request"})["thread"]
+    session = thread["id"]
+    server.call("thread/name/set", {"threadId": session, "name": title})
+    server.call("turn/start", {"threadId": session, "input": [{"type": "text", "text": text}]})
+    threads.append({"cwd": folder, "name": title, "id": session})
+    return session
+
+
+def remote_transfer(machine, block, parent):
+    fields = ("Klasör", "Prompt")
+    payload = "\n".join((MARKER, f"Oturum ismi: {block['name']}", "Makine: localhost",
+                        *(f"{key}: {block[key]}" for key in fields)))
+    args = ["al", "--uygula", "--yerel"]
+    if parent:
+        args += ["--ust-oturum", parent]
+    result = remote_call(machine, args, payload)
+    if len(result) != 1:
+        raise RuntimeError("Uzak oturum sonucu doğrulanamadı.")
+    if not result[0].get("session"):
+        error = result[0].get("error") or "durum bilinmiyor"
+        raise RuntimeError(f"Uzak oturum açılamadı: {error}")
+    return result[0]["session"]
+
+
+def apply_transfer(home, blocks, *, local_only=False, parent_id=None):
     if home != codex_home():
         raise ValueError("Taşıma için etkin Codex dizinini kullan.")
-    completed = {}
+    if parent_id and not SESSION_ID.fullmatch(parent_id):
+        raise ValueError("Üst oturum kimliği geçersiz.")
+    available = [] if local_only else machines(home)
     mappings = data_dir(home) / "transfer-parents.json"
-    start_daemon()
-    with AppServer(proxy=True) as server:
+    completed = {}
+    server, threads, result = None, [], []
+    with ExitStack() as stack:
         for index, block in enumerate(blocks):
-            title, folder = block["name"], block.get("Klasör")
-            if (not title or not folder or not Path(folder).is_absolute() or not Path(folder).is_dir()
-                    or fold(block.get("Makine", "")) not in ("", fold(machine_name()), "localhost")):
-                print(f"{title}: makine veya klasör doğrulanamadı.")
-                continue
-            existing = [
-                row for row in rows if row["cwd"] == folder and row["name"] == title and not row["archived"]
-            ]
-            if len(existing) > 1:
-                print(f"{title}: aynı adlı birden çok oturum bulundu.")
-                continue
-            content = block.get("Prompt")
-            if not content:
-                print(f"{title}: devir prompt'u bulunamadı.")
-                continue
-            text = "Önce devir notunu salt okunur incele ve READ FIRST bölümünü özetle. İşe başlamadan önce onay bekle.\n\n" + content
-            if existing:
-                session = existing[0]["id"]
-                if not queue(session, text):
-                    print(f"{title}: mesaj sıraya alınamadı.")
-                    continue
-            else:
-                thread = server.call("thread/start", {"cwd": folder, "approvalPolicy": "on-request"})["thread"]
-                session = thread["id"]
-                server.call("thread/name/set", {"threadId": session, "name": title})
-                server.call("turn/start", {"threadId": session, "input": [{"type": "text", "text": text}]})
-                rows.append({"cwd": folder, "name": title, "id": session, "archived": False})
-            completed[index] = session
-            parent = completed.get(block["parent"])
-            if parent:
-                with lock(mappings.with_suffix(".lock")):
-                    current = read_json(mappings, {})
-                    current[session] = parent
-                    write_file(mappings, json_bytes(current))
-            print(f"{title}: devir isteği sıraya alındı ({session}).")
+            title = block["name"]
+            try:
+                if not title or not block.get("Klasör") or not block.get("Prompt"):
+                    raise ValueError("Oturum adı, klasör veya devir prompt'u eksik.")
+                parent = completed.get(block["parent"]) if block["parent"] is not None else parent_id
+                machine = target_machine(block.get("Makine", ""), available)
+                if machine is not None:
+                    session = remote_transfer(machine, block, parent)
+                else:
+                    if server is None:
+                        start_daemon()
+                        connected = stack.enter_context(AppServer(proxy=True))
+                        threads = list(list_threads(connected, current_account_only=True))
+                        server = connected
+                    session = local_transfer(server, threads, block)
+                    if parent:
+                        with lock(mappings.with_suffix(".lock")):
+                            current = read_json(mappings, {})
+                            current[session] = parent
+                            write_file(mappings, json_bytes(current))
+                completed[index] = session
+                result.append({"name": title, "session": session})
+            except ERRORS as error:
+                result.append({"name": title, "error": str(error)})
+    return result
 
 
 def main():
@@ -344,8 +404,12 @@ def main():
     transfer = sub.add_parser("tasima")
     transfer.add_argument("oturum", nargs="+")
     transfer.add_argument("--metin", action="store_true")
+    transfer.add_argument("--hepsi", action="store_true")
     receive = sub.add_parser("al")
     receive.add_argument("--uygula", action="store_true")
+    receive.add_argument("--json", action="store_true")
+    receive.add_argument("--yerel", action="store_true", help=argparse.SUPPRESS)
+    receive.add_argument("--ust-oturum", help=argparse.SUPPRESS)
     sub.add_parser("kullanim")
     sub.add_parser("hooks")
     args = parser.parse_args()
@@ -374,10 +438,16 @@ def main():
     if args.action == "al":
         blocks = parse_transfer(sys.stdin.read())
         if args.uygula:
-            apply_transfer(home, entries(home), blocks)
-        else:
-            for block in blocks:
-                print(f"{block['name']} · {block.get('Makine', '?')} · {block.get('Klasör', '?')}")
+            result = apply_transfer(home, blocks, local_only=args.yerel, parent_id=args.ust_oturum)
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False))
+            else:
+                for row in result:
+                    outcome = row.get("error") or f"devir isteği sıraya alındı ({row['session']})"
+                    print(f"{row['name']}: {outcome}")
+            return int(any("error" in row for row in result))
+        for block in blocks:
+            print(f"{block['name']} · {block.get('Makine', '?')} · {block.get('Klasör', '?')}")
         return 0
 
     rows = entries(home, getattr(args, "arsiv", args.action == "devir"))
@@ -403,6 +473,8 @@ def main():
             raise ValueError("Devir için verilen oturumların tümü bulunamadı.")
         write_handoffs(home, found, args.iste, args.dokum)
     elif args.action == "tasima":
+        if args.hepsi:
+            rows.extend(remote_data(home, ["liste", "--gun", "365"]))
         if len(find_rows(rows, args.oturum)) != len(args.oturum):
             raise ValueError("Taşıma için verilen oturumların tümü bulunamadı.")
         print(transfer_text(rows, args.oturum, args.metin))

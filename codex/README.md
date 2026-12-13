@@ -44,7 +44,8 @@ python3 -EsB codex/oturum.py kullanim
 - `liste`, klasör, başlık, hesap, makine, tarih ve arşiv filtrelerini destekler. Canlı durum için Codex App Server'ı kullanır.
 - `ara`, kullanıcı ve agent metnini, araç girdilerini, memory'yi ve devir notlarını arar. `--hepsi`, `local/machines.md` içindeki makineleri ekler. Uzak makinede aynı repo ve Python kurulu olmalı.
 - `devir --iste`, seçilen oturumlara Codex kuyruğundan devir isteği gönderir. `devir --dokum`, yerel transcript'i ortak renderer ile yazdırır.
-- `tasima`, Claude Code ve Codex'in okuyabildiği `[oturum:tasima v1]` metnini üretir. `al` bu metni listeler. `al --uygula` aynı makinedeki oturumlara mesaj yollar. Bu komut çalışan yerel App Server bağlantısını kullanır.
+- `tasima`, Claude Code ve Codex'in okuyabildiği `[oturum:tasima v1]` metnini üretir. `tasima --hepsi` uzak oturumları da seçmene izin verir.
+- `al` taşıma bloklarını listeler. `al --uygula` onaylı blokları hedef makinenin etkin login'inde işler. Uzak makineyi `local/machines.md` dosyasından bulur. Uzak makinede aynı Codex uyarlaması ve etkin bir login gerekir.
 - Codex, Claude Desktop'ın özel panelini açmaz. Seçim, arama ve devir işlemleri skill veya CLI üzerinden yapılır.
 
 ## Hook'lar ve roller

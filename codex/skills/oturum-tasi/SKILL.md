@@ -14,4 +14,4 @@ description: "[oturum:tasima v1] ile başlayan taşıma metnini işle. Claude Co
 
 Girdi başka bir oturumdan gelirse kendi devir notunu oku. O oturum adına başka oturum açma.
 
-Başka bir makinenin yolu görünüyorsa kullanıcının seçtiği bağlantıyı doğrula. Yol bu makinede yoksa devir metnini o makinedeki Codex oturumunda aç.
+Uzak makine için `local/machines.md` içindeki bağlantıyı doğrula. Uzak makinede aynı Codex uyarlaması gerekir. Taşıma hedefi o makinenin etkin login'idir.

@@ -9,7 +9,7 @@ import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -213,6 +213,61 @@ class CodexTest(unittest.TestCase):
             self.assertIn("Kaynak: 8 mesaj", profile)
             cache = (data_dir(self.home) / "term-counts.json").read_text()
             self.assertNotIn("Bu klasör için", cache)
+
+    def test_transfer_matches_only_sessions_in_the_destination_login(self):
+        block = {"name": "Same title", "Klasör": str(self.root), "Prompt": "Test.", "parent": None}
+        old = {"id": "previous-login", "name": block["name"], "cwd": block["Klasör"]}
+        server = MagicMock()
+
+        def request(method, params=None):
+            if method == "thread/list":
+                return {"data": [] if params["currentAccountOnly"] else [old]}
+            if method == "thread/start":
+                return {"thread": {"id": "new-login"}}
+            return {}
+
+        server.call.side_effect = request
+        with patch.object(oturum, "codex_home", return_value=self.home), \
+                patch.object(oturum, "AppServer") as connect, \
+                patch.object(oturum, "start_daemon"), patch.object(oturum, "queue") as queue:
+            connect.return_value.__enter__.return_value = server
+            result = oturum.apply_transfer(self.home, [block])
+        self.assertEqual(result, [{"name": "Same title", "session": "new-login"}])
+        queue.assert_not_called()
+        first = server.call.call_args_list[0]
+        self.assertEqual(first.args[0], "thread/list")
+        self.assertTrue(first.args[1]["currentAccountOnly"])
+
+    def test_remote_transfer_routes_only_to_the_configured_machine(self):
+        block = {"name": "Remote title", "Makine": "lab", "Klasör": "/work/project",
+                 "Prompt": "Synthetic test handoff.", "parent": None}
+        remote = ("team/lab", "codex-test-host", "/opt/shared repo")
+        reply = subprocess.CompletedProcess([], 0, stdout='[{"session":"remote-thread"}]')
+        with patch.object(oturum, "codex_home", return_value=self.home), \
+                patch.object(oturum, "machines", return_value=[remote]), \
+                patch.object(oturum, "start_daemon") as daemon, \
+                patch.object(oturum.subprocess, "run", return_value=reply) as ssh:
+            result = oturum.apply_transfer(self.home, [block])
+        self.assertEqual(result[0]["session"], "remote-thread")
+        daemon.assert_not_called()
+        call = ssh.call_args
+        self.assertEqual(call.args[0][-2], "codex-test-host")
+        self.assertIn("al --uygula --yerel --json", call.args[0][-1])
+        self.assertNotIn("Synthetic test handoff.", call.args[0][-1])
+        payload, = oturum.parse_transfer(call.kwargs["input"])
+        self.assertEqual(payload["Makine"], "localhost")
+        self.assertEqual(payload["Prompt"], block["Prompt"])
+
+    def test_ambiguous_machine_is_not_contacted(self):
+        block = {"name": "Ambiguous", "Makine": "lab", "Klasör": "/work/project",
+                 "Prompt": "Synthetic test handoff.", "parent": None}
+        hosts = [("one/lab", "host-one", "/opt/repo"), ("two/lab", "host-two", "/opt/repo")]
+        with patch.object(oturum, "codex_home", return_value=self.home), \
+                patch.object(oturum, "machines", return_value=hosts), \
+                patch.object(oturum, "remote_call") as ssh:
+            result = oturum.apply_transfer(self.home, [block])
+        self.assertIn("SSH bağlantısı doğrulanamadı", result[0]["error"])
+        ssh.assert_not_called()
 
     def test_transcript_rejects_paths_outside_codex_history(self):
         path = self.root / "outside.jsonl"
