@@ -97,7 +97,8 @@ export type OturumPeers = {
 export type OturumSent = { at: number; ok: boolean; reason?: string }
 
 // Sessions the Desktop app archived, from its session list. at is epoch milliseconds. Each key is
-// "<title>\n<cwd>" and is listed only when every session with that title and folder is archived.
+// "<title>\n<folder>" (the cwd without its worktree part) and is listed only when every session
+// with that title and folder is archived.
 // error is set when the list could not be read (then keys is empty and nothing is hidden).
 export type OturumArchived = { at: number; error?: string; keys: string[]; desktop?: OturumDesktop[] }
 

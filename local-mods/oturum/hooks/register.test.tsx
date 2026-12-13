@@ -1071,6 +1071,23 @@ test('the same title and folder with one archived and one not archived stays vis
   await ui.unmount()
 })
 
+// A worktree session whose last cwd is a subfolder: the archive key uses the main repo folder on
+// both sides (seen 2026-12-14: the row said "kapalı" instead of being hidden as archived).
+test('an archived worktree session whose last cwd is a subfolder is hidden', async ($, on) => {
+  const out = JSON.parse(JSON.stringify(OUTPUT))
+  const zeta = out.machines.flatMap((m: { sessions: { title: string }[] }) => m.sessions).find(
+    (s: { title: string }) => s.title === 'Zeta işi',
+  )
+  zeta.cwd = '/srv/zeta/.claude/worktrees/w1/.claude/sub'
+  zeta.folder = '/srv/zeta'
+  world(on, [ok(out)], archiveOf([{ ...ZETA, cwd: '/srv/zeta/.claude/worktrees/w1', isArchived: true }]))
+  const ui = await openBulk($, on)
+
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Kart akışı', 'bbbbbbbb'])
+  expect(await ui.find({ type: 'Text', text: /arşivlenen 1 gizli/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a failed archive call shows everything and a caption', async ($, on) => {
   world(on, [ok(OUTPUT)], () => ({ deny: 'server not connected' }))
   const ui = await openBulk($, on)

@@ -89,7 +89,7 @@ const picked = atom({ plugin: 'oturum', key: 'picked' } as const, [] as string[]
 })
 // Archived sessions from the Desktop app's session list, and the toggle that shows them anyway.
 const archived = atom({ plugin: 'oturum', key: 'archived' } as const, null as OturumArchived | null, {
-  shape: 'oturum-archived-3',
+  shape: 'oturum-archived-4',
 })
 const showArchived = atom({ plugin: 'oturum', key: 'showArchived' } as const, false, {
   shape: 'oturum-show-archived-1',
@@ -298,8 +298,9 @@ const chainHandoff = (s: OturumSession, prev: Map<OturumSession, OturumSession[]
   return best
 }
 
-// Key of a session in the archived list: its title and folder.
-const archiveKey = (s: OturumSession): string => `${s.title}\n${s.cwd}`
+// Key of a session in the archived list: its title and folder (the main repo for a worktree
+// session). The last cwd can be a subfolder, so it is not used (seen 2026-12-14: .claude/idp-combined).
+const archiveKey = (s: OturumSession): string => `${s.title}\n${folderOf(s)}`
 
 // Builds the rows. A live peer is paired with a session by the exact title: for each peer name,
 // the sessions with that title (newest activity first) meet the peers of that name in list order.
@@ -771,7 +772,8 @@ const peerKindOf = (peer: OturumPeer): string => {
 }
 
 // Reads the Desktop app's session list (include_archived) into the archived atom. A key
-// "<title>\n<cwd>" is kept only when every session with that title and folder is archived.
+// "<title>\n<folder>" is kept only when every session with that title and folder is archived.
+// The folder is the cwd without its worktree part, as in archiveKey.
 // On any failure the atom holds an error and no keys, so nothing is hidden. It never throws.
 const loadArchived = async ($: EngineInterface): Promise<void> => {
   let at = 0
@@ -803,7 +805,7 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
           startedBy?: unknown
         }[]) {
           if (!row || typeof row.title !== 'string' || typeof row.cwd !== 'string' || !row.title || !row.cwd) continue
-          const key = `${row.title}\n${row.cwd}`
+          const key = `${row.title}\n${row.cwd.split(WORKTREE_MARK)[0]}`
           groups.set(key, (groups.get(key) ?? true) && row.isArchived === true)
           const last = typeof row.lastActivityAt === 'string' ? Date.parse(row.lastActivityAt) / 1000 : NaN
           if (typeof row.sessionId === 'string' && row.sessionId && Number.isFinite(last) && row.isArchived !== true) {
