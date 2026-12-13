@@ -771,6 +771,19 @@ const peerKindOf = (peer: OturumPeer): string => {
   return kind ? `tür ${TYPE_TR[kind] ?? kind}` : 'tür bilinmiyor'
 }
 
+// A tool result over the engine's MCP output limit (about 25K tokens) does not reach $.mcp.call.
+// The engine answers a note in its place, isError false: "Error: result (<n> characters across
+// <m> lines) exceeds maximum allowed tokens. Output has been saved to <path>.", then more lines.
+// The file holds the whole result text. Seen 2026-12-14: 137 Desktop sessions were 100,798
+// characters, so the archived list was never read and archived rows showed as "kapalı".
+const SAVED_TO = /exceeds maximum allowed tokens\. Output has been saved to (.+?)\.?[ \t]*(?:\r?\n|$)/
+
+// The text of a tool result: the file the engine saved a long result to, or the text itself.
+const fullText = async ($: EngineInterface, text: string): Promise<string> => {
+  const saved = SAVED_TO.exec(text)
+  return saved ? await $.fs.read(saved[1]!) : text
+}
+
 // Reads the Desktop app's session list (include_archived) into the archived atom. A key
 // "<title>\n<folder>" is kept only when every session with that title and folder is archived.
 // The folder is the cwd without its worktree part, as in archiveKey.
@@ -787,12 +800,13 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
     } else {
       let list: unknown
       try {
-        list = JSON.parse(text ?? '')
+        list = JSON.parse(await fullText($, text ?? ''))
       } catch {
         list = null
       }
       if (!Array.isArray(list)) {
-        result = { at, error: 'cevap JSON liste değil', keys: [] }
+        const error = SAVED_TO.test(text ?? '') ? 'uzun cevabın dosyası okunamadı' : 'cevap JSON liste değil'
+        result = { at, error, keys: [] }
       } else {
         const groups = new Map<string, boolean>()
         const desktop: OturumDesktop[] = []

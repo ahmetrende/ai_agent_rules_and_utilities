@@ -1088,6 +1088,44 @@ test('an archived worktree session whose last cwd is a subfolder is hidden', asy
   await ui.unmount()
 })
 
+// Over the engine's MCP output limit, $.mcp.call gets a note that names the file holding the
+// result (seen 2026-12-14: 137 Desktop sessions, 100,798 characters).
+const SAVED_PATH = '/cfg/projects/p/s1/tool-results/mcp-ccd_session_mgmt-list_sessions-1-abc.txt'
+const savedNote = (path: string) => () => ({
+  value: {
+    content: [{
+      type: 'text',
+      text: `Error: result (100,798 characters across 2,132 lines) exceeds maximum allowed tokens. Output has been saved to ${path}.\nFormat: Plain text\nUse offset and limit parameters to read specific portions of the file.`,
+    }],
+    isError: false,
+  },
+})
+
+test('a long archive answer is read from the file the engine saved it to', async ($, on) => {
+  world(on, [ok(OUTPUT)], savedNote(SAVED_PATH))
+  const reads: string[] = []
+  on('fs.read', (_, e) => (reads.push(e.path), { value: JSON.stringify([{ ...ZETA, isArchived: true }]) }))
+  const ui = await openBulk($, on)
+
+  expect(reads).toEqual([SAVED_PATH])
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Kart akışı', 'bbbbbbbb'])
+  expect(await ui.find({ type: 'Text', text: /arşivlenen 1 gizli/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /^Arşiv listesi okunamadı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a long archive answer whose file cannot be read shows everything and a caption', async ($, on) => {
+  world(on, [ok(OUTPUT)], savedNote(SAVED_PATH))
+  on('fs.read', () => ({ deny: 'no such file' }))
+  const ui = await openBulk($, on)
+
+  expect((await headings(ui)).length).toBe(3)
+  expect((await ui.find({ type: 'Text', text: /^Arşiv listesi okunamadı: / }))?.text).toBe(
+    'Arşiv listesi okunamadı: uzun cevabın dosyası okunamadı. Arşivlenenler de görünüyor. Kopyalanan metinde alt oturumlar yok.',
+  )
+  await ui.unmount()
+})
+
 test('a failed archive call shows everything and a caption', async ($, on) => {
   world(on, [ok(OUTPUT)], () => ({ deny: 'server not connected' }))
   const ui = await openBulk($, on)
