@@ -30,7 +30,9 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 // 16 %). So the heartbeat writes only after a session.measure in the current turn, and a
 // reload writes nothing: the figures are trusted again at the next session.measure.
 //
-// Status line (2026-11-08): "plan: 5-hour limit 6% (02:47), Weekly 45%". The time in
+// Status line (2026-11-08): "5-hour limit 6% (02:47), Weekly 45%". No "plan:" prefix since
+// 2026-12-14: the app already writes the mod name before the line, and $.ui.status has no
+// option to hide that name. The time in
 // brackets (hours:minutes) is how much of the 5-hour window has gone by: the window ends at resetsAt, so
 // it began FIVE_HOUR_S before that. A timer started at session.start draws the line again
 // every REFRESH_MS from the last reading of this module, so the time stays current between
@@ -122,7 +124,7 @@ const label = (w: Window, nowMs: number): string => {
 const draw = async ($: EngineInterface) => {
   if (shown.length === 0) return
   const now = await $.clock.now()
-  const text = `plan: ${shown.map(w => label(w, now)).join(', ')}`
+  const text = shown.map(w => label(w, now)).join(', ')
   if (text === lastText) return
   lastText = text
   $.ui.status(text)

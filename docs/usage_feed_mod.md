@@ -9,7 +9,7 @@ Nereye kurulur: Claude Code'un çalıştığı makineye. Desktop uygulaması SSH
 SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu terminalinde doğrudan `claude` komutuyla açılan oturum CLI oturumudur.
 
 Belgeler (üç belge):
-1. `usage_feed_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `plan: five_hour 6% (02:47), seven_day 45%`.
+1. `usage_feed_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5-hour limit 6% (02:47), Weekly 45%`.
 2. `handoff_and_limit_hooks.md`: Grup A ve Grup B hook'ları.
 3. `subagent_setup.md`: subagent düzeni.
 
@@ -89,7 +89,7 @@ Olaylar:
 
 Durum satırı (sürüm 0.2.1):
 
-- Biçim: `plan: 5-hour limit 6% (02:47), Weekly 45%`. Pencere adları Desktop'taki kullanım kartıyla aynıdır: "5-hour limit", "Weekly"; tek modelin haftalık penceresi "Weekly · Opus" gibi. Parantezdeki süre 5 saatlik pencerenin geçen kısmıdır, saat:dakika olarak yazılır ve tam dakikaya aşağı yuvarlanır. 1 saatin altında saat `00` olur: `(00:40)`. Pencerenin 5 saat olduğu bilindiği için toplam yazılmaz.
+- Biçim: `5-hour limit 6% (02:47), Weekly 45%`. 2026-12-14'ten beri başta `plan:` yok. Uygulama satırın başına mod adını yazar. Pencere adları Desktop'taki kullanım kartıyla aynıdır: "5-hour limit", "Weekly"; tek modelin haftalık penceresi "Weekly · Opus" gibi. Parantezdeki süre 5 saatlik pencerenin geçen kısmıdır, saat:dakika olarak yazılır ve tam dakikaya aşağı yuvarlanır. 1 saatin altında saat `00` olur: `(00:40)`. Pencerenin 5 saat olduğu bilindiği için toplam yazılmaz.
 - 0.2.0 sürümü süreyi `(2h47m/5h)` biçiminde yazıyordu. 0.2.1 bunu `(02:47)` yaptı.
 - Hesap: pencere `resetsAt` anında biter, 5 saat önce başlamıştır. Geçen süre = 5 saat − (`resetsAt` − şimdi).
 - Zamanlayıcı satırı dakikada bir yeniden çizer. Metin değişmediyse `$.ui.status` çağrılmaz. Zamanlayıcı dosya yazmaz.
@@ -98,7 +98,7 @@ Durum satırı (sürüm 0.2.1):
 - `resetsAt` yoksa veya okunamıyorsa yalnız yüzde yazılır.
 - İlk okumadan önce satır boştur.
 - Transcript'teki soluk satır değişmedi: yalnız yüzdeleri yazar (`usage-feed (measure): five_hour 5%, seven_day 22%`).
-- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage-feed): plan: ...`.
+- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage-feed): 5-hour limit ...`.
 
 Yazdığı yerler (`<config>` = `CLAUDE_CONFIG_DIR` veya `~/.claude`):
 
