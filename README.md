@@ -82,10 +82,11 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/subagents_settings.py` | Subagent ayarlarını `~/.claude/settings.json` dosyasına yazar. |
 | `docs/` | Hook'ların, secret-guard'ın, usage-feed modunun ve subagent düzeninin tasarım belgeleri. |
 | `skills/adhd-tr` | Yanıt biçimi. `i-have-adhd` skill'inin Türkçe uyarlaması. |
-| `skills/humanizer-tr` | AI izlerinden kaçınma. `humanizer` skill'inin Türkçe uyarlaması. |
+| `skills/humanizer-tr` | AI izlerinden kaçınma. `humanizer` skill'inin Türkçe uyarlaması. Wikipedia'nın "Signs of AI writing" sayfasındaki işaretleri de içerir. |
 | `skills/sade-teknik-turkce` | Türkçe cümle yapısı ve netlik. |
 | `skills/i-have-adhd` | İngilizce orijinal. |
 | `skills/humanizer` | İngilizce orijinal. |
+| `skills/ai-writing-signs` | Bu repo'nun İngilizce skill'i. Wikipedia'nın "Signs of AI writing" sayfasında olup `humanizer`'da olmayan işaretler. `humanizer` ile birlikte yüklenir. |
 | `skills/asd-ste100` | İngilizce orijinal. |
 | `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. |
 | `UPSTREAM.md` | Kaynak repo'lar, commit'ler ve lisanslar. |
@@ -284,7 +285,7 @@ Diğer seçenekler:
   - Yanlış okunması zarar verecek bir Türkçe metin yazarken. Örnek: araç açıklaması, hata mesajı, sistem promptu, prosedür.
   - Türkçe README, doküman, PR açıklaması veya değişiklik notu yazarken.
 - `sade-teknik-turkce` sohbetteki yanıtlar için yüklenmez. `/sade-teknik-turkce` ile elle de çağrılabilir.
-- İngilizce sürümler kuruludur ama her oturumda yüklenmez. İngilizce metin yazılırken yüklenir. `/i-have-adhd`, `/humanizer` veya `/asd-ste100` ile elle de çağrılabilir.
+- İngilizce sürümler kuruludur ama her oturumda yüklenmez. İngilizce metin yazılırken yüklenir. `/i-have-adhd`, `/humanizer`, `/ai-writing-signs` veya `/asd-ste100` ile elle de çağrılabilir.
 
 ## Diğer AI araçları
 
