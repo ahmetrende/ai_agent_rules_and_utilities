@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""List, search, and transfer Codex sessions."""
+
+import argparse
+import json
+import shlex
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import handoff
+from app_server import AppServer, list_threads, start_daemon
+from common import ROOT, codex_home, data_dir, json_bytes, lock, read_json, read_text, timestamp, write_file
+from transcript import local_transcript, metadata, normalized, paths, records
+
+
+sys.path.insert(0, str(ROOT / "local-mods/oturum/bin"))
+from content_search import excerpt, fold, parse_query, record_texts, scan_text_file
+from sessions import parse_machines, remote_cd_path
+
+
+MARKER = "[oturum:tasima v1]"
+ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+
+
+def personal_dir(home):
+    settings = read_json(data_dir(home) / "settings.json", {})
+    return Path(settings.get("personal_dir") or ROOT / "local")
+
+
+def machine_name():
+    return socket.gethostname().split(".", 1)[0]
+
+
+def names(home):
+    result = {}
+    for line in read_text(personal_dir(home) / "accounts.md").splitlines():
+        ident, separator, label = line.removeprefix("- ").partition(":")
+        if separator and ident.strip():
+            result[ident.strip()] = label.strip()
+    return result
+
+
+def entries(home, archived=False, native=True):
+    ids, by_id = names(home), {}
+    parent_map = read_json(data_dir(home) / "transfer-parents.json", {})
+    for key, path in paths(home):
+        is_archived = path.parent.name == "archived_sessions"
+        if is_archived and not archived:
+            continue
+        try:
+            meta = metadata(path)
+            latest = int(path.stat().st_mtime)
+        except OSError:
+            continue
+        session = meta.get("id") or key
+        cwd = meta.get("cwd") or ""
+        account = meta.get("creator_account_id")
+        folder = handoff.directory(home, session)
+        note = folder / "handoff.md" if folder else None
+        by_id[session] = {
+            "id": session, "cwd": cwd, "path": str(path),
+            "name": meta.get("thread_name") or meta.get("name") or Path(cwd).name or session,
+            "updatedAt": latest, "machine": machine_name(),
+            "account": ids.get(account, account or "hesap bilinmiyor"),
+            "parent": meta.get("parent_thread_id") or parent_map.get(session),
+            "archived": is_archived, "status": "bilinmiyor",
+            "handoff": str(note) if note and note.is_file() else None,
+        }
+    if native and home == codex_home():
+        try:
+            with AppServer() as server:
+                for thread in list_threads(server, archived):
+                    session = thread["id"]
+                    old = by_id.get(session, {})
+                    cwd = thread.get("cwd") or old.get("cwd", "")
+                    transcript = local_transcript(home, thread.get("path"))
+                    folder = handoff.directory(home, session)
+                    note = folder / "handoff.md" if folder else None
+                    by_id[session] = {
+                        **old, "id": session, "cwd": cwd,
+                        "name": thread.get("name") or old.get("name") or thread.get("preview") or Path(cwd).name or session,
+                        "path": str(transcript) if transcript else old.get("path"),
+                        "updatedAt": thread.get("updatedAt") or old.get("updatedAt", 0),
+                        "machine": machine_name(),
+                        "account": old.get("account", "hesap bilinmiyor"),
+                        "parent": thread.get("parentThreadId") or old.get("parent") or parent_map.get(session),
+                        "archived": thread["archived"],
+                        "status": (thread.get("status") or {}).get("type", "bilinmiyor"),
+                        "handoff": str(note) if note and note.is_file() else old.get("handoff"),
+                    }
+        except ERRORS as error:
+            print(f"App Server okunamadı. Yerel kayıtlar kullanılıyor ({type(error).__name__}).", file=sys.stderr)
+    return list(by_id.values())
+
+
+def catalog(rows, days, match, account, machine, sort):
+    floor = time.time() - days * 86400
+    result = [
+        row for row in rows
+        if row.get("updatedAt", 0) >= floor
+        and (not match or fold(match) in fold(row["name"] + " " + row["cwd"]))
+        and (not account or fold(account) in fold(row["account"]))
+        and (not machine or fold(machine) in fold(row["machine"]))
+    ]
+    if sort == "ad":
+        return sorted(result, key=lambda row: fold(row["name"]))
+    return sorted(result, key=lambda row: row["updatedAt"], reverse=sort == "yeni")
+
+
+def search(home, rows, query, maximum):
+    words = parse_query(query)
+    result = []
+    memory = home / "memories"
+    for row in rows:
+        number, sample = 0, ""
+        path = local_transcript(home, row.get("path"))
+        if path:
+            try:
+                for record in records(path):
+                    message = normalized(record)
+                    for text in record_texts(message):
+                        lower = fold(text)
+                        if all(word in lower for word in words):
+                            number += 1
+                            sample = sample or excerpt(text, words[0])
+            except OSError:
+                continue
+        hints = []
+        if row.get("handoff"):
+            note = Path(row["handoff"])
+            hints = [note, note.with_name("handoff.detay.md")]
+        if not path and row.get("handoff"):
+            hints.append(Path(row["handoff"]).with_name("handoff.transcript.md"))
+        for candidate in hints:
+            found = scan_text_file(candidate, words)
+            if found and found.get("matches"):
+                number += found["matches"]
+                sample = sample or found["excerpt"]
+        if number:
+            result.append({**row, "matches": number, "excerpt": sample})
+    for path in memory.glob("*.md"):
+        found = scan_text_file(path, words)
+        if found and found.get("matches"):
+            result.append({"id": str(path), "name": path.name, "cwd": str(path.parent),
+                           "account": "memory", "updatedAt": found["lastMatch"],
+                           "machine": machine_name(), "status": "memory", **found})
+    return sorted(result, key=lambda row: row["updatedAt"], reverse=True)[:maximum]
+
+
+def remote_data(home, args):
+    machines, _ = parse_machines(read_text(personal_dir(home) / "machines.md"))
+    result = []
+    for name, ssh_args, path in machines:
+        remote = f"cd {remote_cd_path(path)} && exec python3 -EsB codex/oturum.py {shlex.join(args + ['--json'])}"
+        try:
+            reply = subprocess.run(
+                ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *shlex.split(ssh_args), remote],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=30, text=True,
+            )
+            result.extend({**row, "machine": name} for row in json.loads(reply.stdout))
+        except ERRORS as error:
+            print(f"{name}: oturum listesi okunamadı ({type(error).__name__}).", file=sys.stderr)
+    return result
+
+
+def print_rows(rows, as_json):
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    if not rows:
+        print("Eşleşen oturum yok.")
+    for row in rows:
+        print(f"{row['id']}  {row['name']}")
+        print(f"  {row['machine']} · {row['account']} · {timestamp(row['updatedAt'])} · {row['status']}")
+        print(f"  {row['cwd']}")
+        if row.get("handoff"):
+            print(f"  {row['handoff']}")
+        if row.get("excerpt"):
+            print(f"  {row['matches']} eşleşme · {row['excerpt']}")
+
+
+def find_rows(rows, ids):
+    indexed = {row["id"]: row for row in rows}
+    return [indexed[ident] for ident in ids if ident in indexed]
+
+
+def queue(session, message):
+    return subprocess.run(
+        ["codex", "queue", "--thread", session, "--message", message, "--resume"],
+        timeout=30, check=False,
+    ).returncode == 0
+
+
+def write_handoffs(home, rows, request, full_dump):
+    for row in rows:
+        if request:
+            sent = queue(row["id"], "[oturum:toplu-devir] Bu oturum için güncel READ FIRST devir notu yaz.")
+            print(f"{row['name']}: " + ("devir isteği sıraya alındı" if sent else "devir isteği gönderilemedi"))
+            continue
+        path = local_transcript(home, row.get("path"))
+        event = {"session_id": row["id"], "cwd": row["cwd"], "transcript_path": str(path) if path else None}
+        note = handoff.save(home, event, "elle istenen devir")
+        if note:
+            print(handoff.prompt(note))
+            if full_dump and path:
+                print(handoff.dump(path, note.parent, row["name"], row["id"], row["cwd"]))
+        else:
+            print(f"{row['name']}: transcript bulunamadı.")
+
+
+def transfer_text(rows, selected, portable=False):
+    chosen = set(selected)
+    children = {}
+    for row in rows:
+        if row.get("parent"):
+            children.setdefault(row["parent"], []).append(row)
+    lines = [MARKER, ""]
+    seen = set()
+
+    def add(row, level):
+        if row["id"] in seen or level > 3 or row["archived"]:
+            return
+        seen.add(row["id"])
+        prefix = " " * (2 * level)
+        if row.get("handoff"):
+            note = Path(row["handoff"])
+            instructions = handoff.prompt(note)
+            if portable:
+                body = read_text(note)
+                instructions = "READ FIRST devir metnini özetle. Onay gelene kadar bekle. " + body
+        else:
+            instructions = f"devir notu yok. Transcript: {row.get('path') or 'bilinmiyor'}"
+        for label, value in (("Oturum ismi", row["name"]), ("Makine", row["machine"]),
+                             ("Klasör", row["cwd"]), ("Prompt", instructions)):
+            lines.append(f"{prefix}{label}: {' '.join(value.splitlines())}")
+        nested = children.get(row["id"], [])
+        if nested and level < 3:
+            lines.append(f"{prefix}Alt oturumlar:")
+            for child in nested:
+                add(child, level + 1)
+
+    for row in rows:
+        if row["id"] in chosen and row.get("parent") not in chosen:
+            add(row, 0)
+    return "\n".join(lines)
+
+
+def parse_transfer(text):
+    lines = text.splitlines()
+    if not lines or not lines[0].startswith(MARKER):
+        raise ValueError("Bu metin oturum-tasi biçiminde değil.")
+    result, current = [], None
+    depth_parents = {}
+    for line in lines[1:]:
+        stripped = line.lstrip(" ")
+        spaces = len(line) - len(stripped)
+        label, separator, value = stripped.partition(":")
+        if not separator:
+            continue
+        if label == "Oturum ismi":
+            if spaces % 2:
+                raise ValueError("Alt oturum girintisi çift sayıda boşluk olmalı.")
+            level = spaces // 2
+            current = {"name": value.strip(), "parent": depth_parents.get(level - 1)}
+            depth_parents[level] = len(result)
+            for index in list(depth_parents):
+                if index > level:
+                    del depth_parents[index]
+            result.append(current)
+        elif current is not None and label in ("Makine", "Klasör", "Prompt"):
+            current[label] = value.strip()
+    return result
+
+
+def apply_transfer(home, rows, blocks):
+    if home != codex_home():
+        raise ValueError("Taşıma için etkin Codex dizinini kullan.")
+    completed = {}
+    mappings = data_dir(home) / "transfer-parents.json"
+    start_daemon()
+    with AppServer(proxy=True) as server:
+        for index, block in enumerate(blocks):
+            title, folder = block["name"], block.get("Klasör")
+            if (not title or not folder or not Path(folder).is_absolute() or not Path(folder).is_dir()
+                    or fold(block.get("Makine", "")) not in ("", fold(machine_name()), "localhost")):
+                print(f"{title}: makine veya klasör doğrulanamadı.")
+                continue
+            existing = [
+                row for row in rows if row["cwd"] == folder and row["name"] == title and not row["archived"]
+            ]
+            if len(existing) > 1:
+                print(f"{title}: aynı adlı birden çok oturum bulundu.")
+                continue
+            content = block.get("Prompt")
+            if not content:
+                print(f"{title}: devir prompt'u bulunamadı.")
+                continue
+            text = "Önce devir notunu salt okunur incele ve READ FIRST bölümünü özetle. İşe başlamadan önce onay bekle.\n\n" + content
+            if existing:
+                session = existing[0]["id"]
+                if not queue(session, text):
+                    print(f"{title}: mesaj sıraya alınamadı.")
+                    continue
+            else:
+                thread = server.call("thread/start", {"cwd": folder, "approvalPolicy": "on-request"})["thread"]
+                session = thread["id"]
+                server.call("thread/name/set", {"threadId": session, "name": title})
+                server.call("turn/start", {"threadId": session, "input": [{"type": "text", "text": text}]})
+                rows.append({"cwd": folder, "name": title, "id": session, "archived": False})
+            completed[index] = session
+            parent = completed.get(block["parent"])
+            if parent:
+                with lock(mappings.with_suffix(".lock")):
+                    current = read_json(mappings, {})
+                    current[session] = parent
+                    write_file(mappings, json_bytes(current))
+            print(f"{title}: devir isteği sıraya alındı ({session}).")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--codex-home", type=Path, default=codex_home())
+    sub = parser.add_subparsers(dest="action", required=True)
+    listing = sub.add_parser("liste")
+    listing.add_argument("--gun", type=int, default=7, metavar="1-365")
+    listing.add_argument("--filtre", default="")
+    listing.add_argument("--hesap", default="")
+    listing.add_argument("--makine", default="")
+    listing.add_argument("--sirala", choices=("yeni", "eski", "ad"), default="yeni")
+    for mode in (listing, sub.add_parser("ara")):
+        mode.add_argument("--arsiv", action="store_true")
+        mode.add_argument("--hepsi", action="store_true")
+        mode.add_argument("--json", action="store_true")
+    searching = sub.choices["ara"]
+    searching.add_argument("sorgu")
+    searching.add_argument("--sonuc", type=int, default=30)
+    notes = sub.add_parser("devir")
+    notes.add_argument("oturum", nargs="+")
+    notes.add_argument("--iste", action="store_true")
+    notes.add_argument("--dokum", action="store_true")
+    transfer = sub.add_parser("tasima")
+    transfer.add_argument("oturum", nargs="+")
+    transfer.add_argument("--metin", action="store_true")
+    receive = sub.add_parser("al")
+    receive.add_argument("--uygula", action="store_true")
+    sub.add_parser("kullanim")
+    sub.add_parser("hooks")
+    args = parser.parse_args()
+    home = args.codex_home.resolve()
+
+    if args.action == "hooks":
+        with AppServer() as server:
+            data = server.call("hooks/list", {"cwds": [str(Path.cwd())]})
+        for entry in data.get("data", []):
+            for item in entry.get("hooks", []):
+                print(item.get("eventName"), item.get("trustStatus"), item.get("statusMessage") or "")
+            for error in entry.get("errors", []):
+                print(f"Hook ayarı okunamadı: {error.get('path', '')}", file=sys.stderr)
+        return 0
+    if args.action == "kullanim":
+        if home != codex_home():
+            raise ValueError("Kullanım limitini etkin Codex dizininden oku.")
+        with AppServer() as server:
+            data = server.call("account/rateLimits/read")
+        snapshot = (data.get("rateLimitsByLimitId") or {}).get("codex", data.get("rateLimits") or {})
+        for window in (snapshot.get("primary"), snapshot.get("secondary")):
+            if window:
+                when = window.get("resetsAt")
+                print(f"{window.get('windowDurationMins')} dk: %{window.get('usedPercent')}, sıfırlanma {timestamp(when) if when else 'bilinmiyor'}")
+        return 0
+    if args.action == "al":
+        blocks = parse_transfer(sys.stdin.read())
+        if args.uygula:
+            apply_transfer(home, entries(home), blocks)
+        else:
+            for block in blocks:
+                print(f"{block['name']} · {block.get('Makine', '?')} · {block.get('Klasör', '?')}")
+        return 0
+
+    rows = entries(home, getattr(args, "arsiv", args.action == "devir"))
+    if args.action == "liste":
+        if not 1 <= args.gun <= 365:
+            raise ValueError("Gün filtresi 1 ile 365 arasında olmalı.")
+        if args.hepsi:
+            remote_args = ["liste", "--gun", str(args.gun)] + (["--arsiv"] if args.arsiv else [])
+            rows.extend(remote_data(home, remote_args))
+        print_rows(catalog(rows, args.gun, args.filtre, args.hesap, args.makine, args.sirala), args.json)
+    elif args.action == "ara":
+        found = search(home, rows, args.sorgu, args.sonuc)
+        if args.hepsi:
+            remote_args = ["ara", "--sonuc", str(args.sonuc)]
+            if args.arsiv:
+                remote_args.append("--arsiv")
+            found.extend(remote_data(home, [*remote_args, "--", args.sorgu]))
+            found = sorted(found, key=lambda row: row["updatedAt"], reverse=True)[:args.sonuc]
+        print_rows(found, args.json)
+    elif args.action == "devir":
+        found = find_rows(rows, args.oturum)
+        if len(found) != len(args.oturum):
+            raise ValueError("Devir için verilen oturumların tümü bulunamadı.")
+        write_handoffs(home, found, args.iste, args.dokum)
+    elif args.action == "tasima":
+        if len(find_rows(rows, args.oturum)) != len(args.oturum):
+            raise ValueError("Taşıma için verilen oturumların tümü bulunamadı.")
+        print(transfer_text(rows, args.oturum, args.metin))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except ERRORS as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

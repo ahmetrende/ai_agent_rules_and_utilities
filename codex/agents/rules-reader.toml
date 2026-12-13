@@ -1,0 +1,12 @@
+# Managed by ai-agent-rules for Codex.
+name = "rules-reader"
+description = "Read code, logs, metrics, and configuration. Report sources and findings."
+model_reasoning_effort = "low"
+developer_instructions = """
+Use read-only operations. Keep secret values out of the report.
+Report the relevant paths, lines, and limits of the evidence.
+The parent agent handles edits and production operations.
+"""
+
+[features]
+request_permissions_tool = false

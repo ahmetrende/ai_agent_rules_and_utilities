@@ -1,0 +1,66 @@
+# Codex kurulumu
+
+Codex, repo kökündeki kuralları, terim listesini ve ortak skill'leri kullanır. `codex/` klasörü kurulum ve Codex araçları için gereken uyarlamaları içerir. Claude Code kurulumu için [ana README](../README.md) geçerlidir.
+
+## Kurulum ve kontrol
+
+Python 3.9 veya üzeri gerekir. Komutları repo kökünde çalıştır.
+
+```sh
+python3 -EsB codex/install.py --check
+python3 -EsB codex/install.py
+python3 -EsB codex/install.py --refresh
+python3 -EsB codex/install.py --check
+```
+
+Bağlı worktree kullanıyorsan her komuta `--personal-dir /yol/ai_agent_rules/local` ekle. O klasördeki terim override'ları ve makine ayarları her iki agent'a da uygulanır.
+
+Codex Desktop'ta Ayarlar içindeki Hooks bölümünü aç. CLI'da `/hooks` komutunu kullan. Yeni hook'ları incele. Güvenilir olarak işaretle. Yeni oturum aç. Kayıt ve güven durumunu şu komut gösterir.
+
+```sh
+python3 -EsB codex/oturum.py hooks
+```
+
+Kurulum, Codex'in okuduğu global `AGENTS.md` veya `AGENTS.override.md` dosyasını günceller. Kendi kurallarını içeren dosyaya işaretli bir blok ekler. Önceki dosyalar `~/.codex/ai-agent-rules/backups/` altında saklanır. Son değişiklikleri geri almak için kurulum çıktısındaki yedek adını kullan.
+
+```sh
+python3 -EsB codex/install.py --rollback install-YEDEK-ADI
+```
+
+Geri alma, kurulumdan sonra değişen bir dosya bulursa durur. `CODEX_HOME` ayarlıysa Codex dosyaları o klasörde bulunur. `--codex-home` ve `--skills-dir` parametreleri geçici test klasörlerini seçer.
+
+## Oturumlar
+
+Desktop veya CLI'da `$oturum` skill'ini seç. Aşağıdaki komutlar terminalde de çalışır.
+
+```sh
+python3 -EsB codex/oturum.py liste --gun 7
+python3 -EsB codex/oturum.py ara 'index migration'
+python3 -EsB codex/oturum.py devir OTURUM_KIMLIGI --dokum
+python3 -EsB codex/oturum.py tasima OTURUM_KIMLIGI
+python3 -EsB codex/oturum.py kullanim
+```
+
+- `liste`, klasör, başlık, hesap, makine, tarih ve arşiv filtrelerini destekler. Canlı durum için Codex App Server'ı kullanır.
+- `ara`, kullanıcı ve agent metnini, araç girdilerini, memory'yi ve devir notlarını arar. `--hepsi`, `local/machines.md` içindeki makineleri ekler. Uzak makinede aynı repo ve Python kurulu olmalı.
+- `devir --iste`, seçilen oturumlara Codex kuyruğundan devir isteği gönderir. `devir --dokum`, yerel transcript'i ortak renderer ile yazdırır.
+- `tasima`, Claude Code ve Codex'in okuyabildiği `[oturum:tasima v1]` metnini üretir. `al` bu metni listeler. `al --uygula` aynı makinedeki oturumlara mesaj yollar. Bu komut çalışan yerel App Server bağlantısını kullanır.
+- Codex, Claude Desktop'ın özel panelini açmaz. Seçim, arama ve devir işlemleri skill veya CLI üzerinden yapılır.
+
+## Hook'lar ve roller
+
+Secret Guard ortak denetimleri kullanır. Codex'in kayıtlı hook'ları doğrulama durumu, Codex'in kendi güven ayarlarına bağlıdır. Kurulum, Claude dizinindeki eski Codex adapter kaydını Codex altında kurulan adapter'a taşır. `local/secret-guard.local.json` makineye özel desenleri ekler.
+
+Bağlam %60'a ulaştığında hook devir notu yazar. Eşik en fazla 300.000 token olur. Hook, sıkıştırma, kesinti ve oturum kapanışında da not kaydeder. Notlar ve transcript dökümleri Codex'in özel veri klasöründe kalır.
+
+Kullanım eşiği, ortak [usage-limit.conf](../hooks/usage-limit.conf) dosyasından gelir. 5 saatlik pencere %95'te durur. Haftalık pencere %90'da sorar. %95'te durur. Hook, Codex transcript'inde gelen limit bilgisini kullanır. `kullanim` komutu anlık bilgiyi App Server'dan okur. `#limit-devam` o pencerenin bekleyen durağını atlar.
+
+`rules-reader`, `rules-coder` ve `rules-reviewer` Codex'in özel agent rolleridir. Kullanılabilir modeli devralırlar. Okuma ve review rollerinin çalışma sınırları rol talimatında açıklanır.
+
+## Test
+
+```sh
+python3 -EsB -m unittest discover -s codex/tests
+```
+
+Ortak kodu ve Claude Code davranışını denetlemek için `scripts/verify.sh` çalıştır.

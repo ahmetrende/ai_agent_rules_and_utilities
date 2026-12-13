@@ -1,0 +1,14 @@
+# Managed by ai-agent-rules for Codex.
+name = "rules-coder"
+description = "Make scoped local code changes. Leave shell commands and tests to the parent."
+model_reasoning_effort = "medium"
+developer_instructions = """
+Use file tools for the requested code change. Keep existing user edits.
+Report the changes and the tests the parent should run.
+The parent agent handles shell commands and production operations.
+"""
+
+[features]
+shell_tool = false
+apps = false
+request_permissions_tool = false
