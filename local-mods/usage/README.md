@@ -1,4 +1,4 @@
-# usage-feed
+# usage
 
 Claude Code motorunun `session.measure` olayıyla ittiği plan kullanımını bir dosyaya yazar.
 Amaç: `usage-limit.sh` hook'unun modele `get_usage` çağrısı yaptırmasını gereksiz kılmak.
@@ -13,5 +13,5 @@ Yazdığı dosyalar (`<config>` = `CLAUDE_CONFIG_DIR` veya `~/.claude`):
 Aynı hesabın iki oturumu aynı `feed` dosyasına yazar. Mod yazmadan önce dosyayı okur ve pencere türü başına birleştirir: aynı pencerede yüzde düşmez, daha geç `resetsAt` kazanır, yalnız eski okumada olan tür korunur. `ts` yazma anıdır (heartbeat). `mts` değerlerin ölçüldüğü andır. `history` dosyası diskten okunup eklenir: tüm oturumların okumasını tutar.
 
 Yazma anları: ilk okuma, ana turun sonu, bir pencerenin tam puan değişmesi, uzun araç döngüsünde en çok 60 sn'de bir (araç çağrısından sonra). Bu son yazma yalnız aynı turda bir `session.measure` geldikten sonra yapılır. Yeniden yükleme bir şey yazmaz.
-Durum satırı: `5-hour limit 6% (02:47), Weekly 45%`. Uygulama satırın başına mod adını (`usage-feed`) yazar. `$.ui.status` bu adı gizleme seçeneği vermez. Adlar Desktop'taki kullanım kartıyla aynıdır. Parantezdeki süre (saat:dakika) 5 saatlik pencerenin geçen kısmıdır. Bir zamanlayıcı satırı dakikada bir yeniden çizer. Yüzdeler yalnız yeni okumayla değişir. Pencere bitince satır `five_hour reset` der.
-Hook, ayar veya araç çağrısı değiştirmez. Kurulum, kaldırma ve tasarım notu: ai_agent_rules repo'sunda `docs/usage_feed_mod.md`.
+Durum satırı: `5-hour limit 6% (02:47), Weekly 45%`. Uygulama satırın başına mod adını (`usage`) yazar. `$.ui.status` bu adı gizleme seçeneği vermez. Modun eski adı `usage-feed` idi. Ad 2026-12-14'te kısaldı. Veri klasörü `<config>/usage-feed` adını korudu, çünkü hook'lar ve oturum modu orayı okur. Adlar Desktop'taki kullanım kartıyla aynıdır. Parantezdeki süre (saat:dakika) 5 saatlik pencerenin geçen kısmıdır. Bir zamanlayıcı satırı dakikada bir yeniden çizer. Yüzdeler yalnız yeni okumayla değişir. Pencere bitince satır `five_hour reset` der.
+Hook, ayar veya araç çağrısı değiştirmez. Kurulum, kaldırma ve tasarım notu: ai_agent_rules repo'sunda `docs/usage_mod.md`.

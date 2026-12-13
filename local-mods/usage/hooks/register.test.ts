@@ -78,7 +78,7 @@ test('a measurement is written in the usage.json shape, per account', async ($, 
   const hist = w.writes.find(x => x.path === `/home/u/.claude/usage-feed/history-${ACCT}.jsonl`)
   expect(hist!.text.trim().split('\n').length).toBe(1)
   expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:04), Weekly 91%')
-  expect(w.logs.some(l => l.to === 'debug' && /usage-feed \(measure\)/.test(l.text))).toBe(true)
+  expect(w.logs.some(l => l.to === 'debug' && /usage \(measure\)/.test(l.text))).toBe(true)
   expect(w.logs.filter(l => l.to === 'transcript').length).toBe(0)
 })
 
@@ -279,8 +279,8 @@ test('a five_hour window without a reset time shows no time', async ($, on) => {
 test('the debug line keeps the percentages alone, and nothing goes to the transcript', async ($, on) => {
   const w = world(on, ENV)
   await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
-  expect(w.logs.find(l => /usage-feed \(measure\)/.test(l.text))!).toEqual({
-    text: 'usage-feed (measure): five_hour 22.5%, seven_day 91%',
+  expect(w.logs.find(l => /usage \(measure\)/.test(l.text))!).toEqual({
+    text: 'usage (measure): five_hour 22.5%, seven_day 91%',
     to: 'debug',
   })
   expect(w.logs.filter(l => l.to === 'transcript').length).toBe(0)

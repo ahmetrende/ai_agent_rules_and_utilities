@@ -1,4 +1,4 @@
-# usage-feed modu: kurulum, kaldırma ve tasarım notu
+# usage modu: kurulum, kaldırma ve tasarım notu
 
 Kaynak bu repo'dur. Dosyalar repo'daki `hooks/` ve `local-mods/` klasörlerindedir. Kurulumu repo kökündeki `install.sh` yapar. Değişikliği repo'da yap, test'ini aynı commit'e koy. Sonra her makinede `git pull` ve `./install.sh` çalıştır.
 
@@ -9,13 +9,15 @@ Nereye kurulur: Claude Code'un çalıştığı makineye. Desktop uygulaması SSH
 SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu terminalinde doğrudan `claude` komutuyla açılan oturum CLI oturumudur.
 
 Belgeler (üç belge):
-1. `usage_feed_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5-hour limit 6% (02:47), Weekly 45%`.
+1. `usage_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5-hour limit 6% (02:47), Weekly 45%`.
 2. `handoff_and_limit_hooks.md`: Grup A ve Grup B hook'ları.
 3. `subagent_setup.md`: subagent düzeni.
 
 Sıra değişirse veri bozulmaz. `get_usage` aracı ve mod yoksa Grup B okuma yapamaz.
 
-Testler: `claude plugin validate local-mods/usage-feed` ve `claude plugin test local-mods/usage-feed` (22 test). `validate` yalnız katalog uyarıları verir (LICENSE, install satırı, ikon, `author`).
+Ad değişikliği (2026-12-14): modun eski adı `usage-feed` idi. Uygulama durum satırının başına plugin adını yazar. Ad bu yüzden `usage` oldu. `install.sh` eski `usage-feed@local-mods` plugin'ini kaldırır. Eski `~/.claude/local-mods/usage-feed/` klasörünü yedek klasörüne taşır. Okuma dosyalarının klasörü `~/.claude/usage-feed/` adını korur, çünkü hook'lar ve oturum modu orayı okur.
+
+Testler: `claude plugin validate local-mods/usage` ve `claude plugin test local-mods/usage` (22 test). `validate` yalnız katalog uyarıları verir (LICENSE, install satırı, ikon, `author`).
 
 ## İçindekiler
 
@@ -33,8 +35,8 @@ Testler: `claude plugin validate local-mods/usage-feed` ve `claude plugin test l
 | Yol | Kim yazar | Görev |
 |---|---|---|
 | `~/.claude/local-mods/.claude-plugin/marketplace.json` | Kurulum (FILES) | Yerel klasör marketplace'i. Adı `local-mods`. |
-| `~/.claude/local-mods/usage-feed/` | Kurulum (FILES) | Mod: `plugin.json`, `hooks/hooks.json`, `hooks/register.ts`, `hooks/register.test.ts`, `README.md`. |
-| `~/.claude/settings.json` | `claude plugin` komutları | İki anahtar: `extraKnownMarketplaces."local-mods"` ve `enabledPlugins."usage-feed@local-mods"`. |
+| `~/.claude/local-mods/usage/` | Kurulum (FILES) | Mod: `plugin.json`, `hooks/hooks.json`, `hooks/register.ts`, `hooks/register.test.ts`, `README.md`. |
+| `~/.claude/settings.json` | `claude plugin` komutları | İki anahtar: `extraKnownMarketplaces."local-mods"` ve `enabledPlugins."usage@local-mods"`. |
 | `~/.claude/plugins/` | `claude plugin` komutları | `known_marketplaces.json`, `installed_plugins.json`, `cache/`. |
 | `~/.claude/usage-feed/` | Mod, çalışırken | Okuma dosyaları. Kurulum dosya yazmaz. Yalnız izinleri ayarlar: dizin 700, dosyalar 600. Dizin yoksa 700 izniyle oluşturur. |
 
@@ -57,18 +59,18 @@ Mod hakkında güncel gerçekler: iki yüklü kopya aynı geçmiş dosyasının 
 Modu, marketplace kaydını ve dosyalarını siler. Hook'lara dokunmaz. Okuma dosyalarını (`~/.claude/usage-feed/`) yalnız onayınla siler.
 
 ````text
-TARGET: macOS or Linux (Ubuntu). Remove the usage-feed mod completely. Do not touch other plugins, other marketplaces, or the hooks of handoff_and_limit_hooks.md. Detect the OS with uname -s (Darwin or Linux; anything else: stop and tell me). Use only portable commands: no sed -i, no readlink -f, no grep -P, no GNU-only flags. Never write a home path from memory: take it from $HOME.
+TARGET: macOS or Linux (Ubuntu). Remove the usage mod completely (old name: usage-feed). Do not touch other plugins, other marketplaces, or the hooks of handoff_and_limit_hooks.md. Detect the OS with uname -s (Darwin or Linux; anything else: stop and tell me). Use only portable commands: no sed -i, no readlink -f, no grep -P, no GNU-only flags. Never write a home path from memory: take it from $HOME.
 CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (resolve it with (cd "$CLAUDE_CONFIG_DIR" && pwd -P)), else $HOME/.claude. Every path below that starts with ~/.claude means that directory.
 
 - First print: the OS, the config root, and the absolute paths you will delete. Use these literal absolute paths in every rm. No unexpanded shell variable and no glob inside an rm command.
 - IDEMPOTENT (hard rule): this prompt may run any number of times. Anything already gone is reported as "not present" and skipped; never fail on it. A run on a machine where nothing is left changes nothing and says so.
 - The claude CLI must be on PATH (command -v claude). If it is missing: stop and tell me. Never edit the files in ~/.claude/plugins/ by hand.
-- Before the first command that changes state, copy ~/.claude/settings.json, ~/.claude/plugins/known_marketplaces.json and ~/.claude/plugins/installed_plugins.json (those that exist) to ~/.claude/backup-usage-feed-<YYYYMMDDTHHMMSS>/. Never overwrite a backup.
-- If claude plugin list shows usage-feed@local-mods: claude plugin uninstall usage-feed@local-mods
+- Before the first command that changes state, copy ~/.claude/settings.json, ~/.claude/plugins/known_marketplaces.json and ~/.claude/plugins/installed_plugins.json (those that exist) to ~/.claude/backup-local-mods-<YYYYMMDDTHHMMSS>/. Never overwrite a backup.
+- If claude plugin list shows usage@local-mods: claude plugin uninstall usage@local-mods. If it shows usage-feed@local-mods (the old name), uninstall that too
 - If claude plugin marketplace list shows local-mods with the path ~/.claude/local-mods, and claude plugin list shows no other plugin from local-mods: claude plugin marketplace remove local-mods. Otherwise keep it and tell me why.
-- Delete these files: ~/.claude/local-mods/usage-feed/.claude-plugin/plugin.json, ~/.claude/local-mods/usage-feed/hooks/hooks.json, ~/.claude/local-mods/usage-feed/hooks/register.ts, ~/.claude/local-mods/usage-feed/hooks/register.test.ts, ~/.claude/local-mods/usage-feed/README.md, and the folder ~/.claude/local-mods/usage-feed/.claude-plugin/types/ if the engine generated it. Delete ~/.claude/local-mods/.claude-plugin/marketplace.json only if it lists no plugin besides usage-feed. Then remove each emptied directory, deepest first, only if it is empty. If a directory still holds other files, list them and keep them.
+- Delete these files: ~/.claude/local-mods/usage/.claude-plugin/plugin.json, ~/.claude/local-mods/usage/hooks/hooks.json, ~/.claude/local-mods/usage/hooks/register.ts, ~/.claude/local-mods/usage/hooks/register.test.ts, ~/.claude/local-mods/usage/README.md, and the folder ~/.claude/local-mods/usage/.claude-plugin/types/ if the engine generated it. Delete ~/.claude/local-mods/.claude-plugin/marketplace.json only if it lists no plugin besides usage. Then remove each emptied directory, deepest first, only if it is empty. If a directory still holds other files, list them and keep them.
 - Keep ~/.claude/usage-feed/ (readings and history written by the mod). Show its file count and size (du -sh), and delete it only after my explicit confirmation. Group B of handoff_and_limit_hooks.md falls back to get_usage by itself once the file stops being fresh.
-- Verify: claude plugin list does not show usage-feed; ~/.claude/settings.json has no key "usage-feed@local-mods" under enabledPlugins and no key "local-mods" under extraKnownMarketplaces, and is valid JSON (jq -e .). If one of these keys is left, show it, and remove only that key after my confirmation: if settings.json is a symlink, stop and ask me; otherwise write a temp file in the same directory, chmod it to the current mode, check it with jq -e, check that settings.json still has the SHA-1 you noted when you read it, then mv -f the temp file onto settings.json.
+- Verify: claude plugin list does not show usage; ~/.claude/settings.json has no key "usage@local-mods" under enabledPlugins and no key "local-mods" under extraKnownMarketplaces, and is valid JSON (jq -e .). If one of these keys is left, show it, and remove only that key after my confirmation: if settings.json is a symlink, stop and ask me; otherwise write a temp file in the same directory, chmod it to the current mode, check it with jq -e, check that settings.json still has the SHA-1 you noted when you read it, then mv -f the temp file onto settings.json.
 - Sessions that are open keep the mod loaded until /reload-plugins or a restart.
 - Finish with a table: every path, plugin, marketplace and settings key, and what happened to it (removed / not present / kept).
 ````
@@ -77,7 +79,7 @@ CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (res
 
 ## 4. Nasıl çalışır
 
-Dosyalar: `~/.claude/local-mods/usage-feed/`. Tam içerik §2'deki FILES bölümündedir.
+Dosyalar: `~/.claude/local-mods/usage/`. Tam içerik §2'deki FILES bölümündedir.
 
 Olaylar:
 
@@ -97,15 +99,15 @@ Durum satırı (sürüm 0.2.1):
 - `resetsAt` geçtiyse satır yeni okumaya kadar `5-hour limit reset` der. Eski yüzde gösterilmez.
 - `resetsAt` yoksa veya okunamıyorsa yalnız yüzde yazılır.
 - İlk okumadan önce satır boştur.
-- Transcript'teki soluk satır değişmedi: yalnız yüzdeleri yazar (`usage-feed (measure): five_hour 5%, seven_day 22%`).
-- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage-feed): 5-hour limit ...`.
+- Transcript'teki soluk satır değişmedi: yalnız yüzdeleri yazar (`usage (measure): five_hour 5%, seven_day 22%`).
+- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage): 5-hour limit ...`.
 
 Yazdığı yerler (`<config>` = `CLAUDE_CONFIG_DIR` veya `~/.claude`):
 
 - `<config>/usage-feed/feed-<org>_<hesap>.json`: son okuma. Biçim `usage-limit.sh` içindeki `usage.json` ile aynıdır: `ts`, `five.pct`, `five.reset`, `week.pct`, `week.reset`. Ek alanlar: `source: "mod"`, `by` (oturum), `event`, `windows`, `context.percent`, `changed`, `surfaces`.
 - `<config>/usage-feed/history-<org>_<hesap>.jsonl`: son 200 okuma.
 - `$.store`: `last` ve `history`.
-- Pencere bir puan değişince debug log'a bir satır: `usage-feed (measure): five_hour 5%, seven_day 22%`. Sohbete yazılmaz: paralel agent'lar varken değer gidip geldiği için satır çoğalıyordu. Güncel değer prompt kutusunun altındaki durum satırında görünür.
+- Pencere bir puan değişince debug log'a bir satır: `usage (measure): five_hour 5%, seven_day 22%`. Sohbete yazılmaz: paralel agent'lar varken değer gidip geldiği için satır çoğalıyordu. Güncel değer prompt kutusunun altındaki durum satırında görünür.
 
 Hesap anahtarı hook ile aynıdır: `CLAUDE_CODE_ORGANIZATION_UUID` + `CLAUDE_CODE_ACCOUNT_UUID`, ikisi de `^[A-Za-z0-9-]{8,64}$` ile denetlenir. Biri yoksa veya biçimi bozuksa dosya yazılmaz. `$.store` yine yazılır.
 

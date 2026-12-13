@@ -332,7 +332,7 @@ t_has "threshold with a leading zero read as decimal" "$(msg_of)" "threshold 300
 new_env; mk_tr 350000; cp_run "" CTX_PRESSURE_THRESHOLD=1234567890
 t_has "threshold of 10 digits rejected" "$(cat "$LOGF" 2>/dev/null)" "invalid CTX_PRESSURE_THRESHOLD"
 
-# Threshold from the context window that the usage-feed mod writes (B16).
+# Threshold from the context window that the usage mod writes (B16).
 cw_file() { mkdir -p "$H/.claude/usage-feed"; printf '{"ts":1,"by":"%s","window":%s}\n' "$SID" "$1" > "$H/.claude/usage-feed/context-$SID.json"; }
 new_env; cw_file 200000; mk_tr 130000; cp_run
 t_has "window 200K: warns at 60% (120000)" "$(msg_of)" "threshold 120000"

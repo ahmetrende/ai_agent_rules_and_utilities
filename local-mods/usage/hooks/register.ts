@@ -32,7 +32,8 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 //
 // Status line (2026-11-08): "5-hour limit 6% (02:47), Weekly 45%". No "plan:" prefix since
 // 2026-12-14: the app already writes the mod name before the line, and $.ui.status has no
-// option to hide that name. The time in
+// option to hide that name. So the mod was renamed from usage-feed to usage the same day. The
+// data folder <config>/usage-feed kept its name: the hooks and the oturum mod read it. The time in
 // brackets (hours:minutes) is how much of the 5-hour window has gone by: the window ends at resetsAt, so
 // it began FIVE_HOUR_S before that. A timer started at session.start draws the line again
 // every REFRESH_MS from the last reading of this module, so the time stays current between
@@ -280,7 +281,7 @@ const record = async (
   await $.store.set('last', reading)
   await $.store.set('history', history)
   if (!canWrite) {
-    $.ui.log(`usage-feed: no config dir or account id, file not written`, { to: 'debug' })
+    $.ui.log(`usage: no config dir or account id, file not written`, { to: 'debug' })
     return
   }
   await $.fs.write(feedPath, JSON.stringify(reading) + '\n')
@@ -293,14 +294,14 @@ const record = async (
   try {
     await writeContext($, dir, sid, ts)
   } catch (err) {
-    $.ui.log(`usage-feed: context not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
+    $.ui.log(`usage: context not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
   shown = reading.windows
   await draw($)
   const text = windows.map(w => `${w.kind} ${w.percentUsed}%`).join(', ')
   // Debug log only (2026-11-24): a dim transcript line per change crowded the chat when
   // parallel agents made the reading go back and forth. The status line shows the figures.
-  if (changed.includes('rateLimits')) $.ui.log(`usage-feed (${event}): ${text}`, { to: 'debug' })
+  if (changed.includes('rateLimits')) $.ui.log(`usage (${event}): ${text}`, { to: 'debug' })
 }
 
 export const register: Register = on => {
@@ -317,11 +318,11 @@ export const register: Register = on => {
       timer?.cancel()
       timer = $.clock.every(REFRESH_MS, () => {
         draw($).catch(err =>
-          $.ui.log(`usage-feed: status not drawn: ${String(err).slice(0, 200)}`, { to: 'debug' }),
+          $.ui.log(`usage: status not drawn: ${String(err).slice(0, 200)}`, { to: 'debug' }),
         )
       })
     } catch (err) {
-      $.ui.log(`usage-feed: status timer not started: ${String(err).slice(0, 200)}`, { to: 'debug' })
+      $.ui.log(`usage: status timer not started: ${String(err).slice(0, 200)}`, { to: 'debug' })
     }
     return r
   })
@@ -331,7 +332,7 @@ export const register: Register = on => {
     try {
       await record($, 'measure', e.rateLimits, e.context, e.changed)
     } catch (err) {
-      $.ui.log(`usage-feed: measure not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
+      $.ui.log(`usage: measure not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
     }
     return next(e)
   })
@@ -347,7 +348,7 @@ export const register: Register = on => {
         await record($, 'tick', u.rateLimits, u.context, [])
       }
     } catch (err) {
-      $.ui.log(`usage-feed: tick not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
+      $.ui.log(`usage: tick not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
     }
     return ran
   })

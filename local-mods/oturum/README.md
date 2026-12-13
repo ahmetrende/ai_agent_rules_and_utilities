@@ -7,7 +7,7 @@ Panelde ve `/oturum ara <sorgu>` komutunda içerik araması vardır. `/oturum ar
 
 `/oturum` script'in hazır Markdown metnini (`text`) döndürür. Panel yalnız devir notu olan oturumları listeler. Her oturum kalın çizgiyle ayrılmış bir blok olur: ad, makine, hesap, devir notu zamanı, uyarılar, devir notu yolu ve prompt. Üstte arama kutusu, Hesap, Makine ve Sıralama seçicileri vardır.
 
-Panelin ve `/oturum` metninin üstünde her hesabın son kullanım ölçümü vardır: 5-hour limit, Weekly ve ölçüm saati. Değerler usage-feed modunun bu makinede yazdığı `usage-feed/feed-*.json` dosyalarından gelir. Sıfırlanma saati geçmiş bir pencere "sıfırlandı" olarak görünür.
+Panelin ve `/oturum` metninin üstünde her hesabın son kullanım ölçümü vardır: 5-hour limit, Weekly ve ölçüm saati. Değerler usage modunun bu makinede yazdığı `usage-feed/feed-*.json` dosyalarından gelir. Sıfırlanma saati geçmiş bir pencere "sıfırlandı" olarak görünür.
 
 Veri `bin/sessions.py` script'inden gelir (Python 3, yalnız standart kütüphane). Mod hook, ayar veya dosya değiştirmez. Yalnız "Toplu devir notu" düğmesine basınca mesaj gönderir.
 

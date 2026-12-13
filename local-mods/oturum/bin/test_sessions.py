@@ -411,6 +411,13 @@ class TextTests(Base):
     def test_tr_time(self):
         self.assertEqual(sessions.tr_time(OLD_EPOCH), "11-15 01:13")
 
+    def test_summary_without_blocks_leaves_the_sessions_to_the_pane(self):
+        text = sessions.render_text([self.machine(self.session())], [], 3, OLD_EPOCH, blocks=False)
+        self.assertTrue(text.startswith("Oturumlar · 2023-11-15 01:13 TR · son 3 gün · devir notu olan 1 oturum · saatler TR"))
+        self.assertNotIn("Kart akışı", text)
+        self.assertNotIn("```", text)
+        self.assertIn("Oturumların listesi yan panelde.", text)
+
     def test_block_has_name_machine_account_time_path_and_prompt(self):
         text = sessions.render_text([self.machine(self.session())], [], 3, OLD_EPOCH)
         self.assertTrue(text.startswith("Oturumlar · 2023-11-15 01:13 TR · son 3 gün · devir notu olan 1 oturum · saatler TR"))

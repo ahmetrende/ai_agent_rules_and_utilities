@@ -2,14 +2,14 @@
 
 Kaynak artık bu repo'dur. Dosyalar repo'daki `hooks/` ve `local-mods/` klasörlerindedir. Kurulumu repo kökündeki `install.sh` yapar. Değişikliği repo'da yap, test'ini aynı commit'e koy. Sonra her makinede `git pull` ve `./install.sh` çalıştır.
 
-Hedef: Linux (Ubuntu) ve macOS, Claude Code Desktop veya CLI (CLI'da Grup B için `usage-feed` modu gerekir). Aynı dosyalar iki sistemde değişmeden çalışır.
+Hedef: Linux (Ubuntu) ve macOS, Claude Code Desktop veya CLI (CLI'da Grup B için `usage` modu gerekir). Aynı dosyalar iki sistemde değişmeden çalışır.
 
 Nereye kurulur: Claude Code'un çalıştığı makineye. Desktop uygulaması SSH ile bir sunucuya bağlanıyorsa Claude Code sunucuda çalışır. `install.sh` o SSH oturumunda çalışmalı. Dosyalar sunucunun `~/.claude` dizinine yazılır. Desktop'ın çalıştığı bilgisayara (ör. Mac) kurulum gerekmez. O bilgisayarda SSH'siz, yerel bir oturum açarsan o bilgisayarın `~/.claude` dizini okunur. Bu durumda kurulumu orada ayrıca yap.
 
 SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu terminalinde doğrudan `claude` komutuyla açılan oturum CLI oturumudur.
 
 Belgeler:
-1. `usage_feed_mod.md`: isteğe bağlı. Yalnız CLI kullanılan makinede Grup B için gerekir.
+1. `usage_mod.md`: isteğe bağlı. Yalnız CLI kullanılan makinede Grup B için gerekir.
 2. `handoff_and_limit_hooks.md` (bu belge).
 3. `subagent_setup.md`: öteki iki belgeden bağımsızdır.
 
@@ -30,7 +30,7 @@ Testler: `hooks/tests/run-tests.sh` (Grup A) ve `hooks/tests/run-ul-tests.sh` (G
 
 | Grup | Dosya | Olay | Görev |
 |---|---|---|---|
-| A | `~/.claude/hooks/context-pressure.sh` | `UserPromptSubmit`, `PostToolBatch`, `Stop` | Bağlam eşiği geçince Claude'a memory ve handoff yazdırır. Eşik 300K token'dır. usage-feed modu oturumun context penceresini bildirirse eşik pencerenin %60'ıdır, ama 300K'yı geçmez: 200K pencerede 120K, 1M pencerede 300K. Her kullanıcı mesajında ve her araç grubundan sonra bakar; uzun araç döngüsünde de uyarır. Eşik üstünde her yeni 10K adımında Claude'a güncel bağlam boyutunu verir. CLEAR veya COMPACT satırı bu boyutu yazar. `Stop`'ta denetler: CLEAR veya COMPACT satırıyla biten turda devir notu yazılmadıysa cevabı bir kez geri gönderir. |
+| A | `~/.claude/hooks/context-pressure.sh` | `UserPromptSubmit`, `PostToolBatch`, `Stop` | Bağlam eşiği geçince Claude'a memory ve handoff yazdırır. Eşik 300K token'dır. usage modu oturumun context penceresini bildirirse eşik pencerenin %60'ıdır, ama 300K'yı geçmez: 200K pencerede 120K, 1M pencerede 300K. Her kullanıcı mesajında ve her araç grubundan sonra bakar; uzun araç döngüsünde de uyarır. Eşik üstünde her yeni 10K adımında Claude'a güncel bağlam boyutunu verir. CLEAR veya COMPACT satırı bu boyutu yazar. `Stop`'ta denetler: CLEAR veya COMPACT satırıyla biten turda devir notu yazılmadıysa cevabı bir kez geri gönderir. |
 | A | `~/.claude/hooks/session-end-mark.sh` | `SessionEnd` | Biten oturumu proje kaydına ekler. |
 | A | `~/.claude/hooks/handoff-load.sh` | `SessionStart` | `/clear` sonrası biten oturumun notunu yükler. İlk cevap `Handoff yüklendi: …` satırıyla başlar. Nottan sonra oturumda yeni istem varsa notun önüne uyarı koyar. |
 | B | `~/.claude/hooks/usage-limit.sh` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolBatch` | 5 saatlik limit %95'e gelince çalışan oturumları bir kez durdurur. Haftalık limit %90'a gelince durmak isteyip istemediğini bir kez sorar, %95'e gelince durdurur. Her durakta devir notu yazdırır. Bir pencerenin ilk eşiğinden sonra her cevabın sonunda uyarı ve yeni oturum prompt'u verir. |
@@ -39,7 +39,7 @@ Testler: `hooks/tests/run-tests.sh` (Grup A) ve `hooks/tests/run-ul-tests.sh` (G
 
 Ön koşullar:
 - Araçlar: `bash` (3.2+), `jq`, `iconv`, `awk`, `sed`, `find`, `sort`, `head`, `tail`, `wc`, `cut`, `tr`, `mktemp`, `date`, `grep`. Ayrıca `sha1sum` veya `shasum`, `tac` veya `tail -r`, GNU veya BSD `stat`.
-- Grup B'nin limit okuması iki kaynaktan gelir: Claude Desktop'ın `mcp__ccd_session_mgmt__get_usage` aracı veya `usage-feed` modu (`usage_feed_mod.md`). Bu belge modu kurmaz.
+- Grup B'nin limit okuması iki kaynaktan gelir: Claude Desktop'ın `mcp__ccd_session_mgmt__get_usage` aracı veya `usage` modu (`usage_mod.md`). Bu belge modu kurmaz.
 - Desktop oturumunda ikisi de çalışır. Mod yüklüyse `get_usage` çok daha seyrek istenir.
 - Terminal CLI oturumunda `get_usage` yoktur. Mod da yoksa Grup B okuma yapamaz: 3 denemeden sonra 30 dakika, aynı oturumda ikinci kez olursa 24 saat devre dışı kalır.
 - Yalnız CLI kullanılan makinede (örneğin Desktop'sız bir Ubuntu sunucu) Grup B yalnız mod kuruluysa okuma yapabilir.
@@ -117,7 +117,7 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
 ### Grup B (kullanım limiti)
 
 1. Her araç grubundan sonra hook son limit okumasının yaşına bakar. Okuma eskiyse hesabın tek bir oturumundan `get_usage` çağrısı ister. Sonucu hook kaydeder.
-   - `usage-feed` modu varsa okuma iki kaynaktan gelir: `get_usage` kaydı (`usage.json`) ve modun dosyası `~/.claude/usage-feed/feed-<organizasyon>_<hesap>.json`. Hook yeni olanı alır.
+   - `usage` modu varsa okuma iki kaynaktan gelir: `get_usage` kaydı (`usage.json`) ve modun dosyası `~/.claude/usage-feed/feed-<organizasyon>_<hesap>.json`. Hook yeni olanı alır.
    - Mod dosyası yalnız şu koşullarla kullanılır: dosya bu kullanıcıya ait, `source` alanı `mod`, `ts` en çok 60 sn ileride, beş sayı alanı geçerli.
    - Mod bir pencereyi `get_usage`'dan 1 puana kadar düşük okur (ölçüldü). Hook mod değerlerine 1 ekler, tavan 100. Durak en çok 1 puan erken gelir, geç gelmez.
    - Mod dosyayı her tur sonunda, her tam puan değişiminde ve uzun araç döngüsünde en çok 60 sn'de bir yazar. Bu yüzden okuma taze kalır ve `get_usage` istenmez. Mod durursa dosya eskir, hook eski yola döner.
@@ -142,7 +142,7 @@ Workspace'ler `CLAUDE_CODE_ORGANIZATION_UUID` + `CLAUDE_CODE_ACCOUNT_UUID` ile a
 
 `~/.claude/limit-handoffs/INDEX.md` bu makinedeki bütün workspace ve hesapların devir notlarını listeler.
 
-**Hangi oturumlarda çalışır:** kurulduğu makinedeki bütün Claude Desktop oturumlarında, kendiliğinden. CLI oturumlarında yalnız `usage-feed` modu yüklüyse. Hook'lar `~/.claude/settings.json` içindedir ve hangi hesapla giriş yapıldığına bakmaz. Her hesabın limiti ayrı izlenir. Başka bir makinede (örneğin Mac) `./install.sh` çalıştır.
+**Hangi oturumlarda çalışır:** kurulduğu makinedeki bütün Claude Desktop oturumlarında, kendiliğinden. CLI oturumlarında yalnız `usage` modu yüklüyse. Hook'lar `~/.claude/settings.json` içindedir ve hangi hesapla giriş yapıldığına bakmaz. Her hesabın limiti ayrı izlenir. Başka bir makinede (örneğin Mac) `./install.sh` çalıştır.
 
 ### Grup B ayarları (`~/.claude/hooks/usage-limit.conf`)
 
@@ -171,12 +171,12 @@ Yalnız ortam değişkeni: `USAGE_FEED_DIR` modun dosya dizinini değiştirir. V
 - Boştaki oturum araç çağırmaz, bu yüzden durak anında durmaz. O oturuma ilk yazdığında bir kez durur.
 - Araçsız tek bir uzun cevap ortada kesilmez. Oturum cevap bitince durur.
 - Gecikme en çok bir okuma aralığı artı bir araç çağrısıdır. Oturum %95 yerine %96-97'de durabilir.
-- Her okuma yaklaşık 1-2K token harcar. Hesap başına saatte yaklaşık 6 okuma yapılır, %75 üstünde 30. `usage-feed` modu yüklü ve dosyası tazeyse okuma istenmez.
+- Her okuma yaklaşık 1-2K token harcar. Hesap başına saatte yaklaşık 6 okuma yapılır, %75 üstünde 30. `usage` modu yüklü ve dosyası tazeyse okuma istenmez.
 - %90 üstünde her cevap devir notunu günceller ve prompt'u yazar. Bu da limit harcar.
 - `UserPromptSubmit` kullanıcı yazmadan da gelir: zamanlanmış görev, arka plan subagent sonucu, başka oturumdan mesaj. Payload'da bunu ayıran alan yok (resmi hooks dokümanı). Durak sonrası böyle bir tur gelirse hook durağı kaldırır, ama Claude'a şu kuralı verir: tur kullanıcının kendi mesajı değilse durdurulan işe devam etme, ne geldiğini tek satırda söyle ve cevabı bitir.
 - Durak bayrakları pencere başınadır ve pencerenin sıfırlanma zamanını taşır. Haftalık limit yüksek kalırken yeni 5 saatlik pencere başlarsa duraklar yeniden kurulur.
 - Desktop uygulaması oturuma yanıt vermezse `get_usage` çalışmaz. Görülen hata: `PreToolUse hook did not respond before its timeout (host client may be unreachable)`. Her çağrı 30 sn bekler ve düşer. Bu sürede okuma gelmez, bu yüzden durak gecikebilir. Mod dosyası tazeyse hook onu okur. Diğer araçlar çalışır.
-- Yalnız CLI'da (mod var, `get_usage` yok): oturum okuma aralığından (10 dk, %75 üstünde 2 dk) uzun boşta kalırsa ve başka oturum mod dosyasını tazelemediyse, dosya eskir. Mod tur içinde yalnız bir `measure` geldikten sonra yazar (`usage_feed_mod.md` §5 bulgu 8). Bu yüzden boşluktan sonraki ilk turda hook bir kez `get_usage` isteyebilir. Araç olmadığı için en çok 3 araç çağrısı reddedilir. Sonra istek 30 dk, aynı oturumda ikinci kez olursa 24 saat kapanır. Bu sürede de hook mod dosyasını okur ve duraklar çalışır. Kaynak: `usage-limit.sh` PreToolUse yolu.
+- Yalnız CLI'da (mod var, `get_usage` yok): oturum okuma aralığından (10 dk, %75 üstünde 2 dk) uzun boşta kalırsa ve başka oturum mod dosyasını tazelemediyse, dosya eskir. Mod tur içinde yalnız bir `measure` geldikten sonra yazar (`usage_mod.md` §5 bulgu 8). Bu yüzden boşluktan sonraki ilk turda hook bir kez `get_usage` isteyebilir. Araç olmadığı için en çok 3 araç çağrısı reddedilir. Sonra istek 30 dk, aynı oturumda ikinci kez olursa 24 saat kapanır. Bu sürede de hook mod dosyasını okur ve duraklar çalışır. Kaynak: `usage-limit.sh` PreToolUse yolu.
 
 ### Doğrulama
 
@@ -237,7 +237,7 @@ CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (res
 - Delete: ~/.claude/hooks/usage-limit.sh, ~/.claude/hooks/usage-limit.conf, any *.bak-* copies of these two in ~/.claude/hooks/, any usage-limit.conf.livecheck-* copies (show their content first), leftovers named usage-limit.*.new.<pid> or usage-limit.*.tmp.<pid>, and ~/.claude/hooks/tests/run-ul-tests.sh.
 - State, SAFE DELETE: delete <home>/.claude/hooks/state/usage with that literal path. If USAGE_LIMIT_STATE_DIR is set anywhere, resolve it with (cd "$dir" && pwd -P), show me the path and its contents (ls -la, file count, du -sh) and wait for my explicit confirmation. Refuse outright, even with confirmation, if it is /, /home, /Users, <home>, /tmp, /private/tmp, <home>/.claude, <home>/.claude/hooks, <home>/.claude/hooks/state, <home>/Library, or any directory that contains a .git or a .claude/settings*.json. Remove <home>/.claude/hooks/state only if it is empty afterwards.
 - Shared files: ~/.claude/hooks/context-pressure.log is also written by group A, and ~/.claude/hooks/tests/shims/ is also used by run-tests.sh. Delete them only if ~/.claude/hooks/context-pressure.sh does not exist. Remove ~/.claude/hooks/tests/ and ~/.claude/hooks/ only if they are empty afterwards.
-- Do not delete ~/.claude/usage-feed/: the usage-feed mod writes it, not this group. Report it as kept.
+- Do not delete ~/.claude/usage-feed/: the usage mod writes it, not this group. Report it as kept.
 - Do not delete ~/.claude/limit-handoffs/ or any handoff file. List the handoff files (-path '*/.claude/*-handoff-*.md'; group A and group B write the same name <session name>-handoff-<session id>.md, earlier versions wrote <project name>-handoff-<session id>.md, and the older group B name <title>-handoff-<timestamp>Z.md matches too) under <home> with -maxdepth 8, pruning .claude/projects, handoff-archive, node_modules, .Trash and on macOS <home>/Library) with size and mtime (stat -c '%s %y' on Linux, stat -f '%z %Sm' on macOS: probe, do not branch on the OS name), and list ~/.claude/limit-handoffs/.
 - If STOP1_PCT, STOP2_PCT, LIMIT_5H_PCT, LIMIT_WEEKLY_PCT (older version), POLL_LOW_MIN, POLL_HIGH_MIN, POLL_HIGH_FROM_PCT, ONLY_SESSIONS, OVERRIDE_WORD, USAGE_LIMIT_CONF, USAGE_LIMIT_STATE_DIR, USAGE_LIMIT_INDEX_DIR or USAGE_FEED_DIR is set in the env block of ~/.claude/settings.json or in a shell startup file, show me where (file:line) and remove it only after I confirm. Files to check on both OSes: ~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc, ~/.zprofile, ~/.zshenv. Linux also: /etc/environment and ~/.config/environment.d/*.conf. macOS also: launchctl getenv <NAME> for each variable (report only).
 - Verify: show the settings.json diff against the backup made in this run (if no backup was made, say "settings.json unchanged"), confirm it is still valid JSON (jq -e .), and confirm nothing references usage-limit any more: grep -rn "usage-limit" in ~/.claude/settings.json, ~/.claude/settings.local.json and the .claude/settings*.json files of the project folders I name. Ask me for that list. Do not scan the whole disk.

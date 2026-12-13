@@ -18,7 +18,7 @@ Her oturum bir bloktur. Bloklar numaralıdır ve aralarında bir boş satır var
 - Küçük satır: makine · hesap · devir notunun son yazılma saati (`yyyy-MM-dd HH:mm`, Türkiye saati). Yerel makine "Mac (bu makine)" diye yazar.
 - Klasör: yeni oturumun açılacağı klasör. Worktree oturumunda ana repo klasörüdür.
 - Uyarılar, yalnız gerektiğinde: "⚠ nottan sonra 2 sa daha çalıştı" (oturum devir notundan 10 dakikadan uzun süre sonra da çalıştıysa not eski olabilir) ve "⚠ detay notu yok".
-- Sohbetteki cevapta prompt code block'ta yazar. Devir notunun yolu prompt'un içindedir, ayrıca yazılmaz. Yan panelde prompt yazmaz: "Prompt'u kopyala" ve "Klasörü kopyala" düğmeleri panoya kopyalar.
+- Sohbetteki cevap yalnız özettir (2026-12-14'ten beri): başlık satırı, kullanım ölçümleri ve sayılar. Oturum listesi yalnız yan paneldedir. `sessions.py --text` listeyi yine yazar. Orada prompt code block'ta yazar. Devir notunun yolu prompt'un içindedir, ayrıca yazılmaz. Yan panelde prompt yazmaz: "Prompt'u kopyala" ve "Klasörü kopyala" düğmeleri panoya kopyalar.
 
 Prompt: "Önceki oturumun işine devam ediyorum. <yol> devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
 
@@ -152,7 +152,7 @@ ssh -n -o BatchMode=yes -o ConnectTimeout=10 <argümanlar> 'cd <repo yolu> && py
 
 ## Kurulum
 
-Mod `local-mods` marketplace'indedir. `usage-feed` ile aynı yoldan kurulur. Desktop uygulaması SSH ile bir sunucuya bağlıysa Claude Code sunucuda çalışır. Modu o sunucuya kur. Panel o oturumda sunucunun ve `machines.md` içindeki makinelerin verisini gösterir.
+Mod `local-mods` marketplace'indedir. `usage` ile aynı yoldan kurulur. Desktop uygulaması SSH ile bir sunucuya bağlıysa Claude Code sunucuda çalışır. Modu o sunucuya kur. Panel o oturumda sunucunun ve `machines.md` içindeki makinelerin verisini gösterir.
 
 Kurulumdan önce repo'nun kökünde şunları çalıştır:
 

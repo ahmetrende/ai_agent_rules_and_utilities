@@ -20,7 +20,7 @@
 #
 # Threshold (2026-11-23): CTX_PRESSURE_THRESHOLD when set. Otherwise 300000 tokens, or
 # CTX_PRESSURE_WINDOW_PCT (default 60) percent of the session's context window when that
-# is lower. The window comes from the usage-feed mod (<config>/usage-feed/context-<id>.json);
+# is lower. The window comes from the usage mod (<config>/usage-feed/context-<id>.json);
 # without the mod the threshold stays 300000, so a 200K window gets no warning.
 #
 # Handoff check (2026-11-07): once the pending marker exists, every reply that ends
@@ -573,7 +573,7 @@ promote_drafts() {
     return 0
 }
 
-# The context window of a session in tokens, or nothing. The usage-feed mod writes it to
+# The context window of a session in tokens, or nothing. The usage mod writes it to
 # <config>/usage-feed/context-<session id>.json (the engine knows the window, a command
 # hook does not). Without the mod the file is missing.
 context_window() { # session id

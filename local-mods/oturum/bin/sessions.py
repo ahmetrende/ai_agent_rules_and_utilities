@@ -927,7 +927,7 @@ def int_or_none(value):
 def usage_summary(config, names):
     """The last usage reading of each account on this machine, newest first.
 
-    The usage-feed mod writes <config>/usage-feed/feed-<org id>_<account id>.json.
+    The usage mod writes <config>/usage-feed/feed-<org id>_<account id>.json.
     A file that cannot be read is skipped.
     """
     out = []
@@ -1035,8 +1035,10 @@ def handoff_rows(machines):
     return rows, without, errors
 
 
-def render_text(machines, notes, days, generated=None, usage=None):
-    """Markdown for the slash command: the usage of each account, then one block per session with a handoff."""
+def render_text(machines, notes, days, generated=None, usage=None, blocks=True):
+    """Markdown for the slash command: the usage of each account, then one block per session with a handoff.
+    blocks=False leaves the session blocks out: the mod's pane lists them (the user asked on 2026-12-14
+    for only the summary in the chat)."""
     rows, without, errors = handoff_rows(machines)
     out = [
         "Oturumlar · %s TR · son %d gün · devir notu olan %d oturum · saatler TR"
@@ -1048,7 +1050,7 @@ def render_text(machines, notes, days, generated=None, usage=None):
         out.append("Kullanım (son ölçüm, hesap başına):")
         out.extend("- " + usage_line(item, now) for item in usage)
         out.append("")
-    for number, (name, session) in enumerate(rows[:MAX_TEXT], 1):
+    for number, (name, session) in enumerate(rows[:MAX_TEXT] if blocks else [], 1):
         handoff = session["handoff"]
         title = session.get("title") or str(session.get("sessionId", ""))[:8]
         # A blank line between sessions, no separator line (easier on the eyes).
@@ -1063,11 +1065,13 @@ def render_text(machines, notes, days, generated=None, usage=None):
         out.extend(warnings_of(session))
         # The prompt holds the handoff path: no separate path block.
         out.append(fence(handoff.get("prompt") or handoff_prompt(handoff["path"])))
-    if rows:
-        out.append("")
-    else:
+    if not rows:
         out.append("Son %d günde devir notu olan oturum yok." % days)
-    if len(rows) > MAX_TEXT:
+    elif not blocks:
+        out.append("Oturumların listesi yan panelde.")
+    else:
+        out.append("")
+    if blocks and len(rows) > MAX_TEXT:
         out.append("%d oturum daha var. Tamamı yan panelde." % (len(rows) - MAX_TEXT))
     if without:
         out.append("Devir notu olmayan %d oturum gösterilmedi." % without)
@@ -1120,7 +1124,8 @@ def main(argv=None):
     names = load_accounts(repo_dir(config_dir()))
     add_accounts(data["machines"], names)
     data["usage"] = usage_summary(config_dir(), names)
-    text = render_text(data["machines"], data["notes"], days, data.get("generated"), data["usage"])
+    # The mod's chat answer is the summary alone; --text keeps the session blocks.
+    text = render_text(data["machines"], data["notes"], days, data.get("generated"), data["usage"], blocks=args.text)
     if args.text:
         sys.stdout.write(text)
     else:

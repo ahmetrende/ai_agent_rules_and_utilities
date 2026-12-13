@@ -19,9 +19,9 @@
 #      ~/.codex/AGENTS.md, or $CODEX_HOME/AGENTS.md. Only when that folder exists.
 #   6. Adds a SessionStart hook to ~/.claude/settings.json. The hook builds the
 #      profile again when it is older than 7 days. It runs in the background.
-#   7. Installs the handoff, usage-limit and secret-guard hooks and the usage-feed
-#      mod with scripts/install_hooks.sh. See docs/handoff_and_limit_hooks.md,
-#      docs/secret_guard.md and docs/usage_feed_mod.md.
+#   7. Installs the handoff, usage-limit and secret-guard hooks and the local mods
+#      (usage, oturum) with scripts/install_hooks.sh. See docs/handoff_and_limit_hooks.md,
+#      docs/secret_guard.md and docs/usage_mod.md.
 #   8. Installs the subagent setup with scripts/install_subagents.sh: five agent
 #      files in ~/.claude/agents, two deny rules and one env key in
 #      ~/.claude/settings.json. See docs/subagent_setup.md.
@@ -445,7 +445,7 @@ if ! hook_result="$(python3 "${REPO_DIR}/scripts/install_hook.py" "${settings_fi
 fi
 echo "settings.json hook: ${hook_result}"
 
-# 7. Install the hooks and the usage-feed mod. The script makes its own backups.
+# 7. Install the hooks and the usage mod. The script makes its own backups.
 "${REPO_DIR}/scripts/install_hooks.sh"
 
 # 8. Install the subagent setup. The script makes its own backups.

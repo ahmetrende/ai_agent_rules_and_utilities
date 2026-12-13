@@ -38,9 +38,10 @@
 #   UserPromptSubmit  pending stop -> stop instruction. Stage reached -> warning instruction
 #                     for the end of the reply. Stale reading -> poll request.
 #
-# Optional usage-feed mod (G04): a Claude Code mod that writes the plan usage the engine
-# pushes (session.measure) to <config>/usage-feed/feed-<workspace>_<account>.json, in the
-# shape of usage.json. When that file is newer than usage.json, it is the reading: no poll
+# Optional usage mod (G04; named usage-feed before 2026-12-14): a Claude Code mod that
+# writes the plan usage the engine pushes (session.measure) to
+# <config>/usage-feed/feed-<workspace>_<account>.json, in the shape of usage.json.
+# When that file is newer than usage.json, it is the reading: no poll
 # request and no denials while the mod keeps it fresh. Without the mod nothing changes.
 #
 # Three files per handoff (2026-11-23): the handoff H, a detail note D next to it
@@ -365,7 +366,7 @@ load_usage() {
     load_feed
 }
 
-# The usage-feed mod's file (G04). Used only when it is newer than usage.json, owned by
+# The usage mod's file (G04). Used only when it is newer than usage.json, owned by
 # this user, of source "mod", and not from the future. The mod reads a window up to one
 # point below get_usage (measured 2026-10-27: 4/5, 5/6, 22/23, never above), so 1 is added
 # to both windows: a stop can come one point early, never late.

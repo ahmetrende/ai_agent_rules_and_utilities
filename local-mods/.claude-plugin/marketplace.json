@@ -3,8 +3,8 @@
   "owner": { "name": "local" },
   "plugins": [
     {
-      "name": "usage-feed",
-      "source": "./usage-feed",
+      "name": "usage",
+      "source": "./usage",
       "description": "Writes the plan usage the engine pushes (session.measure) to a file usage-limit.sh reads, so the model does not poll get_usage."
     },
     {

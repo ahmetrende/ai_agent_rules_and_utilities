@@ -15,7 +15,7 @@
 #   rule-check                   the answer format self test (scripts/rule_check.py)
 #   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
 #   codex                        the Codex setup tests (codex/tests)
-#   mod-usage-feed, mod-oturum   claude plugin test. Skipped when there is no claude CLI.
+#   mod-usage, mod-oturum   claude plugin test. Skipped when there is no claude CLI.
 #
 # The installer runs more variants: a fallback PATH without git and python3, and
 # /bin/bash 3.2 on macOS. This script does not.
@@ -102,8 +102,8 @@ self_suite rule-check python3 "${REPO_DIR}/scripts/rule_check.py" --selftest
 self_suite bot-export python3 "${REPO_DIR}/scripts/bot_rules.py" --check
 self_suite codex python3 -u -EsB -m unittest discover -s "${REPO_DIR}/codex/tests"
 
-for mod in usage-feed oturum; do
-  if [[ "${mod}" == usage-feed ]]; then want="$(expect EXPECT_MOD)"; else want="$(expect EXPECT_MOD_OTURUM)"; fi
+for mod in usage oturum; do
+  if [[ "${mod}" == usage ]]; then want="$(expect EXPECT_MOD)"; else want="$(expect EXPECT_MOD_OTURUM)"; fi
   if ! command -v claude > /dev/null 2>&1; then
     report "mod-${mod}" skipped "no claude CLI on PATH"
     continue

@@ -32,7 +32,7 @@ Tanıtım slaytları (LinkedIn için, 7 PNG ve HTML kaynağı): [assets/social](
 
 - macOS veya Linux. Windows desteği daha sonra eklenecek.
 - git, bash, python3, jq ve iconv.
-- Claude Code. Modlar (`usage-feed` ve `/oturum`) için 2.1.308 veya daha yeni sürüm gerekir. Sürüm eskiyse kurulum yalnız modları atlar.
+- Claude Code. Modlar (`usage` ve `/oturum`) için 2.1.308 veya daha yeni sürüm gerekir. Sürüm eskiyse kurulum yalnız modları atlar.
 - `/oturum` paneli Claude Desktop'ta açılır. Terminalde `/oturum` komutu aynı listeyi metin olarak verir.
 - Codex isteğe bağlıdır.
 - Hook'lar ve panel saatleri Türkiye saatiyle (UTC+3) yazar.
@@ -64,8 +64,8 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/term_profile.py` | Profili mesajlarından üretir. |
 | `scripts/install_hook.py` | Profil hook'unu `~/.claude/settings.json` dosyasına ekler. |
 | `hooks/` | Handoff, kullanım limiti ve secret-guard hook'ları, test'leriyle. |
-| `local-mods/` | usage-feed ve oturum modları ve yerel marketplace'i. |
-| `scripts/install_hooks.sh` | Hook'ları ve usage-feed modunu kurar. `--check` ile yalnız karşılaştırır. |
+| `local-mods/` | usage ve oturum modları ve yerel marketplace'i. |
+| `scripts/install_hooks.sh` | Hook'ları ve usage modunu kurar. `--check` ile yalnız karşılaştırır. |
 | `scripts/hooks_settings.py` | Hook kayıtlarını `~/.claude/settings.json` dosyasına yazar. |
 | `agents/` | Subagent dosyaları: `reader`, `coder`, `reviewer`, `opus-worker`, `fable-worker`. |
 | `rules/subagent-routing.md` | Subagent yönlendirme kuralları. `~/.claude/CLAUDE.md` bu dosyayı import eder. |
@@ -80,7 +80,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/tests/` | `scripts/` altındaki Python script'lerinin test'leri. |
 | `local.example/` | `local/` klasöründeki kişiye özel dosyaların örnekleri. |
 | `scripts/subagents_settings.py` | Subagent ayarlarını `~/.claude/settings.json` dosyasına yazar. |
-| `docs/` | Hook'ların, secret-guard'ın, usage-feed modunun ve subagent düzeninin tasarım belgeleri. |
+| `docs/` | Hook'ların, secret-guard'ın, usage modunun ve subagent düzeninin tasarım belgeleri. |
 | `skills/adhd-tr` | Yanıt biçimi. `i-have-adhd` skill'inin Türkçe uyarlaması. |
 | `skills/humanizer-tr` | AI izlerinden kaçınma. `humanizer` skill'inin Türkçe uyarlaması. Wikipedia'nın "Signs of AI writing" sayfasındaki işaretleri de içerir. |
 | `skills/sade-teknik-turkce` | Türkçe cümle yapısı ve netlik. |
@@ -108,7 +108,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 - `~/.agents/skills/` klasörü varsa `sade-teknik-turkce` skill'ini oraya da bağlar. Klasör yoksa bu adımı atlar ve klasörü açmaz.
 - Terim profilini üretir.
 - `~/.claude/settings.json` dosyasına bir SessionStart hook'u ekler. Diğer hook'lara dokunmaz.
-- Handoff ve kullanım limiti hook'larını ve usage-feed modunu kurar. Ayrıntı aşağıdaki "Hook'lar ve usage-feed" bölümünde.
+- Handoff ve kullanım limiti hook'larını ve usage modunu kurar. Ayrıntı aşağıdaki "Hook'lar ve usage modu" bölümünde.
 - Subagent düzenini kurar. Ayrıntı aşağıdaki "Subagent düzeni" bölümünde.
 
 Repo'yu başka bir klasöre taşırsan `install.sh` script'ini yeniden çalıştır.
@@ -118,7 +118,7 @@ Kurulumu repo ile karşılaştırmak için `./install.sh --check` çalıştır. 
 - `~/.claude/CLAUDE.md` içindeki import satırları. `install.sh` dosyaya başka bir metin yazacaksa `--check` farkı gösterir.
 - `~/.claude/skills/` altındaki skill link'leri. `~/.agents/skills/` varsa oradaki link'leri de kontrol eder. Klasör yoksa `skipped` yazar.
 - Terim profilinin SessionStart hook'u. Repo taşındıysa eski kopyayı `outdated` olarak gösterir.
-- Hook'lar, usage-feed modu, subagent düzeni ve terim profili cache'i.
+- Hook'lar, usage modu, subagent düzeni ve terim profili cache'i.
 
 Bir fark veya cache sorunu varsa çıkış kodu 1'dir. Eksik bir `local/` dosyası çıkış kodunu değiştirmez.
 
@@ -133,13 +133,13 @@ Durumu tek ekranda görmek için `./install.sh --status` çalıştır. Bu mod da
 
 Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Çıkış kodu: bakılacak bir şey yoksa 0, varsa 1.
 
-### Hook'lar ve usage-feed
+### Hook'lar ve usage modu
 
 - Kaynak bu repo'dur. Hook'lar `hooks/`, mod `local-mods/` klasöründedir. Tasarım belgeleri `docs/` altındadır.
 - `install.sh` dosyaları `~/.claude/hooks` ve `~/.claude/local-mods` altına kopyalar. Symlink kullanmaz, çünkü açık oturumlar hook'ları sürekli çağırır.
 - Bir dosya değiştiyse script önce test'leri staging klasöründe çalıştırır. Test'ler geçerse eski dosyayı `.bak-YYYYMMDD` olarak yedekler ve yenisini koyar.
 - `~/.claude/hooks/usage-limit.conf` senin ayarındır. Dosya yoksa yazılır. Farklıysa script farkı gösterir ve dosyayı değiştirmez.
-- usage-feed için Claude Code 2.1.308 veya daha yeni bir `claude` gerekir.
+- usage modu için Claude Code 2.1.308 veya daha yeni bir `claude` gerekir.
 - Değişikliği repo'da yap. Test'ini aynı commit'e koy. `~/.claude/hooks` altındaki dosyaları elle değiştirme.
 - Kurulu dosyaları repo ile karşılaştırmak için `./install.sh --check` çalıştır. Bu mod hiçbir şeyi değiştirmez. Terim profili cache'inin durumunu da gösterir.
 - Kurulum ve `--check`, `secret-guard.py` için iki şeyi de gösterir: yerel kural dosyası (`~/.claude/hooks/secret-guard.local.json`) ve PATH'teki `claude` sürümü. Bozuk bir yerel kural veya 2.1.295'ten eski bir `claude` uyarı verir. Eski `claude`, hook çalışamadığında çağrıyı engellemez. Kurulum bu uyarıları düzeltmez.
@@ -164,7 +164,7 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 Gerekenler:
 
 - bash, python3, jq, iconv ve bu repo'ya erişim. Hook'ların tam araç listesi `docs/handoff_and_limit_hooks.md` içindeki "Ön koşullar" bölümündedir. `install.sh` bu araçları en başta kontrol eder ve eksik varsa hiçbir şeyi değiştirmeden durur.
-- usage-feed modu için Claude Code 2.1.308 veya daha yeni bir `claude`. Bulunamazsa `install.sh` yalnız modu atlar.
+- usage modu için Claude Code 2.1.308 veya daha yeni bir `claude`. Bulunamazsa `install.sh` yalnız modu atlar.
 - `~/.claude/settings.json` bir symlink olmamalı. Symlink ise `install.sh` en başta durur.
 
 1. Repo'yu clone et.
@@ -298,6 +298,6 @@ Diğer seçenekler:
 3. `settings.json` dosyasını `~/.claude/` altına geri kopyala.
 4. `claude-skill-*` link'lerini `~/.claude/skills/` altına geri taşı.
 
-Hook'ların eski hâlleri `~/.claude/hooks/` altında `.bak-YYYYMMDD` uzantısıyla durur. usage-feed'in eski hâli `~/.claude/backup-usage-feed-<tarih>/` altındadır. Hook'ları ve modu tamamen kaldırmak için `docs/` altındaki belgelerin "Kaldırma" bölümlerine bak.
+Hook'ların eski hâlleri `~/.claude/hooks/` altında `.bak-YYYYMMDD` uzantısıyla durur. usage modunun eski hâli `~/.claude/backup-local-mods-<tarih>/` altındadır. Hook'ları ve modu tamamen kaldırmak için `docs/` altındaki belgelerin "Kaldırma" bölümlerine bak.
 
 Subagent düzeninin eski agent dosyaları ve eski `settings.json` dosyası `~/.claude/backup-subagent-<tarih>/` altındadır. Düzeni tamamen kaldırmak için `docs/subagent_setup.md` içindeki "Kaldırma prompt'u" bölümüne bak. O prompt `~/.claude/CLAUDE.md` içindeki import satırını kaldırmaz. `install.sh` bu satırı her çalıştığında yeniden yazar.

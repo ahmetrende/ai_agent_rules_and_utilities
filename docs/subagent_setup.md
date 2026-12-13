@@ -11,7 +11,7 @@ SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu
 Amaç: Fable ve Opus limitlerinin gereksiz subagent çağrılarıyla tükenmesini azaltmak. Görev kalitesi ve iş akışı korunur.
 
 Kurulum sırası:
-1. Hook'lar (Grup A ve Grup B) ve `usage-feed` modu: bu repo'da. Kurulum için repo klasöründe `./install.sh` çalıştır. Belgeleri repo'da `docs/` altında.
+1. Hook'lar (Grup A ve Grup B) ve `usage` modu: bu repo'da. Kurulum için repo klasöründe `./install.sh` çalıştır. Belgeleri repo'da `docs/` altında.
 2. `subagent_setup.md` (bu belge). Hook'lardan ve moddan bağımsızdır.
 
 ## İçindekiler

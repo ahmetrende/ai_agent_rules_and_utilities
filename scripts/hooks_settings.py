@@ -41,7 +41,8 @@ like 1.10 or 1e3 in another key never counts as a change.
 Exit codes: 0 = merged, 2 = the input is not usable (nothing is written).
 
 --compare-plugins compares two settings files as parsed JSON. It ignores
-enabledPlugins."usage-feed@local-mods", enabledPlugins."oturum@local-mods" and
+enabledPlugins."usage@local-mods", enabledPlugins."oturum@local-mods",
+enabledPlugins."usage-feed@local-mods" (the old name of usage) and
 extraKnownMarketplaces."local-mods", the keys that the claude plugin commands own. A missing file counts as an
 empty settings file. Exit codes: 0 = same, 1 = different, 2 = not usable.
 """
@@ -88,7 +89,8 @@ class InputError(Exception):
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_@%+=:,./-]+$")
 
 # The mods of local-mods. The claude plugin commands own their enabledPlugins keys.
-PLUGIN_IDS = ("usage-feed@local-mods", "oturum@local-mods")
+# usage-feed is the old name of usage: the installer uninstalls it (2026-12-14).
+PLUGIN_IDS = ("usage@local-mods", "oturum@local-mods", "usage-feed@local-mods")
 MARKETPLACE = "local-mods"
 
 

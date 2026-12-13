@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Claude Code hooks and the usage-feed mod of this repo.
+# Install the Claude Code hooks and the local mods (usage, oturum) of this repo.
 #
 # Usage:
 #   install_hooks.sh           Install or update. Safe to run more than once.
@@ -13,12 +13,12 @@
 # Target: $CLAUDE_CONFIG_DIR when it is set and not empty, else ~/.claude.
 #   <config>/hooks/       four hook scripts, secret-guard.py and its Codex adapter,
 #                         usage-limit.conf and the three test suites
-#   <config>/local-mods/  the local marketplace with the usage-feed mod
+#   <config>/local-mods/  the local marketplace with the usage and oturum mods
 #   <config>/settings.json  ten hook registrations (merged, never replaced)
 #
 # Install steps:
 #   preflight   Check the tools, the claude CLI and the stop conditions.
-#               Without a claude CLI 2.1.308 or newer, only the usage-feed step
+#               Without a claude CLI 2.1.308 or newer, only the local-mods step
 #               is skipped. The rest is installed.
 #               It also shows the secret-guard local rule file and the version of
 #               the claude on PATH (warnings only; --check shows them too).
@@ -29,11 +29,13 @@
 #   conf        Write usage-limit.conf when it is missing. An existing file is a
 #               user setting: the script shows the difference and keeps the file.
 #   settings    Merge the registrations into settings.json (scripts/hooks_settings.py).
-#   usage-feed  Copy the mod files. When a file differs: stage, run
+#   local-mods  Copy the mod files. When a file differs: stage, run
 #               "claude plugin validate" and "claude plugin test", then move the
-#               files in place. Register the marketplace and the plugin when they
-#               are missing. Set mode 700 on <config>/usage-feed (the readings of
-#               the mod) and mode 600 on its files.
+#               files in place. Register the marketplace and the plugins when they
+#               are missing. A mod under its old name (OLD_MOD_PLUGINS) is
+#               uninstalled and its folder goes to the backup directory.
+#               Set mode 700 on <config>/usage-feed (the readings of the usage
+#               mod) and mode 600 on its files.
 #
 # The files are copied, not linked. The repo path is never written to settings.json.
 # When nothing differs, the script changes nothing and runs no tests.
@@ -55,13 +57,17 @@ SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 # Group A files, group B files, the shared test shims, then the secret guard (group C).
 HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py"
 CONF_FILE="usage-limit.conf"
-MOD_FILES=".claude-plugin/marketplace.json usage-feed/.claude-plugin/plugin.json usage-feed/hooks/hooks.json usage-feed/hooks/register.ts usage-feed/hooks/register.test.ts usage-feed/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
+MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
 
 MARKETPLACE="local-mods"
-PLUGIN_ID="usage-feed@local-mods"
-PLUGIN_NAME="usage-feed"
+PLUGIN_ID="usage@local-mods"
+PLUGIN_NAME="usage"
 # The mods of the local-mods marketplace. Each is validated, tested and registered.
-MOD_PLUGINS="usage-feed oturum"
+MOD_PLUGINS="usage oturum"
+# Old names of these mods. The installer uninstalls such a plugin and moves its folder to
+# the backup directory. usage-feed became usage on 2026-12-14: the app writes the plugin
+# name in front of the mod's status line. Its readings stay in <config>/usage-feed.
+OLD_MOD_PLUGINS="usage-feed"
 MIN_CLAUDE_VERSION="2.1.308"
 # secret-guard.py is registered with "onFailure": "block". Claude Code reads that field
 # from 2.1.295 on (https://code.claude.com/docs/en/hooks, command hook fields). An older
@@ -74,14 +80,14 @@ EXPECT_A_FALLBACK=546  # tests/run-tests.sh, fallback PATH (no git, no python3: 
 EXPECT_B=432           # tests/run-ul-tests.sh, normal PATH
 EXPECT_B_FALLBACK=423  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
-EXPECT_MOD=34          # claude plugin test, usage-feed
+EXPECT_MOD=34          # claude plugin test, usage
 EXPECT_MOD_OTURUM=88   # claude plugin test, oturum
-EXPECT_SESSIONS_PY=91  # python3 -m unittest, local-mods/oturum/bin
+EXPECT_SESSIONS_PY=92  # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
 # "." is the directory itself. Their mode is 755. hooks/state is 700.
 HOOK_DIRS=". tests tests/shims"
-MOD_DIRS=". .claude-plugin usage-feed usage-feed/.claude-plugin usage-feed/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types"
+MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types"
 
 # The claude plugin commands run with this setting, so "claude plugin install"
 # does not start the SessionEnd hook that the installer has just registered.
@@ -349,7 +355,8 @@ resolve_config() {
   HOOKS_DIR="${CONFIG_DIR}/hooks"
   MODS_DIR="${CONFIG_DIR}/local-mods"
   SETTINGS="${CONFIG_DIR}/settings.json"
-  # The usage-feed mod writes its readings here (register.ts, place()).
+  # The usage mod writes its readings here (register.ts, place()). The folder kept its
+  # old name when the mod was renamed: the hooks and the oturum mod read it.
   FEED_DIR="${CONFIG_DIR}/usage-feed"
 }
 
@@ -568,7 +575,7 @@ preflight_claude() {
       say "claude CLIs found (all older than ${MIN_CLAUDE_VERSION}):"
       printf '%s' "${CLAUDE_SEEN}"
     fi
-    say "WARNING: no claude CLI ${MIN_CLAUDE_VERSION} or newer was found. The usage-feed step is skipped."
+    say "WARNING: no claude CLI ${MIN_CLAUDE_VERSION} or newer was found. The local-mods step is skipped."
     say "         Hooks, usage-limit.conf and the registrations are still installed."
     say "         Install or update Claude Code (https://code.claude.com/docs/en/setup), or set CLAUDE_BIN, and run the installer again."
     say ""
@@ -603,7 +610,7 @@ EOF
   local live_market="${MODS_DIR}/.claude-plugin/marketplace.json"
   if [[ -f "${live_market}" ]] && ! cmp -s "${REPO_DIR}/local-mods/.claude-plugin/marketplace.json" "${live_market}"; then
     local others
-    others="$(jq -r --arg mine " ${MOD_PLUGINS} " '[.plugins[]?.name | select(. as $n | ($mine | contains(" " + $n + " ")) | not)] | join(", ")' "${live_market}" 2>/dev/null || echo "?")"
+    others="$(jq -r --arg mine " ${MOD_PLUGINS} ${OLD_MOD_PLUGINS} " '[.plugins[]?.name | select(. as $n | ($mine | contains(" " + $n + " ")) | not)] | join(", ")' "${live_market}" 2>/dev/null || echo "?")"
     if [[ -n "${others}" ]]; then
       die "${live_market} lists other plugins (${others}). The installer does not replace it. Merge the file by hand."
     fi
@@ -615,7 +622,7 @@ EOF
 # The test count that "claude plugin test" must report for one mod.
 mod_expect() {
   case "$1" in
-    usage-feed) echo "${EXPECT_MOD}" ;;
+    usage) echo "${EXPECT_MOD}" ;;
     oturum) echo "${EXPECT_MOD_OTURUM}" ;;
     *) echo "-1" ;;
   esac
@@ -858,7 +865,7 @@ check_dir_modes() {
   done
 }
 
-# The readings of the usage-feed mod: only the user may read them. The engine
+# The readings of the usage mod (<config>/usage-feed): only the user may read them. The engine
 # writes a new file with mode 600 (seen with claude 2.1.330 and 2.1.331), but a
 # file keeps its mode when the mod writes it again, and the engine makes the
 # directory with the umask (775 with umask 002). So the installer sets the modes.
@@ -1235,7 +1242,7 @@ install_settings() {
   done
 }
 
-# ---------------------------------------------------------------- usage-feed
+# ---------------------------------------------------------------- local-mods
 
 # Copy the registration files to the backup directory before the first change.
 backup_registration() {
@@ -1273,7 +1280,7 @@ install_mod_files() {
   fi
 
   # Stage on the same file system, check the staged mod, then rename into place.
-  MOD_STAGING="${CONFIG_DIR}/.staging-usage-feed-${STAMP}"
+  MOD_STAGING="${CONFIG_DIR}/.staging-local-mods-${STAMP}"
   if [[ -e "${MOD_STAGING}" ]]; then
     die "the staging directory ${MOD_STAGING} exists already. Run the installer again in a moment."
   fi
@@ -1368,7 +1375,7 @@ install_mod_files() {
     fi
   done
   case "${MOD_STAGING}" in
-    "${CONFIG_DIR}"/.staging-usage-feed-*) rm -rf "${MOD_STAGING}" ;;
+    "${CONFIG_DIR}"/.staging-local-mods-*) rm -rf "${MOD_STAGING}" ;;
     *) die "unexpected staging path: ${MOD_STAGING}" ;;
   esac
 }
@@ -1384,6 +1391,36 @@ remove_own_session_end() {
     say "  NOTE: the SessionEnd hook ran once for the installer's own directory. Its state entry was removed."
     say "        One \"session-end\" line for ${WORK_REAL}/cwd stays in ${HOOKS_DIR}/context-pressure.log."
   fi
+}
+
+# A mod under its old name (OLD_MOD_PLUGINS): uninstall the plugin of this marketplace and
+# move its folder to the backup directory. Runs after the new files are in place, so a failed
+# test leaves the old mod as it was. Sets OLD_REMOVED to 1 when the plugin lists changed.
+remove_old_mods() {
+  local old
+  OLD_REMOVED=0
+  for old in ${OLD_MOD_PLUGINS}; do
+    use_plugin "${old}"
+    read_plugin_state
+    if [[ "${PLUGIN_STATE}" != "missing" ]]; then
+      backup_registration
+      run_claude_change plugin uninstall "${PLUGIN_ID}" --scope user || die "\"claude plugin uninstall ${PLUGIN_ID}\" failed."
+      remove_own_session_end
+      say "  uninstalled plugin ${PLUGIN_ID} (old name)"
+      changed "plugin ${PLUGIN_ID}: uninstalled (old name)"
+      OLD_REMOVED=1
+    fi
+    if [[ -e "${MODS_DIR}/${old}" || -L "${MODS_DIR}/${old}" ]]; then
+      if [[ ! -d "${MOD_BACKUP}" ]]; then mkdir -m 700 "${MOD_BACKUP}"; fi
+      mkdir -p "${MOD_BACKUP}/local-mods"
+      if [[ -e "${MOD_BACKUP}/local-mods/${old}" || -L "${MOD_BACKUP}/local-mods/${old}" ]]; then
+        die "the backup ${MOD_BACKUP}/local-mods/${old} exists already."
+      fi
+      mv "${MODS_DIR}/${old}" "${MOD_BACKUP}/local-mods/${old}" || die "could not move ${MODS_DIR}/${old} to ${MOD_BACKUP}/local-mods/."
+      say "  moved       local-mods/${old} (old name) -> ${MOD_BACKUP}/local-mods/${old}"
+      changed "local-mods/${old}: moved to the backup (old name)"
+    fi
+  done
 }
 
 register_mod() {
@@ -1410,6 +1447,9 @@ register_mod() {
   else
     say "  unchanged   marketplace ${MARKETPLACE}"
   fi
+
+  remove_old_mods
+  if [[ "${OLD_REMOVED}" -eq 1 ]]; then did=1; fi
 
   local plugin
   for plugin in ${MOD_PLUGINS}; do
@@ -1462,17 +1502,17 @@ register_mod() {
   done
 }
 
-install_usage_feed() {
-  STEP="usage-feed"
+install_local_mods() {
+  STEP="local-mods"
   local before="${CHANGES}"
   if [[ -z "${CLAUDE_BIN_USED}" ]]; then
     # The claude CLI validates, tests and registers the mod. Without it, do nothing here.
     say "local mods (${MOD_PLUGINS}): skipped (no claude >= ${MIN_CLAUDE_VERSION})"
     say ""
-    note "usage-feed: skipped (no claude >= ${MIN_CLAUDE_VERSION})"
+    note "local mods: skipped (no claude >= ${MIN_CLAUDE_VERSION})"
     return 0
   fi
-  MOD_BACKUP="${CONFIG_DIR}/backup-usage-feed-${STAMP}"
+  MOD_BACKUP="${CONFIG_DIR}/backup-local-mods-${STAMP}"
   REG_BACKED_UP=0
   say "local mods (${MOD_PLUGINS}): ${MODS_DIR}"
   if [[ -e "${MOD_BACKUP}" ]]; then
@@ -1483,7 +1523,7 @@ install_usage_feed() {
   register_mod
   if [[ "${CHANGES}" -ne "${before}" ]]; then
     say "  Open sessions load the mod after /reload-plugins or a restart."
-    note "usage-feed: open sessions load the mod after /reload-plugins or a restart"
+    note "local mods: open sessions load the mods after /reload-plugins or a restart"
   fi
   # After the note above: a mode change of the readings needs no reload.
   fix_feed_modes
@@ -1619,7 +1659,9 @@ check_mode() {
   for file in ${MOD_FILES}; do
     if [[ -e "${MODS_DIR}/${file}" || -L "${MODS_DIR}/${file}" ]]; then mod_present=1; fi
   done
-  if [[ -e "${MODS_DIR}/usage-feed" || -L "${MODS_DIR}/usage-feed" ]]; then mod_present=1; fi
+  for file in ${MOD_PLUGINS} ${OLD_MOD_PLUGINS}; do
+    if [[ -e "${MODS_DIR}/${file}" || -L "${MODS_DIR}/${file}" ]]; then mod_present=1; fi
+  done
   if [[ -n "${CLAUDE_BIN:-}" ]] && [[ ! -f "${CLAUDE_BIN}" || ! -x "${CLAUDE_BIN}" ]]; then
     say "local mods (${MOD_PLUGINS}): ${MODS_DIR}"
     say "  STOP      CLAUDE_BIN is set, but it is not an executable file: ${CLAUDE_BIN} (the installer stops)"
@@ -1665,6 +1707,22 @@ check_mode() {
         reg_ok=0
       fi
     done
+    local old
+    for old in ${OLD_MOD_PLUGINS}; do
+      use_plugin "${old}"
+      if [[ -e "${MODS_DIR}/${old}" || -L "${MODS_DIR}/${old}" ]]; then
+        say "  old name  local-mods/${old}/ (the installer moves it to the backup directory)"
+        reg_ok=0
+      fi
+      if [[ -f "${SETTINGS}" ]] && jq -e --arg id "${PLUGIN_ID}" '.enabledPlugins | has($id)' "${SETTINGS}" >/dev/null 2>&1; then
+        say "  old name  settings.json: enabledPlugins.\"${PLUGIN_ID}\" (the installer uninstalls it)"
+        reg_ok=0
+      fi
+      if [[ -f "${CONFIG_DIR}/plugins/installed_plugins.json" ]] && jq -e --arg id "${PLUGIN_ID}" '.plugins | has($id)' "${CONFIG_DIR}/plugins/installed_plugins.json" >/dev/null 2>&1; then
+        say "  old name  plugins/installed_plugins.json: ${PLUGIN_ID} (the installer uninstalls it)"
+        reg_ok=0
+      fi
+    done
     if [[ "${reg_ok}" -eq 0 ]]; then out_of_sync; fi
     say "  NOTE      The registration is read from files. The installer confirms it with \"claude plugin list\"."
     if [[ "${usable}" == "no" ]]; then
@@ -1689,12 +1747,12 @@ EOF
 $(find "${MODS_DIR}/${mod_name}" \( -type f -o -type l \) 2>/dev/null | sort || true)
 EOF
   done
-  for leftover in "${CONFIG_DIR}"/.staging-usage-feed-*; do
+  for leftover in "${CONFIG_DIR}"/.staging-local-mods-* "${CONFIG_DIR}"/.staging-usage-feed-*; do
     if [[ -e "${leftover}" ]]; then
       say "  NOTE      a leftover staging directory: ${leftover}"
     fi
   done
-  for leftover in "${CONFIG_DIR}"/backup-usage-feed-*; do
+  for leftover in "${CONFIG_DIR}"/backup-local-mods-* "${CONFIG_DIR}"/backup-usage-feed-*; do
     if [[ -d "${leftover}" && -z "$(ls -A "${leftover}" 2>/dev/null || true)" ]]; then
       say "  NOTE      an empty backup directory: ${leftover}"
     fi
@@ -1745,16 +1803,16 @@ main() {
   install_hooks
   install_conf
   install_settings
-  install_usage_feed
+  install_local_mods
 
   STEP="summary"
   say "Summary"
   if [[ -n "${SUMMARY}" ]]; then printf '%s' "${SUMMARY}"; fi
   if [[ "${CHANGES}" -eq 0 ]]; then
     if [[ -z "${CLAUDE_BIN_USED}" ]]; then
-      say "  Nothing changed. The installed hooks are the same as the repo. The usage-feed mod was not checked."
+      say "  Nothing changed. The installed hooks are the same as the repo. The local mods were not checked."
     else
-      say "  Nothing changed. The installed hooks and the usage-feed mod are the same as the repo."
+      say "  Nothing changed. The installed hooks and the local mods are the same as the repo."
     fi
   else
     say "  Changes: ${CHANGES}. Running sessions use changed hooks at their next tool batch."
