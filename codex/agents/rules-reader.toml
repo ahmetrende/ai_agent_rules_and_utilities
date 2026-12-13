@@ -2,7 +2,6 @@
 name = "rules-reader"
 description = "Read code, logs, metrics, and configuration. Report sources and findings."
 model_reasoning_effort = "low"
-sandbox_mode = "read-only"
 developer_instructions = """
 Use read-only operations. Keep secret values out of the report.
 Report the relevant paths, lines, and limits of the evidence.

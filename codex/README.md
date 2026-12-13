@@ -58,7 +58,7 @@ Kullanım eşiği, ortak [usage-limit.conf](../hooks/usage-limit.conf) dosyasın
 
 Hook eşik dosyasını önce `~/.claude/hooks/usage-limit.conf` yolundan okur. Dosya yoksa `codex/install.py` tarafından yazılan kopyayı kullanır. Repo'daki `hooks/usage-limit.conf` değişirse `codex/install.py` dosyasını yeniden çalıştır.
 
-`rules-reader`, `rules-coder` ve `rules-reviewer` Codex'in özel agent rolleridir. Kullanılabilir modeli devralırlar. Okuma ve review rollerinin çalışma sınırları rol talimatında açıklanır.
+`rules-reader`, `rules-coder` ve `rules-reviewer` Codex'in özel agent rolleridir. Kullanılabilir modeli devralırlar. Okuma ve review rollerinin çalışma sınırları rol talimatında açıklanır. Codex, rol dosyasında `sandbox_mode` ayarını desteklemez: rol üst oturumun sandbox'ını kullanır. Bu yüzden okuma ve review rollerinin salt okunurluğu yalnız talimata dayanır. Claude Code'daki reader ve reviewer'da ise Bash yoktur.
 
 ## Test
 
