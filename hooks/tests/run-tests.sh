@@ -408,7 +408,7 @@ new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$BULK_PROMPT")"
 t_has "bulk: request header below the threshold" "$(msg_of)" "Bulk handoff request"
 t_has "bulk: handoff path" "$(msg_of)" "$P/.claude/${PNAME}-handoff-${SID}.md"
 t_has "bulk: detail note path" "$(msg_of)" "$P/.claude/${PNAME}-handoff-${SID}.detay.md"
-t_has "bulk: a current handoff is touched, not rewritten" "$(msg_of)" "run 'touch -c' with Bash on $P/.claude/${PNAME}-handoff-${SID}.md and $P/.claude/${PNAME}-handoff-${SID}.detay.md"
+t_no "bulk: no current-note marker and no notes: no touch" "$(msg_of)" "touch -c"
 t_true "bulk: pending marker exists" test -f "$(marker_path)"
 t_true "bulk: bulk flag exists" test -f "$S/$SID.bulk"
 t_true "bulk: turn file exists" test -f "$S/$SID.turn"
@@ -419,6 +419,29 @@ t_eq "bulk: CLEAR line without a handoff is sent back" "$(dec_of)" "block"
 run context-pressure.sh "$(cp_prompt_json "yeni istem")"
 t_false "bulk: new turn without the marker removes the pending marker" test -e "$(marker_path)"
 t_false "bulk: new turn without the marker removes the bulk flag" test -e "$S/$SID.bulk"
+
+# A touch in place of a new write (2026-12-14): only with [oturum:not-guncel] in the message
+# and both notes on disk.
+# The marker names the session id of the transcript the pane saw (Fable review 2026-12-14).
+note_prompt() { printf 'Toplu devir isteği [oturum:toplu-devir]: Panel bu oturumun notlarını güncel görüyor [oturum:not-guncel %s].' "${1:-$SID}"; }
+new_env; mk_tr 50000; HF=$(mk_handoff "$SID" 300); DT="${HF%.md}.detay.md"; printf 'x\n' > "$DT"
+run context-pressure.sh "$(cp_prompt_json "$(note_prompt)")"
+t_has "bulk touch: marker and both notes: touch" "$(msg_of)" "run 'touch -c' with Bash on $HF and $DT (the pane sees the request done from the file time)"
+t_no "bulk touch: outside a worktree: no draft words" "$(msg_of)" "never the draft paths"
+run context-pressure.sh "$(cp_prompt_json "$(note_prompt bbbbbbbb-0000-4000-8000-000000000000)")"
+t_no "bulk touch: marker of another session: no touch" "$(msg_of)" "touch -c"
+t_has "bulk touch: marker of another session: write both notes" "$(msg_of)" "that does not apply here"
+new_env; mk_tr 50000; HF=$(mk_handoff "$SID" 300)
+run context-pressure.sh "$(cp_prompt_json "$(note_prompt)")"
+t_no "bulk touch: no detail note: no touch" "$(msg_of)" "touch -c"
+t_has "bulk touch: no detail note: write both notes" "$(msg_of)" "that does not apply here"
+new_env; mk_tr 50000
+run context-pressure.sh "$(cp_prompt_json "$(note_prompt)")"
+t_no "bulk touch: no handoff: no touch" "$(msg_of)" "touch -c"
+new_env; mk_tr 50000; HF=$(mk_handoff "$SID" 300); printf 'x\n' > "${HF%.md}.detay.md"
+run context-pressure.sh "$(cp_prompt_json "$BULK_PROMPT")"
+t_no "bulk touch: both notes but no marker: no touch" "$(msg_of)" "touch -c"
+t_no "bulk touch: no marker: no sentence about it" "$(msg_of)" "that does not apply here"
 
 new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "sıradan istem")"
 t_eq "bulk: no marker below the threshold: silent" "$OUT" ""
@@ -1338,6 +1361,20 @@ t_true "older draft: kept" test -f "$WD/${PNAME}-handoff-${SID}.md"
 t_no "older draft: target unchanged" "$(cat "$HF")" "DRAFT-CONTENT"
 t_has "older draft: logged" "$(cat "$LOGF")" "draft older than $HF, not copied"
 t_eq "older draft: logged once" "$(grep -c 'draft older than' "$LOGF")" "1"
+
+# A bulk request in a worktree: the touch goes to the files in <proj>/.claude/, never to the
+# drafts (a touched draft would be newer than its target and be copied over it).
+new_env; mk_tr 50000; HF=$(mk_handoff "$SID" 300); DT="${HF%.md}.detay.md"; printf 'x\n' > "$DT"
+run context-pressure.sh "$(jq -n -c --arg t "$TR" --arg s "$SID" --arg c "$P/.claude/worktrees/wt1/sub" \
+    --arg p "Toplu devir isteği [oturum:toplu-devir] [oturum:not-guncel $SID]" \
+    '{hook_event_name:"UserPromptSubmit", session_id:$s, transcript_path:$t, cwd:$c, prompt:$p}')" CLAUDE_PROJECT_DIR="$P"
+t_has "worktree bulk touch: the real paths, never the drafts" "$(msg_of)" "run 'touch -c' with Bash on $HF and $DT (touch these paths in $P/.claude/, never the draft paths in $P/.claude/worktrees/wt1/.claude)"
+# A draft of the session that is not copied yet: a touched target would look newer than it.
+mkdir -p "$P/.claude/worktrees/wt1/.claude" && printf 'draft\n' > "$P/.claude/worktrees/wt1/.claude/${HF##*/}"
+run context-pressure.sh "$(jq -n -c --arg t "$TR" --arg s "$SID" --arg c "$P/.claude/worktrees/wt1/sub" \
+    --arg p "Toplu devir isteği [oturum:toplu-devir] [oturum:not-guncel $SID]" \
+    '{hook_event_name:"UserPromptSubmit", session_id:$s, transcript_path:$t, cwd:$c, prompt:$p}')" CLAUDE_PROJECT_DIR="$P"
+t_no "worktree bulk touch: a draft not copied yet: no touch" "$(msg_of)" "touch -c"
 
 # Stop in a worktree without a draft: the reason carries the draft text.
 new_env; mk_tr 350000; wt_run UserPromptSubmit; turn_at 60

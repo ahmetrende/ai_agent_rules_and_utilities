@@ -169,16 +169,38 @@ const world = (
   on('mcp.call', (_, e) => (mcpCalls.push(e), (archive as (e: unknown) => unknown)(e) as never))
   const copied: { text: string; surface?: string }[] = []
   const toasts: string[] = []
-  on('ui.copy', (_, e) => (copied.push({ text: e.text, surface: e.surface }), { value: { isCopied: true } }))
+  // What ui.copy answers; a test sets isCopied to false for a copy that does not take.
+  const copyResult: { isCopied: boolean; reason?: string } = { isCopied: true }
+  on('ui.copy', (_, e) => {
+    if (!copyResult.isCopied) return { value: { isCopied: false, reason: copyResult.reason } }
+    copied.push({ text: e.text, surface: e.surface })
+    return { value: { isCopied: true } }
+  })
   on('ui.toast', (_, e) => (toasts.push(e.text), { value: undefined }))
+  // A run whose index (0 = first run) has a gate answers when the gate opens.
+  const gates = new Map<number, Promise<void>>()
   on('process.run', (_, e) => {
     runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
     const make = outputs[Math.min(runs.length - 1, outputs.length - 1)]!
-    return {
-      value: { ...make(), isStdoutTruncated: false, isStderrTruncated: false },
-    }
+    const result = { value: { ...make(), isStdoutTruncated: false, isStderrTruncated: false } }
+    const gate = gates.get(runs.length - 1)
+    return gate ? gate.then(() => result) : result
   })
-  return { registered, opened, runs, copied, toasts, clock, mcpCalls }
+  return { registered, opened, runs, copied, toasts, clock, mcpCalls, copyResult, gates }
+}
+
+// A promise and the function that resolves it: a gate for a handler that should wait.
+const gateOf = (): { gate: Promise<void>; open: () => void } => {
+  let open = () => {}
+  const gate = new Promise<void>(resolve => {
+    open = resolve
+  })
+  return { gate, open }
+}
+
+// Waits (real time, at most about 1 s) until cond is true.
+const until = async (cond: () => boolean) => {
+  for (let i = 0; i < 200 && !cond(); i++) await new Promise(resolve => setTimeout(resolve, 5))
 }
 
 const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(output), stderr: '' })
@@ -604,11 +626,15 @@ const AGENTS = {
   ],
 }
 
+type Delivery = { isDelivered: true } | { isDelivered: false; reason: string }
+
 // The bulk world: the base world, ListAgents answered by `agents`, and sends answered per target.
 const bulkWorld = (
   on: On,
   agents: unknown,
-  deliver: (to: string) => { isDelivered: true } | { isDelivered: false; reason: string } = () => ({ isDelivered: true }),
+  deliver: (
+    to: string,
+  ) => Delivery | Promise<Delivery> = () => ({ isDelivered: true }),
   output: unknown = OUTPUT,
   archive: () => unknown = NO_ARCHIVE,
 ) => {
@@ -1045,9 +1071,17 @@ test('the count is of picked rows: a pick whose row is gone does not count', asy
   await ui.press({ key: 'refresh' })
   await ui.redraw()
   expect(await ui.find({ type: 'Button', text: 'Seçilenlerin bilgilerini kopyala (0)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "1 seçili oturum listede yok. Yenile'ye bas veya seçimi temizle." })).toBeDefined()
+  // The copy reads the notes again before it says that the pick is gone.
+  const runs = w.runs.length
+  await w.clock.advance(16_000)
   await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(runs + 1)
   expect(w.copied).toHaveLength(0)
-  expect(w.toasts.at(-1)).toBe('Önce oturum seç')
+  expect(w.toasts.at(-1)).toBe('Seçilen oturumlar listede yok (1). Kopyalanmadı.')
+  await ui.press({ key: 'send' })
+  expect(w.sends).toHaveLength(0)
+  expect(w.toasts.at(-1)).toBe("Seçilen oturumlar listede yok (1). Yenile'ye bas.")
   await ui.unmount()
 })
 
@@ -1085,8 +1119,9 @@ test('after a send the pane reads the notes every 20 s and says when all are wri
   await ui.press({ key: 'pick:Kurallar [r1]' })
   await ui.press({ key: 'send' })
   await ui.redraw()
-  expect(w.sends[0]!.text).toContain("'touch -c'")
-  expect(w.sends[0]!.text).toContain("'zaten güncel'")
+  // 30 min of work after the note: the session may not only touch it.
+  expect(w.sends[0]!.text).not.toContain('[oturum:not-guncel]')
+  expect(w.sends[0]!.text).not.toContain("'touch -c'")
   expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · not bekleniyor$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
   // A copy now says which note is not in yet.
@@ -1209,7 +1244,9 @@ test('the send button sends to "Name [ref]" with the marker and the name', async
   expect(w.sends[0]!.text).toContain('Kart akışı-handoff-')
   expect(w.sends[0]!.text).toContain('# Kart akışı — devir notu')
   expect(w.toasts.at(-1)).toBe('2 oturuma gönderildi')
-  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi \d{2}:\d{2} TR · not bekleniyor$/ })).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi \d{2}:\d{2} TR · not bekleniyor$/ })).toHaveLength(1)
+  // The peer without a transcript: the pane cannot see its note.
+  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi \d{2}:\d{2} TR · not izlenemiyor$/ })).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -2163,5 +2200,359 @@ test('an offline session in the Desktop list gets a box, and the send reaches it
   expect(JSON.stringify(sendCalls[0])).toContain('local_z')
   expect(w.sends).toHaveLength(0)
   expect(w.toasts).toContain('1 oturuma gönderildi')
+  await ui.unmount()
+})
+
+// Fable review of ec0b754 (2026-12-14): picks, sends and reads.
+
+test('a press while a request goes out sends nothing, and the request shows from its start', async ($, on) => {
+  const { gate, open } = gateOf()
+  const out = outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  const w = bulkWorld(
+    on,
+    peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }),
+    to => (to.startsWith('B') ? gate.then(() => ({ isDelivered: true as const })) : { isDelivered: true }),
+    out,
+  )
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await ui.press({ key: 'pick:B işi [b]' })
+  const first = ui.press({ key: 'send' })
+  await until(() => w.sends.length === 2)
+  expect(w.sends).toHaveLength(2)
+
+  await ui.press({ key: 'send' })
+  expect(w.toasts.at(-1)).toBe('Gönderim sürüyor, bitmesini bekle')
+  // The first item is in the request already.
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: 'Devir notu yazdırma sürüyor: 0/1 yazıldı. Gönderim sürüyor.' })).toBeDefined()
+
+  open()
+  await first
+  expect(w.sends).toHaveLength(2)
+  expect(w.toasts.at(-1)).toBe('2 oturuma gönderildi')
+  await ui.unmount()
+})
+
+test('a new request while a read of the old one runs gives one chain of reads and one toast', async ($, on) => {
+  const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const after = outputWith([sessionOf('k1', 'Kurallar', NOW / 1000 + 200, NOW / 1000 + 100)])
+  // The read of the old request sees the note too: without a stop it would say "bitti" as well.
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, after, after])
+  const { gate, open } = gateOf()
+  // The first read after the first request (run 2) waits.
+  w.gates.set(1, gate)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20_000)
+  expect(w.runs.length).toBe(2)
+
+  // A second request while that read runs.
+  await ui.press({ key: 'send' })
+  expect(w.sends).toHaveLength(2)
+  open()
+  await until(() => false)
+  // The old read stops: no toast from it, and no read of its own follows.
+  expect(w.toasts.filter(t => t.startsWith('Devir notu yazdırma bitti'))).toHaveLength(0)
+
+  await w.clock.advance(20_000)
+  expect(w.runs.length).toBe(3)
+  expect(w.toasts.filter(t => t.startsWith('Devir notu yazdırma bitti'))).toEqual(['Devir notu yazdırma bitti (1/1)'])
+  await w.clock.advance(120_000)
+  expect(w.runs.length).toBe(3)
+  expect(w.toasts.filter(t => t.startsWith('Devir notu yazdırma bitti'))).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('an unpicked row stays unpicked when its peer comes back after a read without it', async ($, on) => {
+  const ag: Agents = { listing: '', sections: [peerSection('Kurallar', 'r1')] }
+  const w = bulkWorld(on, ag, undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+
+  ag.sections = []
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'pick:sess:mac:k1' }))?.text).toBe('☑ 1. Kurallar')
+  await ui.press({ key: 'pick:sess:mac:k1' })
+
+  ag.sections = [peerSection('Kurallar', 'r1')]
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 1. Kurallar')
+  await ui.press({ key: 'send' })
+  expect(w.sends).toHaveLength(0)
+  expect(w.toasts.at(-1)).toBe('Önce oturum seç')
+  await ui.unmount()
+})
+
+test('two peers of one name that swap their sessions leave the pick on its transcript', async ($, on) => {
+  const ag: Agents = {
+    listing: '',
+    sections: [{ kind: 'peers', total: 2, rows: [{ name: 'Kurallar', ref: 'r1', status: 'idle' }, { name: 'Kurallar', ref: 'r2', status: 'idle' }] }],
+  }
+  const out = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN), sessionOf('k2', 'Kurallar', ACTIVE - 3600, WRITTEN)])
+  const w = bulkWorld(on, ag, undefined, out)
+  const ui = await openBulk($, on)
+  // r1 takes the newest session (k1).
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 1. Kurallar')
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+
+  // The next read lists r2 first: r2 takes k1 and r1 takes k2.
+  ag.sections = [{ kind: 'peers', total: 2, rows: [{ name: 'Kurallar', ref: 'r2', status: 'idle' }, { name: 'Kurallar', ref: 'r1', status: 'idle' }] }]
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r2]' }))?.text).toBe('☑ 1. Kurallar')
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 2. Kurallar')
+  expect(await ui.find({ type: 'Button', text: 'Seçilenlerin bilgilerini kopyala (1)' })).toBeDefined()
+  await ui.press({ key: 'send' })
+  expect(w.sends.map(s => s.to)).toEqual(['Kurallar [r2]'])
+  await ui.unmount()
+})
+
+test('a copy that does not take: a press within 1 min copies at once, with no new read', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await w.clock.advance(16_000)
+  w.copyResult.isCopied = false
+  w.copyResult.reason = 'no focus'
+
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  expect(w.copied).toHaveLength(0)
+  expect(w.toasts.slice(-2)).toEqual([
+    'Seçilenlerin bilgileri kopyalanamadı (no focus)',
+    'Notlar okundu. Kopyalamak için 1 dk içinde düğmeye tekrar bas.',
+  ])
+
+  w.copyResult.isCopied = true
+  await w.clock.advance(30_000)
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  expect(w.copied.at(-1)!.text).toContain('Oturum ismi: Kurallar')
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum)')
+  // After a copy that took, the next press reads first again.
+  await w.clock.advance(16_000)
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(3)
+  await ui.unmount()
+})
+
+// NOW is 12:05:00 in Turkey; the request goes out at NOW.
+test('a note counts for the request from 10 s before the send, not from 11 s', async ($, on) => {
+  const before = outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  const after = outputWith([sessionOf('a1', 'A işi', ACTIVE, NOW / 1000 - 10), sessionOf('b1', 'B işi', ACTIVE - 60, NOW / 1000 - 11)])
+  const w = bulkWorld(on, peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }), undefined, [before, after])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await ui.press({ key: 'pick:B işi [b]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: 'devir isteği gönderildi 12:05 TR · not yazıldı 12:04 TR' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'devir isteği gönderildi 12:05 TR · not bekleniyor' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Devir notu yazdırma sürüyor: 1\/2 yazıldı/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a note written for the request before /clear counts, and the pick goes on to the new transcript', async ($, on) => {
+  const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const after = outputWith([
+    { ...sessionOf('k1', 'Kurallar', NOW / 1000 + 5, NOW / 1000 + 5), firstActivity: ACTIVE - 3600 },
+    { ...sessionOf('k1b', 'Kurallar', NOW / 1000 + 30, null), firstActivity: NOW / 1000 + 20, hasPrompt: true },
+  ])
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, after])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Kurallar'])
+  expect(await ui.find({ type: 'Text', text: 'devir notu 2026-11-23 12:05 (/clear öncesi)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'devir isteği gönderildi 12:05 TR · not yazıldı 12:05 TR' })).toBeDefined()
+  expect(w.toasts.at(-1)).toBe('Devir notu yazdırma bitti (1/1)')
+  await ui.unmount()
+})
+
+test('a note time a read saw stays when a later read cannot read the machine', async ($, on) => {
+  const before = outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  const mid = outputWith([sessionOf('a1', 'A işi', ACTIVE, NOW / 1000 + 30), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  const broken = { ...OUTPUT, machines: [{ name: 'mac', ok: false, error: 'ssh: timeout', sessions: [] }] }
+  const w = bulkWorld(on, peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }), undefined, [before, mid, broken])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await ui.press({ key: 'pick:B işi [b]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20_000)
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(w.runs.length).toBe(3)
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 1/2 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+
+  // At the limit the toast names the machine that could not be read.
+  await w.clock.advance(20 * 60_000)
+  expect(w.toasts.at(-1)).toBe('Devir notu yazdırma bitti: 1/2 yazıldı, 1 oturum 20 dk içinde yazmadı · okunamayan makine: mac')
+  await ui.unmount()
+})
+
+test('a request older than 24 h is not shown', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20 * 60_000)
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: /^Devir notu yazdırma bitti: 0\/1 yazıldı/ })).toBeDefined()
+
+  await w.clock.advance(24 * 3_600_000)
+  await ui.redraw()
+  expect(await ui.findAll({ type: 'Text', text: /^Devir notu yazdırma/ })).toHaveLength(0)
+  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a peer without a transcript: its note cannot be followed, and no read waits for it', async ($, on) => {
+  const w = bulkWorld(on, AGENTS)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Yalnız peer [p1]' })
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+  expect(w.toasts.at(-1)).toBe('1 oturuma gönderildi')
+  expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · not izlenemiyor$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Devir isteği 1 oturuma gönderildi, notları izlenemiyor' })).toBeDefined()
+  const runs = w.runs.length
+  await w.clock.advance(60_000)
+  expect(w.runs.length).toBe(runs)
+  await ui.unmount()
+})
+
+test('the request allows a touch only for a current note with a detail note of an idle session, read in the last 5 min', async ($, on) => {
+  const out = outputWith([
+    sessionOf('a1', 'A işi', ACTIVE, ACTIVE - 120),
+    sessionOf('b1', 'B işi', ACTIVE, ACTIVE - 121),
+    { ...sessionOf('c1', 'C işi', ACTIVE, null), handoff: { ...handoffOf(ACTIVE - 60), detail: file('/p/.claude/h.detay.md', false) } },
+    sessionOf('d1', 'D işi', ACTIVE, ACTIVE - 60),
+  ])
+  const ag = peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }, { name: 'C işi', ref: 'c' })
+  ag.sections[0]!.rows.push({ name: 'D işi', ref: 'd', status: 'running' })
+  const w = bulkWorld(on, ag, undefined, out)
+  const ui = await openBulk($, on)
+  for (const key of ['pick:A işi [a]', 'pick:B işi [b]', 'pick:C işi [c]', 'pick:D işi [d]']) await ui.press({ key })
+  await ui.press({ key: 'send' })
+
+  const textTo = (to: string) => w.sends.find(s => s.to === to)!.text
+  // The marker names the session id of the row.
+  expect(textTo('A işi [a]')).toContain('[oturum:not-guncel a1]')
+  expect(textTo('A işi [a]')).toContain("'touch -c'")
+  expect(textTo('A işi [a]')).toContain("'zaten güncel'")
+  // 121 s of work after the note.
+  expect(textTo('B işi [b]')).not.toContain('oturum:not-guncel')
+  expect(textTo('B işi [b]')).not.toContain("'touch -c'")
+  // No detail note.
+  expect(textTo('C işi [c]')).not.toContain('oturum:not-guncel')
+  // A running turn.
+  expect(textTo('D işi [d]')).not.toContain('oturum:not-guncel')
+  await ui.unmount()
+})
+
+test('a request 6 min after the last read of the notes allows no touch', async ($, on) => {
+  const out = outputWith([sessionOf('a1', 'A işi', ACTIVE, ACTIVE - 60)])
+  const w = bulkWorld(on, peersNamed({ name: 'A işi', ref: 'a' }), undefined, out)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await w.clock.advance(6 * 60_000)
+  await ui.press({ key: 'send' })
+  expect(w.sends[0]!.text).not.toContain('oturum:not-guncel')
+  expect(w.sends[0]!.text).not.toContain("'touch -c'")
+  await ui.unmount()
+})
+
+// Second Fable review (2026-12-14).
+
+test('a second press within 10 s after a send ends sends nothing and says so', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await ui.press({ key: 'send' })
+  expect(w.sends).toHaveLength(1)
+  expect(w.toasts.at(-1)).toBe('Devir isteği az önce gönderildi. Yeniden göndermek için 10 sn bekle.')
+  await w.clock.advance(10_000)
+  await ui.press({ key: 'send' })
+  expect(w.sends).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('a note of a same-named session on another machine does not count for the request', async ($, on) => {
+  const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const after = {
+    ...OUTPUT,
+    machines: [
+      { name: 'mac', ok: false, error: 'ssh: timeout', sessions: [] },
+      { name: 'ubuntu', ok: true, error: null, sessions: [sessionOf('k9', 'Kurallar', NOW / 1000 + 60, NOW / 1000 + 30)] },
+    ],
+  }
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, after])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: /^Devir notu yazdırma sürüyor: 0\/1 yazıldı/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a pick found by its peer key while its machine cannot be read is still followed', async ($, on) => {
+  const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const broken = { ...OUTPUT, machines: [{ name: 'mac', ok: false, error: 'ssh: timeout', sessions: [] }] }
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, broken, before])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await w.clock.advance(16_000)
+  await ui.press({ key: 'refresh' })
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+  expect(w.sends).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  await ui.unmount()
+})
+
+test('presses in the retry window do not move it: the first press after it reads again', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await w.clock.advance(16_000)
+  w.copyResult.isCopied = false
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  await w.clock.advance(40_000)
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  // 65 s after the first failure.
+  await w.clock.advance(25_000)
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(3)
+  await ui.unmount()
+})
+
+test('the copy judges the notes by the end of the last read, not by its start', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const { gate, open } = gateOf()
+  w.gates.set(1, gate)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  // A read that takes 20 s.
+  const read = ui.press({ key: 'refresh' })
+  await until(() => w.runs.length === 2)
+  await w.clock.advance(20_000)
+  open()
+  await read
+  // 10 s after the end of the read (30 s after its start): no new read.
+  await w.clock.advance(10_000)
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum)')
   await ui.unmount()
 })

@@ -56,7 +56,13 @@
 # the bulk flag (<state>/<session>.bulk) and the turn start, and sends the same rules,
 # paths and later checks as the threshold request, under a "Bulk handoff request" header.
 # A session whose handoff is still current only touches the two notes (2026-12-14): the
-# /oturum pane reads the file time to see that the request is done.
+# /oturum pane reads the file time to see that the request is done. The hook allows the touch
+# only when the message holds [oturum:not-guncel <this session id>] (the pane saw at most 2
+# minutes of activity after the note and the session idle) and both notes exist. In a worktree
+# the touch goes to the files in <project>/.claude/: a touched draft would be newer than its
+# target and promote_drafts would copy the old draft over it. A draft of the session that is not
+# copied yet allows no touch (the touched target would look newer than the draft). A marker that
+# does not apply gets a sentence that says to write both notes.
 # The threshold reset (context below the threshold) keeps the pending marker, the turn file
 # and the checks of such a turn while the bulk flag and the marker exist. The next
 # UserPromptSubmit without the marker removes the bulk flag with the other files.
@@ -81,6 +87,7 @@ STEP=10000
 TAIL_LINES=500
 TR_OFFSET=10800
 BULK_MARKER='[oturum:toplu-devir]'
+NOTE_CURRENT_PREFIX='[oturum:not-guncel '
 HNOTE=""
 case "$0" in */*) HOOK_DIR="${0%/*}" ;; *) HOOK_DIR="." ;; esac
 DUMP_PY="$HOOK_DIR/handoff-dump.py"
@@ -686,7 +693,7 @@ EOF
 main() {
     local transcript session cwd proj phash pending threshold ctx bucket last state
     local title name handoff msg re_sid re_num ev agent gitnote step shown ctxk
-    local detail detail_rules prompt sizetxt
+    local detail detail_rules prompt sizetxt touchtxt dd draftpending f
 
     re_sid='^[A-Za-z0-9_-]{1,128}$'
     re_num='^[0-9]+$'
@@ -802,8 +809,26 @@ main() {
 
             gitnote=$(git_note "$proj" "$handoff")
             handoff_body "$handoff" "$name" "$title" "$detail" "$detail_rules"
+            # A touch in place of a new write: only when the pane saw the note as current and
+            # both notes exist.
+            touchtxt=""
+            if [[ "$prompt" == *"$NOTE_CURRENT_PREFIX"* ]]; then
+                dd=$(draft_dir)
+                draftpending=""
+                if [ -n "$dd" ]; then
+                    for f in "$dd"/*-handoff-"$session".md "$dd/handoff-$session.md" \
+                             "$dd"/*-handoff-"$session".detay.md "$dd/handoff-$session.detay.md"; do
+                        [ -f "$f" ] && draftpending=1
+                    done
+                fi
+                if [[ "$prompt" == *"${NOTE_CURRENT_PREFIX}${session}]"* ]] && [ -f "$handoff" ] && [ -f "$detail" ] && [ -z "$draftpending" ]; then
+                    touchtxt=" The pane saw at most 2 minutes of activity after the last handoff, and both notes exist. If nothing new happened since the handoff was last written (no new work, decision, approval, open question or next step), do not rewrite the notes: run 'touch -c' with Bash on ${handoff} and ${detail}${dd:+ (touch these paths in ${proj}/.claude/, never the draft paths in ${dd})} (the pane sees the request done from the file time), and say 'zaten güncel' in one line."
+                else
+                    touchtxt=" The message allows a touch of the notes, but that does not apply here (it names another session, a note is missing, or a draft is not copied yet): write both notes."
+                fi
+            fi
             IFS= read -r -d '' msg <<EOF
-Bulk handoff request: the user asked from the /oturum pane of another session that this session writes its handoff now (a usage limit or an account switch is near). Do not start new work. Pause the current work at a safe point in this reply. If ${handoff} exists and nothing new happened since it was last written (no new work, decision, approval, open question or next step), do not rewrite the notes: run 'touch -c' with Bash on ${handoff} and ${detail} (the pane sees the request done from the file time), and say 'zaten güncel' in one line. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, the reason 'toplu devir', the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
+Bulk handoff request: the user asked from the /oturum pane of another session that this session writes its handoff now (a usage limit or an account switch is near). Do not start new work. Pause the current work at a safe point in this reply.${touchtxt} End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, the reason 'toplu devir', the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
 EOF
             msg="${msg}${BODY}${gitnote}"
             log "bulk handoff request for $(clean "$session" 60)"
