@@ -933,6 +933,30 @@ test('a closed row with a Desktop session of its own is not an old copy', async 
   await ui.unmount()
 })
 
+test('a running transcript with its own Desktop session leaves the other one to an older closed row', async ($, on) => {
+  const out = outputWith([
+    sessionOf('o-old', 'Zeta', ACTIVE - 7200, WRITTEN - 7200),
+    { ...sessionOf('o-new', 'Zeta', ACTIVE, WRITTEN), ...liveAs('Zeta', 'local_n', ACTIVE) },
+  ])
+  const desk = archiveOf([deskAt('local_o', 'Zeta', ACTIVE - 3 * 86400), deskAt('local_n', 'Zeta', ACTIVE + 30)])
+  world(on, [ok(out)], desk)
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_o' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_n' })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a running transcript whose Desktop session is not in the list takes no other one of its title', async ($, on) => {
+  const out = outputWith([{ ...sessionOf('r-run', 'RDS', ACTIVE, WRITTEN), ...liveAs('RDS', 'local_gone', ACTIVE) }])
+  bulkWorld(on, peersNamed(), undefined, out, archiveOf([deskAt('local_x', 'RDS', ACTIVE + 30)]))
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_x' })).toBeUndefined()
+  await ui.unmount()
+})
+
 // ListAgents does not list the session that draws the pane.
 test('the session that draws the pane says "bu oturum", has no box and leaves a peer of its name to another row', async ($, on) => {
   const out = outputWith([
@@ -946,6 +970,22 @@ test('the session that draws the pane says "bu oturum", has no box and leaves a 
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 11:00 · bu oturum$/ })).toBeDefined()
   expect(await peerButtons(ui)).toEqual(['☐ 2. Kurallar'])
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · boşta$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the pane still draws when the id of its own session cannot be read', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('self-id', 'Kurallar', ACTIVE, null), hasPrompt: true },
+    sessionOf('k-other', 'Kurallar', ACTIVE - 3600, WRITTEN),
+  ])
+  bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, out)
+  on('session.id', () => {
+    throw new Error('no id')
+  })
+  const ui = await openBulk($, on)
+
+  expect(await peerButtons(ui)).toEqual(['☐ 1. Kurallar'])
+  expect(await ui.findAll({ type: 'Text', text: / · bu oturum$/ })).toHaveLength(0)
   await ui.unmount()
 })
 

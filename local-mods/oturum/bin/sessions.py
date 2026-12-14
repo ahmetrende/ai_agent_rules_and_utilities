@@ -348,12 +348,11 @@ def process_starts(pids):
         for pid in pids:
             try:
                 with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as handle:
-                    text = handle.read()
+                    mark = stat_start(handle.read())
             except OSError:
                 continue
-            fields = text[text.rfind(")") + 2:].split()
-            if len(fields) > 19:
-                starts[pid] = fields[19]
+            if mark:
+                starts[pid] = mark
         return starts
     if not pids:
         return starts
@@ -369,12 +368,40 @@ def process_starts(pids):
         )
     except Exception:
         return None
-    # ps exits 1 when one of the pids does not run, and still prints the others.
-    for line in done.stdout.splitlines():
+    # ps exits 1 when one of the pids does not run, and still prints the others. Nothing
+    # printed and an error: the caller checks each pid with kill(0) instead.
+    starts = ps_starts(done.stdout)
+    if not starts and done.returncode != 0:
+        return None
+    return starts
+
+
+def stat_start(text):
+    """The start time in clock ticks from the text of /proc/<pid>/stat (field 22), or None.
+    The command name in field 2 can hold spaces and ")", so the fields after the last ")" count."""
+    fields = text[text.rfind(")") + 2:].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def ps_starts(stdout):
+    """{pid: start} from the output of `ps -o pid= -o lstart=`, spaces made single."""
+    starts = {}
+    for line in stdout.splitlines():
         parts = line.split()
         if len(parts) > 1 and parts[0].isdigit():
             starts[int(parts[0])] = " ".join(parts[1:])
     return starts
+
+
+# The start marks process_starts can compare: clock ticks (Linux) or a C locale lstart (macOS).
+KNOWN_MARK = re.compile(
+    r"^(\d+|(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) "
+    r"\d{1,2} \d\d:\d\d:\d\d \d{4})$"
+)
+# A registry write this long after the last write of its transcript means that the process
+# writes another transcript now (for example after /clear, if the registry still names the old
+# one: not verified). Such a mark is not trusted (seen 2026-12-14: write and file time match).
+LIVE_TRUST_S = 600
 
 
 def live_sessions(cfg):
@@ -400,6 +427,7 @@ def live_sessions(cfg):
     for data in entries:
         pid = data["pid"]
         mark = data.get("procStart")
+        mark = " ".join(str(mark).split()) if mark is not None else None
         if starts is None:
             try:
                 os.kill(pid, 0)
@@ -407,10 +435,10 @@ def live_sessions(cfg):
                 pass
             except OSError:
                 continue
-        elif pid not in starts:
-            continue
-        elif mark is not None and " ".join(str(mark).split()) != starts[pid]:
-            # Another program got the pid of an ended session.
+        elif mark is None or not KNOWN_MARK.match(mark) or starts.get(pid) != mark:
+            # The pid does not run, another program got it, or the mark cannot be compared (no
+            # mark, another locale, a new Claude Code). The pane then pairs by title as before
+            # this check. All 15 running entries had a known mark (2026-12-14, Mac and Platform).
             continue
         name, host, updated = data.get("name"), data.get("hostSessionId"), data.get("updatedAt")
         item = {
@@ -422,6 +450,13 @@ def live_sessions(cfg):
         if old is None or (item["updatedAt"] or 0) > (old["updatedAt"] or 0):
             live[data["sessionId"]] = item
     return live
+
+
+def trusted_live(item, mtime):
+    """item, or None when its registry write is more than LIVE_TRUST_S after the file time."""
+    if item and item.get("updatedAt") and item["updatedAt"] > mtime + LIVE_TRUST_S:
+        return None
+    return item
 
 
 # ---------------------------------------------------------------- collect
@@ -477,7 +512,7 @@ def collect_local(days):
                     "transcript": path,
                     "handoff": handoff,
                     # The running process of this transcript (live_sessions), or None.
-                    "live": live.get(session_id),
+                    "live": trusted_live(live.get(session_id), info.st_mtime),
                     # False for a remote session whose transcript the app keeps here too.
                     "cwdExists": bool(cwd) and is_dir(cwd),
                 }

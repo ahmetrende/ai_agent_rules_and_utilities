@@ -285,8 +285,8 @@ const desktopOf = (
   byId: ReadonlyMap<string, OturumDesktop>,
   claimed: ReadonlySet<string>,
 ): OturumDesktop | null => {
-  const own = s.live?.host ? byId.get(s.live.host) : undefined
-  if (own) return own
+  // Not in the list (archived, or another login's): no Desktop session of the same title is its.
+  if (s.live?.host) return byId.get(s.live.host) ?? null
   if (!s.title) return null
   const key = deskKey(s.title, folderOf(s))
   const list = (byKey.get(key) ?? []).filter(d => !claimed.has(d.id))
@@ -358,6 +358,9 @@ const buildRows = (
   const newestByKey = new Map<string, OturumSession>()
   for (const x of all) {
     if (!x.session.title || cleared.has(x.session)) continue
+    // A transcript whose process names its Desktop session takes no other one by title, so it
+    // does not keep the only other Desktop session of its title from an older closed row.
+    if (x.session.live?.host) continue
     const key = deskKey(x.session.title, folderOf(x.session))
     const cur = newestByKey.get(key)
     if (!cur || (x.session.lastActivity ?? 0) > (cur.lastActivity ?? 0)) newestByKey.set(key, x.session)

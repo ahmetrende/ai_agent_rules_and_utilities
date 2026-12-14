@@ -493,7 +493,10 @@ class LiveTests(Base):
         return path
 
     def entry(self, sid, pid, **extra):
-        data = {"sessionId": sid, "pid": pid, "name": "Kurallar", "hostSessionId": "local_a", "updatedAt": 1700000000000}
+        # The start mark of this test process, as the registry writes it for a running session.
+        mark = sessions.process_starts([os.getpid()]).get(os.getpid()) if pid == os.getpid() else None
+        data = {"sessionId": sid, "pid": pid, "name": "Kurallar", "hostSessionId": "local_a",
+                "updatedAt": 1700000000000, "procStart": mark}
         data.update(extra)
         return data
 
@@ -519,9 +522,44 @@ class LiveTests(Base):
         self.registry("1.json", self.entry("s-old", os.getpid(), procStart="Mon Jan  1 00:00:00 2001"))
         self.assertEqual(sessions.live_sessions(self.cfg), {})
 
-    def test_an_entry_without_a_start_mark_counts_when_the_pid_runs(self):
-        self.registry("1.json", self.entry("s-live", os.getpid()))
-        self.assertIn("s-live", sessions.live_sessions(self.cfg))
+    def test_an_entry_without_a_start_mark_or_with_an_unknown_one_does_not_count(self):
+        # Without a mark that can be compared, the pid may belong to another program now.
+        self.registry("1.json", self.entry("s-none", os.getpid(), procStart=None))
+        self.registry("2.json", self.entry("s-tr", os.getpid(), procStart="Pzt Ara 14 14:59:19 2026"))
+        self.assertEqual(sessions.live_sessions(self.cfg), {})
+
+    def test_the_start_mark_forms_of_linux_and_macos(self):
+        # Field 22 counts after the last ")": the command name can hold spaces and ")".
+        stat = "4242 (claude (x) y) S 1 4242 4242 0 -1 4194560 10 0 0 0 5 6 0 0 20 0 9 0 987654 1 2"
+        self.assertEqual(sessions.stat_start(stat), "987654")
+        self.assertIsNone(sessions.stat_start("4242 (short) S 1 2"))
+        self.assertEqual(
+            sessions.ps_starts("  501 Mon Dec  7 08:00:00 2026\n 4242 Mon Dec 14 14:59:19 2026\nbad\n"),
+            {501: "Mon Dec 7 08:00:00 2026", 4242: "Mon Dec 14 14:59:19 2026"},
+        )
+        for mark in ("987654", "Mon Dec 7 08:00:00 2026", "Mon Dec 14 14:59:19 2026"):
+            self.assertTrue(sessions.KNOWN_MARK.match(mark), mark)
+        for mark in ("", "Pzt Ara 14 14:59:19 2026", "2026-12-14T14:59:19Z", "12.5"):
+            self.assertFalse(sessions.KNOWN_MARK.match(mark), mark)
+
+    def test_ps_that_prints_nothing_and_fails_cannot_say(self):
+        done = subprocess.CompletedProcess([], 1, stdout="", stderr="ps: bad pid")
+        with mock.patch.object(sessions.os.path, "isfile", return_value=False), \
+                mock.patch.object(sessions.subprocess, "run", return_value=done):
+            self.assertIsNone(sessions.process_starts([4242]))
+        done = subprocess.CompletedProcess([], 1, stdout=" 4242 Mon Dec 14 14:59:19 2026\n", stderr="")
+        with mock.patch.object(sessions.os.path, "isfile", return_value=False), \
+                mock.patch.object(sessions.subprocess, "run", return_value=done):
+            self.assertEqual(sessions.process_starts([4242, 4243]), {4242: "Mon Dec 14 14:59:19 2026"})
+
+    def test_a_registry_write_long_after_the_transcript_is_not_trusted(self):
+        item = {"name": "Kurallar", "host": "local_a", "updatedAt": 10000}
+        self.assertEqual(sessions.trusted_live(item, 10000 - sessions.LIVE_TRUST_S), item)
+        self.assertIsNone(sessions.trusted_live(item, 10000 - sessions.LIVE_TRUST_S - 1))
+        self.assertEqual(sessions.trusted_live(item, 20000), item)
+        self.assertIsNone(sessions.trusted_live(None, 10000))
+        no_time = {"name": "Kurallar", "host": None, "updatedAt": None}
+        self.assertEqual(sessions.trusted_live(no_time, 1), no_time)
 
     def test_bad_files_are_skipped_and_the_newest_entry_of_a_session_wins(self):
         self.registry("bad.json", "not json")
