@@ -334,12 +334,106 @@ def handoff_prompt(path):
     )
 
 
+# ---------------------------------------------------------------- live sessions
+
+
+def process_starts(pids):
+    """The start mark of each running pid, in the form the live-session registry writes it as
+    procStart: on Linux the start time in clock ticks (field 22 of /proc/<pid>/stat), on macOS
+    the `ps -o lstart=` time in UTC. Return {pid: mark} for the pids that run, or None when this
+    machine cannot say. Verified 2026-12-14 on the Mac and on Platform."""
+    pids = sorted({pid for pid in pids if isinstance(pid, int) and pid > 0})
+    starts = {}
+    if os.path.isfile("/proc/self/stat"):
+        for pid in pids:
+            try:
+                with open("/proc/%d/stat" % pid, encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
+            except OSError:
+                continue
+            fields = text[text.rfind(")") + 2:].split()
+            if len(fields) > 19:
+                starts[pid] = fields[19]
+        return starts
+    if not pids:
+        return starts
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "pid=", "-o", "lstart=", "-p", ",".join(str(pid) for pid in pids)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=10,
+            env=dict(os.environ, TZ="UTC", LC_ALL="C"),
+        )
+    except Exception:
+        return None
+    # ps exits 1 when one of the pids does not run, and still prints the others.
+    for line in done.stdout.splitlines():
+        parts = line.split()
+        if len(parts) > 1 and parts[0].isdigit():
+            starts[int(parts[0])] = " ".join(parts[1:])
+    return starts
+
+
+def live_sessions(cfg):
+    """The transcripts that a running Claude Code process holds now, from the live-session
+    registry <config>/sessions/<pid>.json (the file of a killed process stays, so the pid must
+    run and its start mark must match). Return {sessionId: {"name", "host", "updatedAt"}}: name
+    is the session name, host the Desktop app's session id (local_...), updatedAt the epoch
+    seconds of the last registry write. The panel pairs a live peer with this transcript."""
+    entries = []
+    for path in glob.glob(os.path.join(glob.escape(cfg), "sessions", "*.json")):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        sid, pid = data.get("sessionId"), data.get("pid")
+        if isinstance(sid, str) and sid and isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+            entries.append(data)
+    starts = process_starts([data["pid"] for data in entries])
+    live = {}
+    for data in entries:
+        pid = data["pid"]
+        mark = data.get("procStart")
+        if starts is None:
+            try:
+                os.kill(pid, 0)
+            except PermissionError:
+                pass
+            except OSError:
+                continue
+        elif pid not in starts:
+            continue
+        elif mark is not None and " ".join(str(mark).split()) != starts[pid]:
+            # Another program got the pid of an ended session.
+            continue
+        name, host, updated = data.get("name"), data.get("hostSessionId"), data.get("updatedAt")
+        item = {
+            "name": name if isinstance(name, str) and name else None,
+            "host": host if isinstance(host, str) and host else None,
+            "updatedAt": int(updated / 1000) if isinstance(updated, (int, float)) and not isinstance(updated, bool) else None,
+        }
+        old = live.get(data["sessionId"])
+        if old is None or (item["updatedAt"] or 0) > (old["updatedAt"] or 0):
+            live[data["sessionId"]] = item
+    return live
+
+
 # ---------------------------------------------------------------- collect
 
 
 def collect_local(days):
     cfg = config_dir()
     cutoff = time.time() - days * 86400
+    try:
+        live = live_sessions(cfg)
+    except Exception:
+        live = {}
     sessions = []
     # Bots in the window by file time. The last record is not read for them.
     bots = 0
@@ -382,6 +476,8 @@ def collect_local(days):
                     # session has no handoff.
                     "transcript": path,
                     "handoff": handoff,
+                    # The running process of this transcript (live_sessions), or None.
+                    "live": live.get(session_id),
                     # False for a remote session whose transcript the app keeps here too.
                     "cwdExists": bool(cwd) and is_dir(cwd),
                 }

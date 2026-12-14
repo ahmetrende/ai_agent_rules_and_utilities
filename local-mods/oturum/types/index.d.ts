@@ -14,6 +14,11 @@ export type OturumHandoff = {
   dump: OturumFile
 }
 
+// The running Claude Code process of a transcript (sessions.py live_sessions, from the
+// registry <config>/sessions/<pid>.json). name is the session name, host the Desktop app's
+// session id (local_...), updatedAt the epoch seconds of the last registry write.
+export type OturumLive = { name: string | null; host: string | null; updatedAt: number | null }
+
 export type OturumSession = {
   sessionId: string
   title: string | null
@@ -38,6 +43,8 @@ export type OturumSession = {
   // The transcript file on its machine. Older output has none.
   transcript?: string | null
   handoff: OturumHandoff | null
+  // Set when a running process holds this transcript. Older output has none.
+  live?: OturumLive | null
 }
 
 export type OturumMachine = {

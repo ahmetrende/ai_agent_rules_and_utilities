@@ -479,6 +479,74 @@ class TextTests(Base):
         self.assertIn("Not: bir not", text)
 
 
+def dead_pid():
+    """The pid of a process that has ended."""
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    return child.pid
+
+
+class LiveTests(Base):
+    def registry(self, name, data):
+        path = os.path.join(self.cfg, "sessions", name)
+        write(path, data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def entry(self, sid, pid, **extra):
+        data = {"sessionId": sid, "pid": pid, "name": "Kurallar", "hostSessionId": "local_a", "updatedAt": 1700000000000}
+        data.update(extra)
+        return data
+
+    def test_process_starts_knows_this_process_and_not_an_ended_one(self):
+        dead = dead_pid()
+        starts = sessions.process_starts([os.getpid(), dead])
+        self.assertIsInstance(starts, dict)
+        self.assertIsInstance(starts.get(os.getpid()), str)
+        self.assertTrue(starts[os.getpid()])
+        self.assertNotIn(dead, starts)
+
+    def test_live_sessions_keeps_running_processes_with_their_name_and_desktop_session(self):
+        mark = sessions.process_starts([os.getpid()])[os.getpid()]
+        self.registry("1.json", self.entry("s-live", os.getpid(), procStart=mark))
+        self.registry("2.json", self.entry("s-dead", dead_pid()))
+        self.assertEqual(
+            sessions.live_sessions(self.cfg),
+            {"s-live": {"name": "Kurallar", "host": "local_a", "updatedAt": 1700000000}},
+        )
+
+    def test_a_pid_with_another_start_mark_is_a_new_process(self):
+        # The pid of an ended session can come back for another program.
+        self.registry("1.json", self.entry("s-old", os.getpid(), procStart="Mon Jan  1 00:00:00 2001"))
+        self.assertEqual(sessions.live_sessions(self.cfg), {})
+
+    def test_an_entry_without_a_start_mark_counts_when_the_pid_runs(self):
+        self.registry("1.json", self.entry("s-live", os.getpid()))
+        self.assertIn("s-live", sessions.live_sessions(self.cfg))
+
+    def test_bad_files_are_skipped_and_the_newest_entry_of_a_session_wins(self):
+        self.registry("bad.json", "not json")
+        self.registry("list.json", [1, 2])
+        self.registry("nopid.json", {"sessionId": "s-x"})
+        self.registry("noid.json", {"pid": os.getpid()})
+        self.registry("a.json", self.entry("s-live", os.getpid(), name="Eski ad", updatedAt=1000))
+        self.registry("b.json", self.entry("s-live", os.getpid(), hostSessionId=None, updatedAt=5000))
+        self.assertEqual(
+            sessions.live_sessions(self.cfg),
+            {"s-live": {"name": "Kurallar", "host": None, "updatedAt": 5}},
+        )
+
+    def test_no_registry_folder_is_no_live_session(self):
+        self.assertEqual(sessions.live_sessions(self.cfg), {})
+
+    def test_collect_local_marks_the_transcript_of_a_running_process(self):
+        self.session_file("s-live", {"cwd": "/x", "aiTitle": "Kurallar"})
+        self.session_file("s-closed", {"cwd": "/x", "aiTitle": "Kurallar"})
+        self.registry("1.json", self.entry("s-live", os.getpid()))
+        by_id = {s["sessionId"]: s for s in sessions.collect_local(3)["sessions"]}
+        self.assertEqual(by_id["s-live"]["live"], {"name": "Kurallar", "host": "local_a", "updatedAt": 1700000000})
+        self.assertIsNone(by_id["s-closed"]["live"])
+
+
 class AccountTests(Base):
     def test_org_id_is_read_and_agent_sessions_are_hidden(self):
         self.session_file("s1", {"cwd": "/w/p", "aiTitle": "Gerçek"},

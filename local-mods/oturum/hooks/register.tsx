@@ -71,7 +71,7 @@ const UNKNOWN = 'bilinmiyor'
 
 // The last refresh. Change the shape tag when OturumData changes: state outlives a reload.
 const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData | null, {
-  shape: 'oturum-5',
+  shape: 'oturum-6',
 })
 // The chosen time window in days. The next /oturum and Yenile use it too.
 const days = atom({ plugin: 'oturum', key: 'days' } as const, DEFAULT_DAYS, { shape: 'oturum-days-1' })
@@ -205,6 +205,9 @@ type Row = {
   // True for a closed row with the same title and folder as a newer shown row (an old copy).
   // Only marked, never hidden (2026-12-14, user request).
   isStale: boolean
+  // True for the row of the session that draws the pane ($.session.id()). ListAgents does not
+  // list that session, so it has no peer and no check box, but it is open.
+  isSelf: boolean
   // True for a row whose session ListAgents lists as offline at the last refresh: the session is
   // there, but no message reaches it now. Seen 2026-11-30 with Remote Control sessions on an SSH
   // machine: offline at one refresh, idle at the next.
@@ -247,6 +250,11 @@ const clearChains = (
       const end = old.lastActivity ?? 0
       for (const s of list) {
         if (s === old || typeof s.firstActivity !== 'number') continue
+        // Two transcripts that running processes hold for two Desktop sessions are two sessions
+        // (seen 2026-12-14: a new session with the same title and folder started 4 min after
+        // the old one's last write, and the old one was hidden). Only both hosts known counts:
+        // after /clear the registry may still name the old transcript (not verified).
+        if (old.live?.host && s.live?.host && old.live.host !== s.live.host) continue
         const gap = s.firstActivity - end
         if (gap < 0 || gap > CLEAR_GAP_S) continue
         cleared.add(old)
@@ -264,18 +272,24 @@ const WAKE_MATCH_S = 600
 
 const deskKey = (title: string, folder: string): string => `${title}\n${folder}`
 
-// The Desktop session of a closed row. Only one Desktop session with this title and folder: it
-// matches the newest transcript of that title and folder (the end of its /clear chain). Several:
-// the closest last activity within WAKE_MATCH_S. A message to it starts the session again
-// (send_message, seen 2026-11-30).
+// The Desktop session of a row. A transcript that a running process holds has its Desktop
+// session id (live.host): that one, when the list has it. Else, only one Desktop session with
+// this title and folder: it matches the newest transcript of that title and folder (the end of
+// its /clear chain). Several: the closest last activity within WAKE_MATCH_S. A Desktop session
+// that a running transcript holds (claimed) is not matched to another transcript. A message to
+// it starts the session again (send_message, seen 2026-11-30).
 const desktopOf = (
   s: OturumSession,
   byKey: ReadonlyMap<string, readonly OturumDesktop[]>,
   newest: ReadonlyMap<string, OturumSession>,
+  byId: ReadonlyMap<string, OturumDesktop>,
+  claimed: ReadonlySet<string>,
 ): OturumDesktop | null => {
+  const own = s.live?.host ? byId.get(s.live.host) : undefined
+  if (own) return own
   if (!s.title) return null
   const key = deskKey(s.title, folderOf(s))
-  const list = byKey.get(key) ?? []
+  const list = (byKey.get(key) ?? []).filter(d => !claimed.has(d.id))
   if (list.length === 1) return newest.get(key) === s ? list[0]! : null
   let best: OturumDesktop | null = null
   for (const d of list) {
@@ -305,14 +319,18 @@ const chainHandoff = (s: OturumSession, prev: Map<OturumSession, OturumSession[]
 // session). The last cwd can be a subfolder, so it is not used (seen 2026-12-14: .claude/idp-combined).
 const archiveKey = (s: OturumSession): string => `${s.title}\n${folderOf(s)}`
 
-// Builds the rows. A live peer is paired with a session by the exact title: for each peer name,
-// the sessions with that title (newest activity first) meet the peers of that name in list order.
+// Builds the rows. A live peer is paired with a session by its name: each peer takes the first
+// session of its name that no peer took yet. First come the transcripts that a running process
+// holds under that name (sessions.py live), the latest registry write first; then the sessions
+// with that exact title, newest activity first. A transcript that went on after /clear is not
+// in the first group: the registry may still name it (not verified). The session of selfId
+// draws the pane and ListAgents does not list it, so no peer takes it; it is an open row.
 // A session without a handoff and without a peer is not a row; it is only counted (hidden).
 // A closed session the Desktop app archived is left out unless showAll, and counted in
 // archivedHidden. A closed session that went on after /clear is left out unless showCleared,
 // and counted in clearedHidden. A row with a live peer is never left out.
 // A closed row with the same title and folder as a newer shown row gets isStale (marked, not
-// hidden; 2026-12-14, user request).
+// hidden; 2026-12-14, user request), unless it has a Desktop session or a process of its own.
 const buildRows = (
   d: OturumData,
   pe: OturumPeers | null,
@@ -320,6 +338,7 @@ const buildRows = (
   showAll: boolean,
   showCleared = false,
   desktop: readonly OturumDesktop[] = [],
+  selfId: string | null = null,
 ): {
   rows: Row[]
   hidden: number
@@ -343,6 +362,13 @@ const buildRows = (
     const cur = newestByKey.get(key)
     if (!cur || (x.session.lastActivity ?? 0) > (cur.lastActivity ?? 0)) newestByKey.set(key, x.session)
   }
+  // The Desktop sessions that a running transcript holds by id.
+  const deskById = new Map(desktop.map(d => [d.id, d] as const))
+  const claimed = new Set<string>()
+  for (const x of all) {
+    const host = x.session.live?.host
+    if (host && !cleared.has(x.session) && deskById.has(host)) claimed.add(host)
+  }
   // The Desktop session of every transcript, rows and hidden ones. byDesk goes the other way: a
   // transfer block of a child session reads its machine, folder and handoff there. When two
   // transcripts match one Desktop session, byDesk keeps the first (machine order, newest first).
@@ -350,7 +376,7 @@ const buildRows = (
   const byDesk = new Map<string, DeskSession>()
   for (const x of all) {
     if (cleared.has(x.session)) continue
-    const desk = desktopOf(x.session, deskByKey, newestByKey)
+    const desk = desktopOf(x.session, deskByKey, newestByKey, deskById, claimed)
     if (!desk) continue
     deskOf.set(x.session, desk)
     if (!byDesk.has(desk.id)) {
@@ -361,21 +387,32 @@ const buildRows = (
       })
     }
   }
+  const isSelf = (s: OturumSession): boolean => !!selfId && s.sessionId === selfId
+  const byLive = new Map<string, typeof all>()
   const byTitle = new Map<string, typeof all>()
   for (const x of all) {
-    if (!x.session.title) continue
-    byTitle.set(x.session.title, [...(byTitle.get(x.session.title) ?? []), x])
+    if (isSelf(x.session)) continue
+    const name = x.session.live?.name
+    if (name && !cleared.has(x.session)) byLive.set(name, [...(byLive.get(name) ?? []), x])
+    if (x.session.title) byTitle.set(x.session.title, [...(byTitle.get(x.session.title) ?? []), x])
+  }
+  for (const list of byLive.values()) {
+    list.sort((a, b) => (b.session.live?.updatedAt ?? 0) - (a.session.live?.updatedAt ?? 0))
   }
   for (const list of byTitle.values()) {
     list.sort((a, b) => (b.session.lastActivity ?? 0) - (a.session.lastActivity ?? 0))
   }
-  const taken = new Map<string, number>()
+  // The first session of this name that no peer took yet, or undefined.
+  const taken = new Set<OturumSession>()
+  const take = (name: string) => {
+    const hit = [...(byLive.get(name) ?? []), ...(byTitle.get(name) ?? [])].find(x => !taken.has(x.session))
+    if (hit) taken.add(hit.session)
+    return hit
+  }
   const pairs = new Map<OturumSession, OturumPeer>()
   const peerOnly: Row[] = []
   for (const peer of pe?.rows ?? []) {
-    const i = taken.get(peer.name) ?? 0
-    taken.set(peer.name, i + 1)
-    const hit = byTitle.get(peer.name)?.[i]
+    const hit = take(peer.name)
     if (hit) {
       pairs.set(hit.session, peer)
     } else {
@@ -390,6 +427,7 @@ const buildRows = (
         isArchived: false,
         isCleared: false,
         isStale: false,
+        isSelf: false,
         isOffline: false,
         handoffFromClear: false,
         desk: null,
@@ -400,10 +438,8 @@ const buildRows = (
   // Offline peers pair the same way with the sessions the live peers left. No row of their own.
   const offlinePairs = new Set<OturumSession>()
   for (const peer of pe?.offline ?? []) {
-    const i = taken.get(peer.name) ?? 0
-    taken.set(peer.name, i + 1)
-    const hit = byTitle.get(peer.name)?.[i]
-    if (hit && !pairs.has(hit.session)) offlinePairs.add(hit.session)
+    const hit = take(peer.name)
+    if (hit) offlinePairs.add(hit.session)
   }
   const rows: Row[] = []
   let hidden = 0
@@ -412,24 +448,26 @@ const buildRows = (
   let emptyHidden = 0
   for (const x of all) {
     const peer = pairs.get(x.session) ?? null
+    const self = isSelf(x.session)
+    const open = !!peer || self
     // A session without a note of its own that went on after /clear shows the note before it.
     const fromClear = x.session.handoff ? null : chainHandoff(x.session, prev)
     const handoff = x.session.handoff ?? fromClear
-    if (!peer && !handoff) {
+    if (!open && !handoff) {
       hidden += 1
       continue
     }
     // An open session where the user typed nothing has nothing to write a handoff about.
-    if (peer && !handoff && x.session.hasPrompt === false) {
+    if (open && !handoff && x.session.hasPrompt === false) {
       emptyHidden += 1
       continue
     }
-    const isCleared = !peer && cleared.has(x.session)
+    const isCleared = !open && cleared.has(x.session)
     if (isCleared && !showCleared) {
       clearedHidden += 1
       continue
     }
-    const isArchived = !peer && !!x.session.title && !!x.session.cwd && archivedKeys.has(archiveKey(x.session))
+    const isArchived = !open && !!x.session.title && !!x.session.cwd && archivedKeys.has(archiveKey(x.session))
     if (isArchived && !showAll) {
       archivedHidden += 1
       continue
@@ -438,11 +476,12 @@ const buildRows = (
       isArchived,
       isCleared,
       isStale: false,
-      isOffline: !peer && offlinePairs.has(x.session),
+      isSelf: self,
+      isOffline: !open && offlinePairs.has(x.session),
       desk: deskOf.get(x.session) ?? null,
       // An offline session is reached the same way as a closed one: send_message goes through the
       // Desktop app (seen 2026-12-09: delivered, and the session wrote its handoff).
-      wake: !peer && !isCleared ? (deskOf.get(x.session) ?? null) : null,
+      wake: !open && !isCleared ? (deskOf.get(x.session) ?? null) : null,
       machine: x.machine,
       session: x.session,
       handoff,
@@ -456,7 +495,9 @@ const buildRows = (
   }
   // Mark old copies once the shown rows are final: a closed row is stale when another shown row
   // with a session, the same title and the same folder has a newer last activity. Rows left out
-  // above (archived, /clear) do not count. Peer-only rows have no session and are skipped.
+  // above (archived, /clear) do not count. Peer-only rows have no session and are skipped. A row
+  // with its own Desktop session or a running process is a session of its own, not a copy
+  // (seen 2026-12-14: a second Desktop session with the same title made the first an old copy).
   const newestShown = new Map<string, number>()
   for (const r of rows) {
     if (!r.session?.title) continue
@@ -464,7 +505,7 @@ const buildRows = (
     newestShown.set(key, Math.max(newestShown.get(key) ?? 0, r.last ?? 0))
   }
   for (const r of rows) {
-    if (r.peer || !r.session?.title) continue
+    if (r.peer || r.isSelf || r.desk || r.session?.live || !r.session?.title) continue
     r.isStale = (newestShown.get(archiveKey(r.session)) ?? 0) > (r.last ?? 0)
   }
   return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden, byDesk }
@@ -1117,7 +1158,14 @@ export const register: Register = on => {
     const arch = (await read($, archived)) ?? null
     const showAll = (await read($, showArchived)) ?? false
     const showClr = (await read($, showCleared)) ?? false
-    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [])
+    // The session that draws the pane: ListAgents does not list it.
+    let selfId: string | null = null
+    try {
+      selfId = (await $.session.id()) || null
+    } catch {
+      selfId = null
+    }
+    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId)
     const shown = view(built.rows, q, acc, mach, order)
     const ctx: TransferCtx = { machines: d.machines, desktop: arch?.desktop ?? [], byDesk: built.byDesk }
     const liveShown = shown.filter(r => r.peer)
@@ -1136,7 +1184,9 @@ export const register: Register = on => {
       const id = String(s?.sessionId ?? peer?.key ?? i)
       const durum = peer
         ? (STATUS_TR[peer.status] ?? peer.status)
-        : r.isOffline
+        : r.isSelf
+          ? 'bu oturum'
+          : r.isOffline
           ? "bağlantı yok (Yenile'yi dene)"
           : r.isArchived
           ? 'arşivlendi'

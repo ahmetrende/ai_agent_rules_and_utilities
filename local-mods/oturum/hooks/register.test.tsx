@@ -849,6 +849,106 @@ test('two live peers with the same name pair with the two newest sessions', asyn
   await ui.unmount()
 })
 
+// A transcript that a running process holds (sessions.py live).
+const liveAs = (name: string, host: string | null, updatedAt: number) => ({ live: { name, host, updatedAt } })
+const peersNamed = (...rows: { name: string; ref: string }[]) => ({
+  listing: '',
+  sections: [{ kind: 'peers', total: rows.length, rows: rows.map(r => ({ ...r, status: 'idle' })) }],
+})
+const deskAt = (id: string, title: string, lastS: number) => ({
+  sessionId: id,
+  title,
+  cwd: '/w/x',
+  isArchived: false,
+  lastActivityAt: new Date(lastS * 1000).toISOString(),
+})
+
+// Seen 2026-12-14: the peer went to a newer empty transcript of the same title, and the
+// session's own row lost its box and said "eski kopya".
+test('a live peer pairs with the transcript its process holds, not with a newer one of the same title', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('k-live', 'Kurallar', ACTIVE - 7200, WRITTEN), ...liveAs('Kurallar', 'local_k', ACTIVE) },
+    { ...sessionOf('k-empty', 'Kurallar', ACTIVE, null), hasPrompt: false },
+    sessionOf('k-note', 'Kurallar', ACTIVE - 3600, WRITTEN - 86400),
+  ])
+  bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, out)
+  const ui = await openBulk($, on)
+
+  expect(await peerButtons(ui)).toEqual(['☐ 2. Kurallar'])
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 09:00 · boşta$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · kapalı$/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a transcript that went on after /clear is not taken first even when the registry still names it', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('c-old', 'Kurallar', ACTIVE - 3600, WRITTEN), firstActivity: ACTIVE - 7200, ...liveAs('Kurallar', 'local_k', ACTIVE) },
+    { ...sessionOf('c-new', 'Kurallar', ACTIVE, null), firstActivity: ACTIVE - 3600 + 30 },
+  ])
+  bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, out)
+  const ui = await openBulk($, on)
+
+  expect(await peerButtons(ui)).toEqual(['☐ 1. Kurallar'])
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 11:00 · boşta$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toContain('/clear öncesi 1 gizli')
+  await ui.unmount()
+})
+
+// Seen 2026-12-14: a new Desktop session with the same title and folder started 4 min after
+// the old one's last write, and the old one was hidden as "/clear öncesi".
+test('two transcripts that processes of two Desktop sessions hold are not a /clear chain', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('r-old', 'RDS', ACTIVE - 3600, WRITTEN - 3600), firstActivity: ACTIVE - 90000, ...liveAs('RDS', 'local_a', ACTIVE - 3600) },
+    { ...sessionOf('r-new', 'RDS', ACTIVE, null), firstActivity: ACTIVE - 3600 + 250, ...liveAs('RDS', 'local_b', ACTIVE) },
+  ])
+  bulkWorld(on, peersNamed({ name: 'RDS', ref: 'r1' }), undefined, out)
+  const ui = await openBulk($, on)
+
+  expect(await peerButtons(ui)).toEqual(['☐ 1. RDS'])
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · kapalı$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).not.toContain('/clear öncesi')
+  await ui.unmount()
+})
+
+test('a transcript whose process runs matches its own Desktop session by id, however far the times', async ($, on) => {
+  const out = outputWith([{ ...sessionOf('r-old', 'RDS', ACTIVE - 3600, WRITTEN - 3600), ...liveAs('RDS', 'local_a', ACTIVE - 3600) }])
+  const desk = archiveOf([deskAt('local_a', 'RDS', ACTIVE - 3 * 86400), deskAt('local_b', 'RDS', ACTIVE)])
+  bulkWorld(on, peersNamed(), undefined, out, desk)
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_a' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_b' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a closed row with a Desktop session of its own is not an old copy', async ($, on) => {
+  const out = outputWith([sessionOf('o-old', 'Zeta', ACTIVE - 7200, WRITTEN - 7200), sessionOf('o-new', 'Zeta', ACTIVE, WRITTEN)])
+  const desk = archiveOf([deskAt('local_o', 'Zeta', ACTIVE - 7200 + 30), deskAt('local_n', 'Zeta', ACTIVE + 30)])
+  world(on, [ok(out)], desk)
+  const ui = await openBulk($, on)
+
+  expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect(await ui.find({ type: 'Button', key: 'pick:desk:local_o' })).toBeDefined()
+  await ui.unmount()
+})
+
+// ListAgents does not list the session that draws the pane.
+test('the session that draws the pane says "bu oturum", has no box and leaves a peer of its name to another row', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('self-id', 'Kurallar', ACTIVE, null), hasPrompt: true },
+    sessionOf('k-other', 'Kurallar', ACTIVE - 3600, WRITTEN),
+  ])
+  bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, out)
+  on('session.id', () => ({ value: 'self-id' }))
+  const ui = await openBulk($, on)
+
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 11:00 · bu oturum$/ })).toBeDefined()
+  expect(await peerButtons(ui)).toEqual(['☐ 2. Kurallar'])
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · boşta$/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a check box picks and unpicks, and the count follows', async ($, on) => {
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
