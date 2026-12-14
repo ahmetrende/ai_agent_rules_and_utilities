@@ -184,8 +184,9 @@ const world = (
 const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(output), stderr: '' })
 
 // The titles of the listed cards ("1. Title" without the number), in the order drawn.
-const headings = async (ui: { findAll: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
-  (await ui.findAll({ type: 'Text', text: /^\d+\. / })).map(f => f.text?.replace(/^\d+\. /, ''))
+// The titles of the rows, in the order drawn. Every row has a check box (2026-12-14).
+const headings = async (ui: { findAll: (q: { type: 'Button'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
+  (await ui.findAll({ type: 'Button', text: /^[☐☑] \d+\. / })).map(f => f.text?.replace(/^[☐☑] \d+\. /, ''))
 
 // 2026-11-22 11:22 UTC is 14:22 in Turkey.
 const HIT_AT = Date.parse('2026-11-22T11:22:00Z') / 1000
@@ -290,10 +291,10 @@ test('the pane lists only sessions with a handoff: bold line, warnings, path, pr
     expect(await ui.find({ type: 'Select', key: 'days' })).toBeDefined()
 
     // Numbered titles, newest handoff first, and the small line under each.
-    expect((await ui.findAll({ type: 'Text', text: /^\d+\. / })).map(f => f.text)).toEqual([
-      '1. Zeta işi',
-      '2. Kart akışı',
-      '3. bbbbbbbb',
+    expect((await ui.findAll({ type: 'Button', text: /^[☐☑] \d+\. / })).map(f => f.text)).toEqual([
+      '☐ 1. Zeta işi',
+      '☐ 2. Kart akışı',
+      '☐ 3. bbbbbbbb',
     ])
     expect(await ui.find({ type: 'Text', text: /^mac · work · son hareket 2026-11-23 11:00 · kapalı$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 08:35 · kapalı$/ })).toBeDefined()
@@ -611,7 +612,8 @@ const bulkWorld = (
   output: unknown = OUTPUT,
   archive: () => unknown = NO_ARCHIVE,
 ) => {
-  const w = world(on, [ok(output)], archive)
+  // An array of outputs answers one per sessions.py run; the last one repeats.
+  const w = world(on, Array.isArray(output) ? output.map(ok) : [ok(output)], archive)
   const sends: { to: unknown; text: string }[] = []
   const calls = { agents: 0 }
   on('tool.call', () => {
@@ -665,19 +667,17 @@ const outputWith = (sessions: unknown[]) => ({
   machines: [{ name: 'mac', ok: true, error: null, sessions }],
 })
 
-test('open sessions get a check box; offline and closed ones without a Desktop session do not', async ($, on) => {
+test('every row gets a check box: open, offline and closed (2026-12-14, for the copy)', async ($, on) => {
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
-  // Peer-only row first (newest), then the paired sessions. Zeta (offline) is closed: bold Text.
-  expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 3. Kart akışı', '☐ 4. Notsuz oturum'])
-  expect(await headings(ui)).toContain('Zeta işi')
+  // Peer-only row first (newest), then the paired sessions and the closed ones.
+  expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 2. Zeta işi', '☐ 3. Kart akışı', '☐ 4. Notsuz oturum', '☐ 5. bbbbbbbb'])
+  // Zeta is offline without a Desktop session: its box goes by its transcript, not by a peer key.
   expect(await ui.find({ type: 'Button', key: 'pick:Zeta işi [z1]' })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^Kutu açık oturumlarda ve Desktop listesindeki kapalı veya bağlantısı olmayan oturumlarda var\./ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^2\. Zeta işi$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Her satırda kutu var\. Devir isteği açık oturumlara/ })).toBeDefined()
   // Zeta is listed but offline: not "kapalı", and the hint says what to do.
   expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok \(Yenile'yi dene\)$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /Kutusu olmayan "bağlantı yok" satırı için Yenile'ye bas\./ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -716,20 +716,20 @@ test('an open session where the user typed nothing is hidden and counted', async
   bulkWorld(on, AGENTS, undefined, out)
   const ui = await openBulk($, on)
 
-  expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız peer', '☐ 3. Kart akışı'])
+  expect(await headings(ui)).not.toContain('Notsuz oturum')
   expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toBe(
     'Son 7 gün · Gösterilen: 4 oturum · açık 2 · devir notu olmayan kapalı 0 oturum gösterilmedi · geçmişi olmayan açık 1 gizli',
   )
   await ui.unmount()
 })
 
-test('an offline peer without a Desktop session gets no check box and "Tümünü seç" leaves it out', async ($, on) => {
+test('an offline peer without a Desktop session has a box for the copy and "Tümünü seç" leaves it out', async ($, on) => {
   bulkWorld(on, AGENTS)
   const ui = await openBulk($, on)
 
   await ui.press({ key: 'all' })
   await ui.redraw()
-  expect(await peerButtons(ui)).toEqual(['☑ 1. Yalnız peer', '☑ 3. Kart akışı', '☑ 4. Notsuz oturum'])
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Yalnız peer', '☐ 2. Zeta işi', '☑ 3. Kart akışı', '☑ 4. Notsuz oturum', '☐ 5. bbbbbbbb'])
   expect(await ui.find({ type: 'Button', text: /Seçilenler için devir notu yazdır \(3\)/ })).toBeDefined()
   await ui.unmount()
 })
@@ -759,11 +759,11 @@ test('a peer without a session shows its type and ref, and busy says meşgul', a
   await ui.unmount()
 })
 
-test('a closed session has no box and says kapalı', async ($, on) => {
+test('a closed session without a Desktop session has a box for the copy and says kapalı', async ($, on) => {
   bulkWorld(on, { listing: '', sections: [] })
   const ui = await openBulk($, on)
 
-  expect(await peerButtons(ui)).toHaveLength(0)
+  expect(await peerButtons(ui)).toEqual(['☐ 1. Zeta işi', '☐ 2. Kart akışı', '☐ 3. bbbbbbbb'])
   expect(await ui.findAll({ type: 'Text', text: / · kapalı$/ })).toHaveLength(3)
   expect(await ui.findAll({ type: 'Text', text: / · (boşta|çalışıyor)$/ })).toHaveLength(0)
   await ui.unmount()
@@ -774,7 +774,7 @@ test('a deny from ListAgents shows an error text and the closed rows stay', asyn
   const ui = await openBulk($, on)
 
   expect(await ui.find({ type: 'Text', text: /^Oturum listesi alınamadı: no access$/ })).toBeDefined()
-  expect(await peerButtons(ui)).toHaveLength(0)
+  expect(await ui.findAll({ type: 'Text', text: / · (boşta|çalışıyor|meşgul)$/ })).toHaveLength(0)
   expect((await headings(ui)).length).toBe(3)
   await ui.unmount()
 })
@@ -787,8 +787,8 @@ test('a live peer is paired with the session of the same title and gets a box', 
   // The paired row keeps its handoff data and buttons, and is not listed twice.
   expect(await ui.find({ type: 'Text', text: /^devir notu 2026-11-23 10:30$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'prompt:aaaaaaaa-1111' })).toBeDefined()
-  expect((await headings(ui)).filter(t => t === 'Kart akışı')).toHaveLength(0)
-  expect(await peerButtons(ui)).toContain('☐ 3. Kart akışı')
+  expect((await headings(ui)).filter(t => t === 'Kart akışı')).toHaveLength(1)
+  expect((await ui.find({ type: 'Button', key: 'pick:Kart akışı [k1]' }))?.text).toBe('☐ 3. Kart akışı')
   await ui.unmount()
 })
 
@@ -874,7 +874,7 @@ test('a live peer pairs with the transcript its process holds, not with a newer 
   bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, out)
   const ui = await openBulk($, on)
 
-  expect(await peerButtons(ui)).toEqual(['☐ 2. Kurallar'])
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 2. Kurallar')
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 09:00 · boşta$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · kapalı$/ })).toBeDefined()
   expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
@@ -905,7 +905,8 @@ test('two transcripts that processes of two Desktop sessions hold are not a /cle
   bulkWorld(on, peersNamed({ name: 'RDS', ref: 'r1' }), undefined, out)
   const ui = await openBulk($, on)
 
-  expect(await peerButtons(ui)).toEqual(['☐ 1. RDS'])
+  expect((await ui.find({ type: 'Button', key: 'pick:RDS [r1]' }))?.text).toBe('☐ 1. RDS')
+  expect(await headings(ui)).toEqual(['RDS', 'RDS'])
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · kapalı$/ })).toBeDefined()
   expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).not.toContain('/clear öncesi')
   await ui.unmount()
@@ -958,7 +959,7 @@ test('a running transcript whose Desktop session is not in the list takes no oth
 })
 
 // ListAgents does not list the session that draws the pane.
-test('the session that draws the pane says "bu oturum", has no box and leaves a peer of its name to another row', async ($, on) => {
+test('the session that draws the pane says "bu oturum" and leaves a peer of its name to another row', async ($, on) => {
   const out = outputWith([
     { ...sessionOf('self-id', 'Kurallar', ACTIVE, null), hasPrompt: true },
     sessionOf('k-other', 'Kurallar', ACTIVE - 3600, WRITTEN),
@@ -968,7 +969,7 @@ test('the session that draws the pane says "bu oturum", has no box and leaves a 
   const ui = await openBulk($, on)
 
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 11:00 · bu oturum$/ })).toBeDefined()
-  expect(await peerButtons(ui)).toEqual(['☐ 2. Kurallar'])
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 2. Kurallar')
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · boşta$/ })).toBeDefined()
   await ui.unmount()
 })
@@ -984,8 +985,161 @@ test('the pane still draws when the id of its own session cannot be read', async
   })
   const ui = await openBulk($, on)
 
-  expect(await peerButtons(ui)).toEqual(['☐ 1. Kurallar'])
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☐ 1. Kurallar')
   expect(await ui.findAll({ type: 'Text', text: / · bu oturum$/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+// What ListAgents answers can change between reads: the test changes `sections`.
+type Agents = { listing: string; sections: unknown[] }
+const peerSection = (name: string, ref: string) => ({ kind: 'peers', total: 1, rows: [{ name, ref, status: 'idle' }] })
+
+// Seen 2026-12-14: 16 sessions were picked and the copy left some out.
+test('a picked closed row stays picked when it wakes and gets a peer, and the copy keeps it', async ($, on) => {
+  const ag: Agents = { listing: '', sections: [] }
+  const out = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const w = bulkWorld(on, ag, undefined, out, archiveOf([deskAt('local_k', 'Kurallar', ACTIVE + 30)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_k' })
+  await ui.redraw()
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Kurallar'])
+
+  ag.sections = [peerSection('Kurallar', 'r1')]
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☑ 1. Kurallar')
+  expect(await ui.find({ type: 'Button', text: 'Seçilenlerin bilgilerini kopyala (1)' })).toBeDefined()
+  await ui.press({ key: 'copy-picked' })
+  expect(w.copied.at(-1)!.text).toContain('Oturum ismi: Kurallar')
+  await ui.unmount()
+})
+
+test('a picked open row stays picked when a ListAgents read leaves its peer out', async ($, on) => {
+  const ag: Agents = { listing: '', sections: [peerSection('Kurallar', 'r1')] }
+  bulkWorld(on, ag, undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+
+  ag.sections = []
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Kurallar'])
+  expect(await ui.find({ type: 'Text', text: / · kapalı$/ })).toBeDefined()
+
+  ag.sections = [peerSection('Kurallar', 'r1')]
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'pick:Kurallar [r1]' }))?.text).toBe('☑ 1. Kurallar')
+  await ui.unmount()
+})
+
+test('the count is of picked rows: a pick whose row is gone does not count', async ($, on) => {
+  const ag: Agents = { listing: '', sections: [peerSection('Yalnız', 'y1')] }
+  const w = bulkWorld(on, ag, undefined, outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Yalnız [y1]' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', text: 'Seçilenlerin bilgilerini kopyala (1)' })).toBeDefined()
+
+  ag.sections = []
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', text: 'Seçilenlerin bilgilerini kopyala (0)' })).toBeDefined()
+  await ui.press({ key: 'copy-picked' })
+  expect(w.copied).toHaveLength(0)
+  expect(w.toasts.at(-1)).toBe('Önce oturum seç')
+  await ui.unmount()
+})
+
+test('a picked row that no request reaches is listed as not sent, and no read follows', async ($, on) => {
+  const out = outputWith([
+    { ...sessionOf('self-id', 'Panel', ACTIVE, WRITTEN), hasPrompt: true },
+    sessionOf('k-x', 'Kapalı iş', ACTIVE - 3600, WRITTEN),
+  ])
+  const w = bulkWorld(on, { listing: '', sections: [] }, undefined, out)
+  on('session.id', () => ({ value: 'self-id' }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:sess:mac:self-id' })
+  await ui.press({ key: 'pick:sess:mac:k-x' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+
+  expect(w.sends).toHaveLength(0)
+  expect(w.toasts.at(-1)).toBe('0 gönderildi, 2 gönderilemedi')
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: paneli açan oturum, devir notunu bu oturumda iste' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: ulaşılamıyor: açık değil, Desktop listesinde de yok' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Devir isteği hiçbir oturuma gönderilemedi (2)' })).toBeDefined()
+  const runs = w.runs.length
+  await w.clock.advance(60_000)
+  expect(w.runs.length).toBe(runs)
+  await ui.unmount()
+})
+
+// NOW is 12:05 in Turkey.
+test('after a send the pane reads the notes every 20 s and says when all are written', async ($, on) => {
+  const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const after = outputWith([sessionOf('k1', 'Kurallar', NOW / 1000 + 40, NOW / 1000 + 30)])
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, before, after])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+  expect(w.sends[0]!.text).toContain("'touch -c'")
+  expect(w.sends[0]!.text).toContain("'zaten güncel'")
+  expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · not bekleniyor$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  // A copy now says which note is not in yet.
+  await ui.press({ key: 'copy-picked' })
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum) · 1 oturumun notu henüz yazılmadı')
+
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(w.runs.length).toBe(2)
+  expect(w.toasts).not.toContain('Devir notu yazdırma bitti (1/1)')
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(w.runs.length).toBe(3)
+  expect(w.toasts.at(-1)).toBe('Devir notu yazdırma bitti (1/1)')
+  expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · not yazıldı 12:05 TR$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Devir notu yazdırma bitti: 1/1 yazıldı' })).toBeDefined()
+  await w.clock.advance(120_000)
+  expect(w.runs.length).toBe(3)
+  await ui.unmount()
+})
+
+test('a note that does not come in 20 min ends the reads with a toast that says so', async ($, on) => {
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)]))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await ui.press({ key: 'send' })
+
+  await w.clock.advance(20 * 60_000)
+  await ui.redraw()
+  expect(w.toasts.at(-1)).toBe('Devir notu yazdırma bitti: 0/1 yazıldı, 1 oturum 20 dk içinde yazmadı')
+  expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · 20 dk içinde not yazılmadı$/ })).toBeDefined()
+  const runs = w.runs.length
+  await w.clock.advance(60_000)
+  expect(w.runs.length).toBe(runs)
+  await ui.unmount()
+})
+
+test('the copy reads the notes again first, unless the last read is new', async ($, on) => {
+  const old = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
+  const fresh = outputWith([{ ...sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN), handoff: { ...handoffOf(WRITTEN + 60), prompt: 'yeni not' } }])
+  const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [old, fresh])
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kurallar [r1]' })
+  await w.clock.advance(16_000)
+
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
+  expect(w.toasts).toContain('Devir notları yeniden okunuyor')
+  expect(w.copied.at(-1)!.text).toContain('Prompt: yeni not')
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum)')
+  // A second press right after copies at once.
+  await ui.press({ key: 'copy-picked' })
+  expect(w.runs.length).toBe(2)
   await ui.unmount()
 })
 
@@ -1012,8 +1166,8 @@ test('"Tümünü seç" picks only the live rows and "Seçimi temizle" clears', a
   await ui.press({ key: 'all' })
   await ui.redraw()
   const labels = await peerButtons(ui)
-  expect(labels).toHaveLength(3)
-  expect(labels.every(l => l?.startsWith('☑'))).toBe(true)
+  expect(labels).toHaveLength(5)
+  expect(labels.filter(l => l?.startsWith('☑'))).toHaveLength(3)
   // Three live rows, not the five rows shown.
   expect(await ui.find({ type: 'Button', text: /\(3\)$/ })).toBeDefined()
 
@@ -1055,7 +1209,7 @@ test('the send button sends to "Name [ref]" with the marker and the name', async
   expect(w.sends[0]!.text).toContain('Kart akışı-handoff-')
   expect(w.sends[0]!.text).toContain('# Kart akışı — devir notu')
   expect(w.toasts.at(-1)).toBe('2 oturuma gönderildi')
-  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi \d{2}:\d{2} TR$/ })).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: /^devir isteği gönderildi \d{2}:\d{2} TR · not bekleniyor$/ })).toHaveLength(2)
   await ui.unmount()
 })
 
@@ -1112,7 +1266,7 @@ test('the copy button puts a transfer text of the picked sessions on the clipboa
   expect(text).toContain('Oturum ismi: Kart akışı\nMakine: mac\nKlasör: /w/cards\n')
   expect(text).toContain('Oturum ismi: Notsuz oturum')
   expect(text).toContain(`Prompt: devir notu yok. Transcript: ${TRANSCRIPT_N}`)
-  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı')
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (2 oturum) · okunamayan makine: broken')
   await ui.unmount()
 })
 
@@ -1151,13 +1305,13 @@ test('the list is sorted by last activity, not by handoff time', async ($, on) =
   const ui = await openBulk($, on)
 
   // The peer-only row counts as the newest.
-  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['B işi', 'A işi'])
-  expect(await peerButtons(ui)).toEqual(['☐ 1. Yalnız'])
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Yalnız', 'B işi', 'A işi'])
+  expect((await ui.find({ type: 'Button', key: 'pick:Yalnız [y1]' }))?.text).toBe('☐ 1. Yalnız')
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:48 · kapalı$/ })).toBeDefined()
 
   await ui.select({ key: 'sort', value: 'handoff-old' })
   await ui.redraw()
-  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['A işi', 'B işi'])
+  expect((await headings(ui)).map(t => t?.split(' · ')[0]).filter(t => t !== 'Yalnız')).toEqual(['A işi', 'B işi'])
   await ui.unmount()
 })
 

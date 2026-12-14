@@ -55,6 +55,8 @@
 # UserPromptSubmit the hook then needs no threshold: it creates the pending marker, writes
 # the bulk flag (<state>/<session>.bulk) and the turn start, and sends the same rules,
 # paths and later checks as the threshold request, under a "Bulk handoff request" header.
+# A session whose handoff is still current only touches the two notes (2026-12-14): the
+# /oturum pane reads the file time to see that the request is done.
 # The threshold reset (context below the threshold) keeps the pending marker, the turn file
 # and the checks of such a turn while the bulk flag and the marker exist. The next
 # UserPromptSubmit without the marker removes the bulk flag with the other files.
@@ -801,7 +803,7 @@ main() {
             gitnote=$(git_note "$proj" "$handoff")
             handoff_body "$handoff" "$name" "$title" "$detail" "$detail_rules"
             IFS= read -r -d '' msg <<EOF
-Bulk handoff request: the user asked from the /oturum pane of another session that this session writes its handoff now (a usage limit or an account switch is near). Do not start new work. Pause the current work at a safe point in this reply. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, the reason 'toplu devir', the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
+Bulk handoff request: the user asked from the /oturum pane of another session that this session writes its handoff now (a usage limit or an account switch is near). Do not start new work. Pause the current work at a safe point in this reply. If ${handoff} exists and nothing new happened since it was last written (no new work, decision, approval, open question or next step), do not rewrite the notes: run 'touch -c' with Bash on ${handoff} and ${detail} (the pane sees the request done from the file time), and say 'zaten güncel' in one line. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, the reason 'toplu devir', the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
 EOF
             msg="${msg}${BODY}${gitnote}"
             log "bulk handoff request for $(clean "$session" 60)"

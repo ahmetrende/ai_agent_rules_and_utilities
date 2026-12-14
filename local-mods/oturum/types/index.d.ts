@@ -100,8 +100,13 @@ export type OturumPeers = {
   offline?: OturumPeer[]
 }
 
-// The result of the last bulk send to one peer. at is epoch milliseconds.
-export type OturumSent = { at: number; ok: boolean; reason?: string }
+// One session of the last bulk handoff request. ids are the ids of its row at the send (its
+// check box key, Desktop session and transcript): any of them finds the row after a refresh.
+// at is epoch milliseconds. ok is false when the request did not reach the session.
+export type OturumSent = { ids: string[]; title: string; at: number; ok: boolean; reason?: string }
+
+// The last bulk handoff request: its start (epoch milliseconds) and one item per picked row.
+export type OturumBulk = { at: number; items: OturumSent[] }
 
 // Sessions the Desktop app archived, from its session list. at is epoch milliseconds. Each key is
 // "<title>\n<folder>" (the cwd without its worktree part) and is listed only when every session
@@ -163,10 +168,10 @@ declare module 'claude-code' {
       machine: Shaped<string>
       sort: Shaped<string>
       days: Shaped<number>
-      // Bulk handoff: live peers, the picked keys, and the last send result per key.
+      // Bulk handoff: live peers, the picked row ids, and the last bulk request.
       peers: Shaped<OturumPeers | null>
       picked: Shaped<string[]>
-      sent: Shaped<Record<string, OturumSent>>
+      sent: Shaped<OturumBulk | null>
       // Archived sessions (Desktop app list) and the toggle that shows them anyway.
       archived: Shaped<OturumArchived | null>
       showArchived: Shaped<boolean>
