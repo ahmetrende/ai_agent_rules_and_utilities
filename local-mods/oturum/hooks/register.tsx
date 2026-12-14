@@ -202,6 +202,9 @@ type Row = {
   isArchived: boolean
   // True for a closed row that went on after /clear in a newer transcript (shown only by the toggle).
   isCleared: boolean
+  // True for a closed row with the same title and folder as a newer shown row (an old copy).
+  // Only marked, never hidden (2026-12-14, user request).
+  isStale: boolean
   // True for a row whose session ListAgents lists as offline at the last refresh: the session is
   // there, but no message reaches it now. Seen 2026-11-30 with Remote Control sessions on an SSH
   // machine: offline at one refresh, idle at the next.
@@ -308,6 +311,8 @@ const archiveKey = (s: OturumSession): string => `${s.title}\n${folderOf(s)}`
 // A closed session the Desktop app archived is left out unless showAll, and counted in
 // archivedHidden. A closed session that went on after /clear is left out unless showCleared,
 // and counted in clearedHidden. A row with a live peer is never left out.
+// A closed row with the same title and folder as a newer shown row gets isStale (marked, not
+// hidden; 2026-12-14, user request).
 const buildRows = (
   d: OturumData,
   pe: OturumPeers | null,
@@ -384,6 +389,7 @@ const buildRows = (
         last: null,
         isArchived: false,
         isCleared: false,
+        isStale: false,
         isOffline: false,
         handoffFromClear: false,
         desk: null,
@@ -431,6 +437,7 @@ const buildRows = (
     rows.push({
       isArchived,
       isCleared,
+      isStale: false,
       isOffline: !peer && offlinePairs.has(x.session),
       desk: deskOf.get(x.session) ?? null,
       // An offline session is reached the same way as a closed one: send_message goes through the
@@ -446,6 +453,19 @@ const buildRows = (
       // The last real record: the file time can be later (a cost record at the end).
       last: x.session.lastRecord ?? x.session.lastActivity ?? 0,
     })
+  }
+  // Mark old copies once the shown rows are final: a closed row is stale when another shown row
+  // with a session, the same title and the same folder has a newer last activity. Rows left out
+  // above (archived, /clear) do not count. Peer-only rows have no session and are skipped.
+  const newestShown = new Map<string, number>()
+  for (const r of rows) {
+    if (!r.session?.title) continue
+    const key = archiveKey(r.session)
+    newestShown.set(key, Math.max(newestShown.get(key) ?? 0, r.last ?? 0))
+  }
+  for (const r of rows) {
+    if (r.peer || !r.session?.title) continue
+    r.isStale = (newestShown.get(archiveKey(r.session)) ?? 0) > (r.last ?? 0)
   }
   return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden, byDesk }
 }
@@ -1122,7 +1142,9 @@ export const register: Register = on => {
           ? 'arşivlendi'
           : r.isCleared
             ? '/clear öncesi'
-            : 'kapalı'
+            : r.isStale
+              ? 'eski kopya'
+              : 'kapalı'
       const head = `${i + 1}. ${r.title}`
       const caption = s
         ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}`

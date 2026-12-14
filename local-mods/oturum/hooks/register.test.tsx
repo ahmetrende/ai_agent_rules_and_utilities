@@ -1088,6 +1088,41 @@ test('an archived worktree session whose last cwd is a subfolder is hidden', asy
   await ui.unmount()
 })
 
+// A second "Zeta işi" session on ubuntu, copied from OUTPUT with its own id and times.
+// `older` puts it before the original; `cwd` moves it to another folder.
+const withZetaCopy = (older: boolean, cwd?: string) => {
+  const out = JSON.parse(JSON.stringify(OUTPUT))
+  const ubuntu = out.machines.find((m: { name: string }) => m.name === 'ubuntu')
+  const zeta = ubuntu.sessions.find((s: { title: string }) => s.title === 'Zeta işi')
+  const copy = JSON.parse(JSON.stringify(zeta))
+  copy.sessionId = 'eeeeeeee-5555'
+  copy.lastActivity = zeta.lastActivity + (older ? -3600 : 3600)
+  copy.handoff.writtenAt = zeta.handoff.writtenAt + (older ? -3600 : 3600)
+  copy.handoff.path = '/srv/zeta/.claude/z2-handoff-eeeeeeee-5555.md'
+  if (cwd) copy.cwd = cwd
+  ubuntu.sessions.push(copy)
+  return out
+}
+
+test('two closed sessions with the same title and folder: the older one says "eski kopya"', async ($, on) => {
+  world(on, [ok(withZetaCopy(true))])
+  const ui = await openBulk($, on)
+
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · eski kopya$/ })).toHaveLength(1)
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · kapalı$/ })).toHaveLength(1)
+  expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('the same title in another folder is not an old copy', async ($, on) => {
+  world(on, [ok(withZetaCopy(true, '/srv/zeta2'))])
+  const ui = await openBulk($, on)
+
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · kapalı$/ })).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
 // Over the engine's MCP output limit, $.mcp.call gets a note that names the file holding the
 // result (seen 2026-12-14: 137 Desktop sessions, 100,798 characters).
 const SAVED_PATH = '/cfg/projects/p/s1/tool-results/mcp-ccd_session_mgmt-list_sessions-1-abc.txt'
