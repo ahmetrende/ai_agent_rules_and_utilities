@@ -314,7 +314,7 @@ test('a timer keeps the time current between readings and writes no file', async
   expect(w.writes.length).toBe(2)
 })
 
-test('the timer draws only when the text changed', async ($, on) => {
+test('a reading draws only when the text changed, the timer draws every minute', async ($, on) => {
   const w = world(on, ENV)
   const clock = w.clock
   await clock.set(at('2026-10-27T09:45:10Z'))
@@ -322,9 +322,11 @@ test('the timer draws only when the text changed', async ($, on) => {
   await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
   await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['context'] })
   expect(w.status.length).toBe(1)
+  // The same text again: an app that attached again to the session gets the line back.
   await clock.set(at('2026-10-27T10:41:30Z'))
+  const before = w.status.filter(t => t === '5-hour limit reset, Weekly 91%').length
   await clock.advance(5 * 60_000)
-  expect(w.status.filter(t => t === '5-hour limit reset, Weekly 91%').length).toBe(1)
+  expect(w.status.filter(t => t === '5-hour limit reset, Weekly 91%').length).toBe(before + 5)
 })
 
 test('before the first reading the timer draws nothing', async ($, on) => {

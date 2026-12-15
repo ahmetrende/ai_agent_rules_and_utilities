@@ -40,6 +40,10 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 // readings; the percentages change only with a reading. After resetsAt the line says
 // "5-hour limit reset" until the next reading. A reload shows the session's own last reading
 // again (from $.store, written by this session), and writes no file.
+//
+// The timer sends the line every time, also when the text did not change (2026-12-15): after the
+// app attached again to a running SSH session, the line was gone until its text changed. A
+// reading still sends the line only when the text changed.
 
 const ID = /^[A-Za-z0-9-]{8,64}$/
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -121,12 +125,13 @@ const label = (w: Window, nowMs: number): string => {
   return `${pct} (${span(Math.min(FIVE_HOUR_S, FIVE_HOUR_S - left))})`
 }
 
-// Draws the status line from `shown`; skips the call when the text did not change.
-const draw = async ($: EngineInterface) => {
+// Draws the status line from `shown`. Without `always` it skips the call when the text did not
+// change; the timer passes `always`, so an app that lost the line gets it again within a minute.
+const draw = async ($: EngineInterface, always = false) => {
   if (shown.length === 0) return
   const now = await $.clock.now()
   const text = shown.map(w => label(w, now)).join(', ')
-  if (text === lastText) return
+  if (text === lastText && !always) return
   lastText = text
   $.ui.status(text)
 }
@@ -317,7 +322,7 @@ export const register: Register = on => {
       }
       timer?.cancel()
       timer = $.clock.every(REFRESH_MS, () => {
-        draw($).catch(err =>
+        draw($, true).catch(err =>
           $.ui.log(`usage: status not drawn: ${String(err).slice(0, 200)}`, { to: 'debug' }),
         )
       })
