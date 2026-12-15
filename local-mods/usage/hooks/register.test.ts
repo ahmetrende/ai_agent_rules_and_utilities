@@ -77,7 +77,7 @@ test('a measurement is written in the usage.json shape, per account', async ($, 
   expect(r.surfaces).toEqual(['desktop'])
   const hist = w.writes.find(x => x.path === `/home/u/.claude/usage-feed/history-${ACCT}.jsonl`)
   expect(hist!.text.trim().split('\n').length).toBe(1)
-  expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:04), Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:04) · W 91%')
   expect(w.logs.some(l => l.to === 'debug' && /usage \(measure\)/.test(l.text))).toBe(true)
   expect(w.logs.filter(l => l.to === 'transcript').length).toBe(0)
 })
@@ -256,24 +256,24 @@ test('under an hour into the window the hours read 00', async ($, on) => {
   const w = world(on, ENV)
   const ws = [{ kind: 'five_hour', percentUsed: 10, resetsAt: '2026-10-27T14:05:00Z' }]
   await $.session.measure({ context: CONTEXT, rateLimits: ws, changed: ['rateLimits'] })
-  expect(w.status.at(-1)).toBe('5-hour limit 10% (00:40)')
+  expect(w.status.at(-1)).toBe('5h 10% (00:40)')
 })
 
-test('past the reset time the status says 5-hour limit reset', async ($, on) => {
+test('past the reset time the status says 5h reset', async ($, on) => {
   const w = world(on, ENV)
   const ws = [
     { kind: 'five_hour', percentUsed: 80, resetsAt: '2026-10-27T09:44:59Z' },
     { kind: 'seven_day', percentUsed: 50, resetsAt: '2026-10-31T20:00:00Z' },
   ]
   await $.session.measure({ context: CONTEXT, rateLimits: ws, changed: ['rateLimits'] })
-  expect(w.status.at(-1)).toBe('5-hour limit reset, Weekly 50%')
+  expect(w.status.at(-1)).toBe('5h reset · W 50%')
 })
 
 test('a five_hour window without a reset time shows no time', async ($, on) => {
   const w = world(on, ENV)
   const ws = [{ kind: 'five_hour', percentUsed: 7 }, { kind: 'seven_day', percentUsed: 3, resetsAt: 'x' }]
   await $.session.measure({ context: CONTEXT, rateLimits: ws, changed: ['rateLimits'] })
-  expect(w.status.at(-1)).toBe('5-hour limit 7%, Weekly 3%')
+  expect(w.status.at(-1)).toBe('5h 7% · W 3%')
 })
 
 test('the debug line keeps the percentages alone, and nothing goes to the transcript', async ($, on) => {
@@ -286,7 +286,7 @@ test('the debug line keeps the percentages alone, and nothing goes to the transc
   expect(w.logs.filter(l => l.to === 'transcript').length).toBe(0)
 })
 
-test('the status line uses the names of the usage card', async ($, on) => {
+test('the status line shows only the 5-hour and weekly windows, in short names', async ($, on) => {
   const w = world(on, ENV)
   const ws = [
     { kind: 'five_hour', percentUsed: 7 },
@@ -294,7 +294,7 @@ test('the status line uses the names of the usage card', async ($, on) => {
     { kind: 'seven_day_opus', percentUsed: 1 },
   ]
   await $.session.measure({ context: CONTEXT, rateLimits: ws, changed: ['rateLimits'] })
-  expect(w.status.at(-1)).toBe('5-hour limit 7%, Weekly 3%, Weekly · Opus 1%')
+  expect(w.status.at(-1)).toBe('5h 7% · W 3%')
 })
 
 test('a timer keeps the time current between readings and writes no file', async ($, on) => {
@@ -303,14 +303,14 @@ test('a timer keeps the time current between readings and writes no file', async
   await clock.set(at('2026-10-27T09:45:00Z'))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
   await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
-  expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:04), Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:04) · W 91%')
   expect(w.writes.length).toBe(2)
   await clock.advance(60_000)
-  expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:05), Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:05) · W 91%')
   await clock.advance(30 * 60_000)
-  expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:35), Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:35) · W 91%')
   await clock.set(at('2026-10-27T10:41:30Z'))
-  expect(w.status.at(-1)).toBe('5-hour limit reset, Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h reset · W 91%')
   expect(w.writes.length).toBe(2)
 })
 
@@ -324,9 +324,9 @@ test('a reading draws only when the text changed, the timer draws every minute',
   expect(w.status.length).toBe(1)
   // The same text again: an app that attached again to the session gets the line back.
   await clock.set(at('2026-10-27T10:41:30Z'))
-  const before = w.status.filter(t => t === '5-hour limit reset, Weekly 91%').length
+  const before = w.status.filter(t => t === '5h reset · W 91%').length
   await clock.advance(5 * 60_000)
-  expect(w.status.filter(t => t === '5-hour limit reset, Weekly 91%').length).toBe(before + 5)
+  expect(w.status.filter(t => t === '5h reset · W 91%').length).toBe(before + 5)
 })
 
 test('before the first reading the timer draws nothing', async ($, on) => {
@@ -343,7 +343,7 @@ test("a reload shows this session's last reading again, with the time now", asyn
   const w = world(on, ENV, { last })
   await w.clock.set(at('2026-10-27T10:00:00Z'))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
-  expect(w.status.at(-1)).toBe('5-hour limit 22.5% (04:19), Weekly 91%')
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:19) · W 91%')
   expect(w.writes.length).toBe(0)
 })
 

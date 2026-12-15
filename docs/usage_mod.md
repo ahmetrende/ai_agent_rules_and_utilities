@@ -91,16 +91,17 @@ Olaylar:
 
 Durum satırı (sürüm 0.2.1):
 
-- Biçim: `5-hour limit 6% (02:47), Weekly 45%`. 2026-12-14'ten beri başta `plan:` yok. Uygulama satırın başına mod adını yazar. Pencere adları Desktop'taki kullanım kartıyla aynıdır: "5-hour limit", "Weekly"; tek modelin haftalık penceresi "Weekly · Opus" gibi. Parantezdeki süre 5 saatlik pencerenin geçen kısmıdır, saat:dakika olarak yazılır ve tam dakikaya aşağı yuvarlanır. 1 saatin altında saat `00` olur: `(00:40)`. Pencerenin 5 saat olduğu bilindiği için toplam yazılmaz.
+- Biçim: `5h 6% (02:47) · W 45%`. 2026-12-14'ten beri başta `plan:` yok. Uygulama satırın başına mod adını yazar. `5h` 5 saatlik penceredir, `W` bütün modellerin haftalık penceresidir. Tek modelin haftalık penceresi satırda gösterilmez.
+- 2026-12-15'e kadar biçim `5-hour limit 6% (02:47), Weekly 45%` idi. O gün Desktop'un web arayüzü değişti. Mesaj kutusunun altına klasör, makine ve branch menüleri geldi. Uzun satır SSH oturumunda `5-hour limit 4...` diye kesildi. Kullanıcı kısa biçimi seçti. Parantezdeki süre 5 saatlik pencerenin geçen kısmıdır, saat:dakika olarak yazılır ve tam dakikaya aşağı yuvarlanır. 1 saatin altında saat `00` olur: `(00:40)`. Pencerenin 5 saat olduğu bilindiği için toplam yazılmaz.
 - 0.2.0 sürümü süreyi `(2h47m/5h)` biçiminde yazıyordu. 0.2.1 bunu `(02:47)` yaptı.
 - Hesap: pencere `resetsAt` anında biter, 5 saat önce başlamıştır. Geçen süre = 5 saat − (`resetsAt` − şimdi).
-- Zamanlayıcı satırı dakikada bir yeniden çizer. Metin değişmediyse `$.ui.status` çağrılmaz. Zamanlayıcı dosya yazmaz.
+- Zamanlayıcı satırı dakikada bir gönderir. Metin aynı olsa da `$.ui.status` çağrılır (2026-12-15). Neden: uygulama çalışan SSH oturumuna yeniden bağlanınca satır kayboluyordu ve metin değişene kadar geri gelmiyordu. Okumadan gelen çizim yalnız metin değişince gönderir. Zamanlayıcı dosya yazmaz.
 - Yüzdeler yalnız yeni okumayla değişir (`session.measure` veya heartbeat). Süre ise her dakika güncellenir.
-- `resetsAt` geçtiyse satır yeni okumaya kadar `5-hour limit reset` der. Eski yüzde gösterilmez.
+- `resetsAt` geçtiyse satır yeni okumaya kadar `5h reset` der. Eski yüzde gösterilmez.
 - `resetsAt` yoksa veya okunamıyorsa yalnız yüzde yazılır.
 - İlk okumadan önce satır boştur.
 - Transcript'teki soluk satır değişmedi: yalnız yüzdeleri yazar (`usage (measure): five_hour 5%, seven_day 22%`).
-- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage): 5-hour limit ...`.
+- Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage): 5h ...`.
 
 Yazdığı yerler (`<config>` = `CLAUDE_CONFIG_DIR` veya `~/.claude`):
 

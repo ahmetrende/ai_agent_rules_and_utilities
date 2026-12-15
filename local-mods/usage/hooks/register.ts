@@ -30,7 +30,10 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 // 16 %). So the heartbeat writes only after a session.measure in the current turn, and a
 // reload writes nothing: the figures are trusted again at the next session.measure.
 //
-// Status line (2026-11-08): "5-hour limit 6% (02:47), Weekly 45%". No "plan:" prefix since
+// Status line: "5h 6% (02:47) · W 45%" since 2026-12-15 (before: "5-hour limit 6% (02:47), Weekly
+// 45%"). The app's composer bar got folder, host and branch chips, and the long line was cut after
+// "5-hour limit 4..." in SSH sessions; the user chose the short form, with no window of one model
+// (for example seven_day_fable). The files keep every window. No "plan:" prefix since
 // 2026-12-14: the app already writes the mod name before the line, and $.ui.status has no
 // option to hide that name. So the mod was renamed from usage-feed to usage the same day. The
 // data folder <config>/usage-feed kept its name: the hooks and the oturum mod read it. The time in
@@ -38,7 +41,7 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 // it began FIVE_HOUR_S before that. A timer started at session.start draws the line again
 // every REFRESH_MS from the last reading of this module, so the time stays current between
 // readings; the percentages change only with a reading. After resetsAt the line says
-// "5-hour limit reset" until the next reading. A reload shows the session's own last reading
+// "5h reset" until the next reading. A reload shows the session's own last reading
 // again (from $.store, written by this session), and writes no file.
 //
 // The timer sends the line every time, also when the text did not change (2026-12-15): after the
@@ -104,17 +107,15 @@ const span = (s: number): string => {
   return `${two(Math.floor(m / 60))}:${two(m % 60)}`
 }
 
-// One window as the status line shows it, at the time nowMs.
-// The names the app's usage card uses (2026-11-24): "5-hour limit", "Weekly". A weekly
-// window of one model, for example seven_day_opus, reads "Weekly · Opus".
-const windowName = (kind: string): string => {
-  if (kind === 'five_hour') return '5-hour limit'
-  if (kind === 'seven_day') return 'Weekly'
-  const model = /^seven_day_(.+)$/.exec(kind)
-  if (model) return `Weekly · ${model[1]!.charAt(0).toUpperCase()}${model[1]!.slice(1)}`
-  return kind
+// The short name of a window on the status line: "5h" for the 5-hour window, "W" for the weekly
+// window of all models. Other windows (a weekly window of one model) are not shown: null.
+const windowName = (kind: string): string | null => {
+  if (kind === 'five_hour') return '5h'
+  if (kind === 'seven_day') return 'W'
+  return null
 }
 
+// One window as the status line shows it, at the time nowMs.
 const label = (w: Window, nowMs: number): string => {
   const pct = `${windowName(w.kind)} ${w.percentUsed}%`
   if (w.kind !== 'five_hour') return pct
@@ -130,7 +131,11 @@ const label = (w: Window, nowMs: number): string => {
 const draw = async ($: EngineInterface, always = false) => {
   if (shown.length === 0) return
   const now = await $.clock.now()
-  const text = shown.map(w => label(w, now)).join(', ')
+  const text = shown
+    .filter(w => windowName(w.kind) !== null)
+    .map(w => label(w, now))
+    .join(' · ')
+  if (!text) return
   if (text === lastText && !always) return
   lastText = text
   $.ui.status(text)
