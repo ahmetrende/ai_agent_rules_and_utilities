@@ -26,6 +26,8 @@ import type {
 // and a sort order. A time select sets how many days back the script looks (default 7).
 // The copy buttons write a transfer text (marker [oturum:tasima v1]) for the picked sessions
 // and for a session with child sessions. The oturum-tasi skill reads it in another login.
+// A child session (Desktop startedBy) whose parent is a row of the list has no row of its own
+// (2026-12-17, user request): the parent's copy and bulk request take its child sessions too.
 // A request to a session whose note the pane sees as current also holds [oturum:not-guncel]:
 // only then does the hook let the session touch its notes in place of a new write.
 
@@ -1017,12 +1019,15 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
       $.ui.toast(`Seçilen oturumlar listede yok (${groups.length}). Yenile'ye bas.`)
       return
     }
+    // The child sessions of the picked rows get the request too.
+    const desktop = (await read($, archived))?.desktop ?? []
+    const family = withChildren({ desktop, byDesk: built!.byDesk }, picks.rows, built!.rows, await selfIdOf($))
     // Open sessions in ListAgents order, then closed ones in Desktop list order, then the rest.
     const peerOrder = ((await read($, peers))?.rows ?? []).map(p => p.key)
-    const deskOrder = ((await read($, archived))?.desktop ?? []).map(d => d.id)
+    const deskOrder = desktop.map(d => d.id)
     const rank = (r: Row): [number, number] =>
       r.peer ? [0, peerOrder.indexOf(r.peer.key)] : r.wake ? [1, deskOrder.indexOf(r.wake.id)] : [2, 0]
-    const list = picks.rows
+    const list = family.rows
       .map((r, i) => ({ r, i, k: rank(r) }))
       .sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i)
       .map(x => x.r)
@@ -1048,7 +1053,8 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
       // The ids of the picks that found the row go with it: a row found by its peer key while its
       // machine could not be read keeps its transcript id, so its note can still be followed.
       const pickIds = groups.filter(g => rowOfGroup(g, built!.rows) === r).flat()
-      const base = { ids: [...new Set([...rowIds(r), ...pickIds])], title: r.title, at }
+      const kidDesk = family.deskOf.get(r)
+      const base = { ids: [...new Set([...rowIds(r), ...pickIds, ...(kidDesk ? [`desk:${kidDesk}`] : [])])], title: r.title, at }
       const text = (name: string) => bulkText(name, fresh && mayTouchOf(r) ? r.session!.sessionId : null)
       try {
         if (r.peer) {
@@ -1091,7 +1097,8 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
     lastSendEnd = await $.clock.now()
     await save(follow ? {} : { stoppedAt: lastSendEnd })
     $.ui.toast(
-      `${failCount === 0 ? `${okCount} oturuma gönderildi` : `${okCount} gönderildi, ${failCount} gönderilemedi`}${lostPart(picks.lost)}`,
+      `${failCount === 0 ? `${okCount} oturuma gönderildi` : `${okCount} gönderildi, ${failCount} gönderilemedi`}` +
+        `${family.children > 0 ? ` (${family.children} alt oturum dahil)` : ''}${lostPart(picks.lost)}`,
     )
   } catch (err) {
     $.ui.log(`oturum: bulk send failed: ${String(err).slice(0, 200)}`, { to: 'debug' })
@@ -1130,24 +1137,26 @@ const copyPicked = async ($: EngineInterface, surface: string | undefined): Prom
       $.ui.toast(`Seçilen oturumlar listede yok (${groups.length})${d?.error ? `: ${d.error}` : ''}. Kopyalanmadı.`)
       return
     }
-    const bulk = shownBulk(await read($, sent), await $.clock.now())
-    const waiting = picks.rows.filter(r => {
-      const item = sentItemOf(bulk, r, built.rows)
-      return !!item?.ok && isTracked(item) && writtenFor(item, built.rows) === null
-    }).length
-    const bad = d.machines.filter(m => !m.ok).map(m => m.name)
-    const note = [
-      ` (${picks.rows.length} oturum)`,
-      ...(waiting > 0 ? [` · ${waiting} oturumun notu henüz yazılmadı`] : []),
-      lostPart(picks.lost),
-      ...(bad.length > 0 ? [` · okunamayan makine: ${bad.join(', ')}`] : []),
-    ].join('')
     const ctx: TransferCtx = {
       machines: d.machines,
       desktop: (await read($, archived))?.desktop ?? [],
       byDesk: built.byDesk,
     }
-    const isCopied = await copy($, transferText(ctx, picks.rows), surface, 'Seçilenlerin bilgileri', note)
+    const transfer = transferOf(ctx, picks.rows)
+    // The notes of the child sessions that a bulk request reached count too.
+    const bulk = shownBulk(await read($, sent), await $.clock.now())
+    const waiting = withChildren(ctx, picks.rows, built.rows, await selfIdOf($)).rows.filter(r => {
+      const item = itemOfTarget(bulk, r, built.rows)
+      return !!item?.ok && isTracked(item) && writtenFor(item, built.rows) === null
+    }).length
+    const bad = d.machines.filter(m => !m.ok).map(m => m.name)
+    const note = [
+      ` (${picks.rows.length} oturum${transfer.children > 0 ? `, ${transfer.children} alt oturum` : ''})`,
+      ...(waiting > 0 ? [` · ${waiting} oturumun notu henüz yazılmadı`] : []),
+      lostPart(picks.lost),
+      ...(bad.length > 0 ? [` · okunamayan makine: ${bad.join(', ')}`] : []),
+    ].join('')
+    const isCopied = await copy($, transfer.text, surface, 'Seçilenlerin bilgileri', note)
     // A press in the retry window does not move it: the next press after it reads again.
     copyFailedAt = isCopied ? 0 : retry ? copyFailedAt : await $.clock.now()
     if (!isCopied) {
@@ -1409,10 +1418,170 @@ const blockLines = (node: TransferNode, indent: string): string[] => [
 // True when the row's Desktop session started at least one session that is not archived.
 const hasChildren = (ctx: TransferCtx, r: Row): boolean => !!r.desk && childrenOf(ctx, r.desk.id).length > 0
 
-// The transfer text of some rows: the marker line, then one top block per row with its child
-// sessions. A row that is written in the tree of another row is written only in that tree. A
-// row deeper than MAX_DEPTH under another row is its own top block.
-const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => {
+// The Desktop sessions that the transfer text of the row writes under it: its child sessions
+// and theirs, down to MAX_DEPTH levels, in the order of the text.
+const descendantsOf = (ctx: Pick<TransferCtx, 'desktop'>, r: Row): OturumDesktop[] => {
+  if (!r.desk) return []
+  const seen = new Set<string>([r.desk.id])
+  const out: OturumDesktop[] = []
+  const walk = (id: string, level: number): void => {
+    if (level > MAX_DEPTH) return
+    for (const d of ctx.desktop) {
+      if (d.startedBy !== id || seen.has(d.id)) continue
+      seen.add(d.id)
+      out.push(d)
+      walk(d.id, level + 1)
+    }
+  }
+  walk(r.desk.id, 2)
+  return out
+}
+
+// The rows the list draws from the rows the filters let through (listed). A row is left out
+// when a drawn row of listed writes it in its transfer text: a parent at most MAX_DEPTH - 1
+// levels up that is in listed and is not left out itself. So a session too deep for the text of
+// a drawn row has its own row. A picked row is drawn anyway (a pick from before a refresh or a
+// search); it does not leave out the rows under it. Answers the rows and the count left out.
+const topRows = (
+  ctx: Pick<TransferCtx, 'desktop'>,
+  listed: readonly Row[],
+  picked: ReadonlySet<Row>,
+): { rows: Row[]; children: number } => {
+  const byId = new Map(ctx.desktop.map(d => [d.id, d] as const))
+  const listedIds = new Set(listed.flatMap(r => (r.desk ? [r.desk.id] : [])))
+  const memo = new Map<string, boolean>()
+  // A session is started after the one that started it, so startedBy should have no loop. On a
+  // broken list the walk stops where it comes back to a session it is on: a loop does not leave
+  // out every row of it (Fable review 2026-12-18).
+  const visiting = new Set<string>()
+  const isUnder = (id: string): boolean => {
+    const known = memo.get(id)
+    if (known !== undefined) return known
+    visiting.add(id)
+    let under = false
+    let up = byId.get(id)?.startedBy
+    for (let level = 2; level <= MAX_DEPTH && up && !visiting.has(up); level++) {
+      if (listedIds.has(up) && !isUnder(up)) {
+        under = true
+        break
+      }
+      up = byId.get(up)?.startedBy
+    }
+    visiting.delete(id)
+    memo.set(id, under)
+    return under
+  }
+  const rows = listed.filter(r => !r.desk || picked.has(r) || !isUnder(r.desk.id))
+  return { rows, children: listed.length - rows.length }
+}
+
+// A row for a child session that the list has no row for (closed, without a note): its Desktop
+// session, and its transcript when a transcript row matches it. A request wakes it, like a
+// closed row. The session that draws the pane is not woken (a guard: that session has a row,
+// and withChildren takes the row).
+const deskOnlyRow = (ctx: Pick<TransferCtx, 'byDesk'>, d: OturumDesktop, selfId: string | null): Row => {
+  const hit = ctx.byDesk.get(d.id) ?? null
+  const isSelf = !!selfId && hit?.session.sessionId === selfId
+  return {
+    machine: hit?.machine ?? null,
+    session: hit?.session ?? null,
+    handoff: hit?.handoff ?? null,
+    peer: null,
+    title: d.title,
+    account: hit?.session.account ?? null,
+    last: hit ? (hit.session.lastRecord ?? hit.session.lastActivity ?? 0) : null,
+    isArchived: false,
+    isCleared: false,
+    isStale: false,
+    isSelf,
+    isOffline: false,
+    handoffFromClear: !!hit && !hit.session.handoff && !!hit.handoff,
+    desk: d,
+    wake: isSelf ? null : d,
+  }
+}
+
+// An open row without a Desktop session that can be the Desktop session d: its transcript did
+// not match d, it is a peer without a transcript (its machine could not be read), or it is the
+// session that draws the pane. Same title, and the same folder when the row has a transcript.
+// A transcript whose process names its Desktop session is not d (desktopOf: that session is not
+// in the list). A row in `taken` already stands for another Desktop session.
+// Fable review 2026-12-18: without it such a child session got the request twice (by its peer
+// key and by send_message), and the session that draws the pane could get one.
+const openRowOf = (d: OturumDesktop, rows: readonly Row[], taken: ReadonlySet<Row>): Row | undefined =>
+  rows.find(
+    r =>
+      !taken.has(r) &&
+      !r.desk &&
+      (!!r.peer || r.isSelf) &&
+      !r.session?.live?.host &&
+      r.title === d.title &&
+      (!r.session || folderOf(r.session) === d.cwd.split(WORKTREE_MARK)[0]),
+  )
+
+// The rows a bulk request goes to: the picked rows, then the child sessions that their transfer
+// texts write (2026-12-17, user request: no need to pick the child sessions). A child session is
+// its row when the list has one (openRowOf too), else a deskOnlyRow. A child session without a
+// row where the user typed nothing gets no request: it has nothing to write a note about (as in
+// buildRows). Each Desktop session is in the list once. Answers the rows, the number of child
+// sessions among them, and the Desktop session of each child row (a request item holds it, so
+// the line under the parent row counts it also when the row has no Desktop session of its own).
+const withChildren = (
+  ctx: Pick<TransferCtx, 'desktop' | 'byDesk'>,
+  picks: readonly Row[],
+  rows: readonly Row[],
+  selfId: string | null,
+): { rows: Row[]; children: number; deskOf: Map<Row, string> } => {
+  const out = [...picks]
+  const deskOf = new Map<Row, string>()
+  const taken = new Set<Row>()
+  const desks = new Set(picks.flatMap(r => (r.desk ? [r.desk.id] : [])))
+  let children = 0
+  for (const p of picks) {
+    for (const d of descendantsOf(ctx, p)) {
+      if (desks.has(d.id)) continue
+      desks.add(d.id)
+      const found = rowOfGroup([`desk:${d.id}`], rows) ?? openRowOf(d, rows, taken)
+      if (found) taken.add(found)
+      const hit = ctx.byDesk.get(d.id)
+      if (!found && hit && !hit.handoff && hit.session.hasPrompt === false) continue
+      const row = found ?? deskOnlyRow(ctx, d, selfId)
+      // A picked row that is this child session too: its item holds the Desktop session as well.
+      deskOf.set(row, d.id)
+      if (out.includes(row)) continue
+      out.push(row)
+      children += 1
+    }
+  }
+  return { rows: out, children, deskOf }
+}
+
+// The item of the bulk request for a row of withChildren: the item whose row it is, or for a
+// deskOnlyRow the item that holds its Desktop session.
+const itemOfTarget = (bulk: OturumBulk | null, r: Row, rows: readonly Row[]): OturumSent | undefined =>
+  rows.includes(r)
+    ? sentItemOf(bulk, r, rows)
+    : r.desk
+      ? bulk?.items.find(item => item.ids.includes(`desk:${r.desk!.id}`))
+      : undefined
+
+// The line under a parent row about the request items of its child sessions, or null.
+const childSendLine = (bulk: OturumBulk | null, kids: readonly OturumDesktop[], rows: readonly Row[]): string | null => {
+  const keys = new Set(kids.map(d => `desk:${d.id}`))
+  const items = (bulk?.items ?? []).filter(item => item.ids.some(id => keys.has(id)))
+  if (items.length === 0) return null
+  const sentItems = items.filter(item => item.ok)
+  const tracked = sentItems.filter(isTracked)
+  const written = tracked.filter(item => writtenFor(item, rows) !== null).length
+  return (
+    `alt oturumlara devir isteği: ${sentItems.length} gönderildi · ${written}/${tracked.length} not yazıldı` +
+    `${untrackedPart(sentItems.length - tracked.length)}${failedPart(items.length - sentItems.length)}`
+  )
+}
+
+// The transfer text of some rows (transferText) and the number of child session blocks in it
+// that are not picked rows themselves.
+const transferOf = (ctx: TransferCtx, rows: readonly Row[]): { text: string; children: number } => {
   const tops = rows.map(r => {
     const seen = new Set<string>(r.desk ? [r.desk.id] : [])
     const written = new Set<string>()
@@ -1431,12 +1600,20 @@ const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => {
   // A dropped session counts once, and not when the text writes it in another place.
   const shown = new Set(kept.flatMap(t => [...t.written, ...(t.r.desk ? [t.r.desk.id] : [])]))
   const dropped = new Set(kept.flatMap(t => [...t.dropped]).filter(id => !shown.has(id))).size
-  return [
+  const pickedDesks = new Set(rows.flatMap(r => (r.desk ? [r.desk.id] : [])))
+  const children = new Set(kept.flatMap(t => [...t.written]).filter(id => !pickedDesks.has(id))).size
+  const text = [
     TRANSFER_HEAD,
     ...kept.map(t => blockLines(t.node, '').join('\n')),
     ...(dropped > 0 ? [`yazılmayan ${dropped} oturum (${MAX_DEPTH} seviyeden derin)`] : []),
   ].join('\n\n')
+  return { text, children }
 }
+
+// The transfer text of some rows: the marker line, then one top block per row with its child
+// sessions. A row that is written in the tree of another row is written only in that tree. A
+// row deeper than MAX_DEPTH under another row is its own top block.
+const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => transferOf(ctx, rows).text
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -1553,14 +1730,29 @@ export const register: Register = on => {
     // The session that draws the pane: ListAgents does not list it.
     const selfId = await selfIdOf($)
     const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId)
-    const shown = view(built.rows, q, acc, mach, order)
     const ctx: TransferCtx = { machines: d.machines, desktop: arch?.desktop ?? [], byDesk: built.byDesk }
-    const liveShown = shown.filter(r => r.peer)
     // The count is of rows, as the copy and the send take rows: a pick that finds no row does
     // not count; a line under the buttons counts those.
     const picks = resolvePicks(groups, built.rows)
     const pickedSet = new Set(picks.rows)
     const n = picks.rows.length
+    // The child sessions that the send and the copy take with the picked rows.
+    const sendKids = withChildren(ctx, picks.rows, built.rows, selfId).children
+    const copyKids = n > 0 ? transferOf(ctx, picks.rows).children : 0
+    // A child session whose parent row is drawn has no row of its own.
+    const listed = view(built.rows, q, acc, mach, order)
+    const tops = topRows(ctx, listed, pickedSet)
+    const shown = tops.rows
+    const liveShown = shown.filter(r => r.peer)
+    // What "Tümünü seç" picks: the open drawn rows, and the open rows left out under a parent row
+    // that is not open. A request to an open drawn row reaches the child sessions under it, so
+    // those need no pick (Fable review 2026-12-18: a closed parent hid its open child sessions
+    // from "Tümünü seç").
+    const reached = new Set(liveShown.flatMap(r => descendantsOf(ctx, r).map(d => d.id)))
+    const allOpen = [
+      ...liveShown,
+      ...listed.filter(r => r.peer && !shown.includes(r) && !!r.desk && !reached.has(r.desk.id)),
+    ]
     const progress = bulk ? progressOf(bulk, built.rows) : null
     // The item of each row, found once per draw (the first item of a row wins).
     const itemOfRow = new Map<Row, OturumSent>()
@@ -1598,9 +1790,12 @@ export const register: Register = on => {
               ? 'eski kopya'
               : 'kapalı'
       const head = `${i + 1}. ${r.title}`
+      const kids = descendantsOf(ctx, r)
+      const kidPart = kids.length > 0 ? ` · ${kids.length} alt oturum` : ''
+      const kidLine = childSendLine(bulk, kids, built.rows)
       const caption = s
-        ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}`
-        : `${peer ? `${peerKindOf(peer)} · ${peer.ref ? `ref ${peer.ref} · ` : ''}` : ''}son hareket bilinmiyor · ${durum}`
+        ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}${kidPart}`
+        : `${peer ? `${peerKindOf(peer)} · ${peer.ref ? `ref ${peer.ref} · ` : ''}` : ''}son hareket bilinmiyor · ${durum}${kidPart}`
       return [
         // A blank line between cards, no separator line (easier on the eyes).
         ...(i > 0 ? [<Text>{' '}</Text>] : []),
@@ -1651,6 +1846,7 @@ export const register: Register = on => {
               </Text>,
             ]
           : []),
+        ...(kidLine ? [<Text dimColor size="caption">{kidLine}</Text>] : []),
         ...(ho && s
           ? [
               <Box flexDirection="row" gap={1}>
@@ -1694,9 +1890,9 @@ export const register: Register = on => {
               onPress={() => sendBulk($)}
               {...(n > 0 ? { variant: 'primary' as const } : { dimColor: true })}
             >
-              {`Seçilenler için devir notu yazdır (${n})`}
+              {`Seçilenler için devir notu yazdır (${n}${sendKids > 0 ? ` + ${sendKids} alt oturum` : ''})`}
             </Button>
-            <Button key="all" onPress={() => update($, picked, () => liveShown.map(rowIds)).then(() => undefined)}>
+            <Button key="all" onPress={() => update($, picked, () => allOpen.map(rowIds)).then(() => undefined)}>
               Tümünü seç
             </Button>
             <Button key="clear" onPress={() => update($, picked, () => []).then(() => undefined)}>
@@ -1707,7 +1903,7 @@ export const register: Register = on => {
               onPress={press => copyPicked($, press.surface)}
               {...(n > 0 ? {} : { dimColor: true })}
             >
-              {`Seçilenlerin bilgilerini kopyala (${n})`}
+              {`Seçilenlerin bilgilerini kopyala (${n}${copyKids > 0 ? ` + ${copyKids} alt oturum` : ''})`}
             </Button>
           </Box>
           {picks.lost > 0 && (
@@ -1729,7 +1925,7 @@ export const register: Register = on => {
             </Text>
           )}
           <Text dimColor size="caption">
-            Her satırda kutu var. Devir isteği açık oturumlara ve Desktop listesindeki kapalı veya bağlantısı olmayan oturumlara gider. Kapalı oturum uyanır ve bir tur çalışır. Başka satıra istek gitmez, bilgileri yine kopyalanır. Kopyala düğmesi notları önce yeniden okur.
+            Her satırda kutu var. Devir isteği açık oturumlara ve Desktop listesindeki kapalı veya bağlantısı olmayan oturumlara gider. Kapalı oturum uyanır ve bir tur çalışır. Başka satıra istek gitmez, bilgileri yine kopyalanır. Kopyala düğmesi notları önce yeniden okur. Ana oturumu listede olan alt oturum ayrı satırda çıkmaz. Ana oturuma giden istek ve kopya alt oturumları da kapsar.
           </Text>
         </Box>
         <Input
@@ -1783,7 +1979,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}${bots > 0 ? ` · bot ${bots} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${tops.children > 0 ? ` · ana oturumu listede olan alt oturum ${tops.children} gizli` : ''}${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}${bots > 0 ? ` · bot ${bots} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (

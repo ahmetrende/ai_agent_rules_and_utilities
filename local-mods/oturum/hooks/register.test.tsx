@@ -1990,16 +1990,316 @@ const copyKart = async (ui: Awaited<ReturnType<typeof openBulk>>) => {
   await ui.press({ key: 'copy-picked' })
 }
 
-test('a picked child session whose parent is picked too is written once, under the parent', async ($, on) => {
-  const w = world(on, [ok(OUTPUT)], archiveOf([DESK_KART, deskRow('local_z', 'Zeta işi', '/srv/zeta', { startedBy: 'local_k' })]))
-  const ui = await openBulk($, on)
+// Kart akışı (mac) started Zeta işi (ubuntu).
+const KART_ZETA = [DESK_KART, deskRow('local_z', 'Zeta işi', '/srv/zeta', { startedBy: 'local_k' })]
+
+// Shows the row of Zeta işi with a search (its parent row is drawn, so it has no row), picks
+// it and clears the search: a picked row stays drawn.
+const pickZetaBySearch = async (ui: Awaited<ReturnType<typeof openBulk>>) => {
+  await ui.input({ key: 'q', text: 'Zeta' })
+  await ui.redraw()
   await ui.press({ key: 'pick:desk:local_z' })
+  await ui.input({ key: 'q', text: '' })
+  await ui.redraw()
+}
+
+test('a picked child session whose parent is picked too is written once, under the parent', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], archiveOf(KART_ZETA))
+  const ui = await openBulk($, on)
+  await pickZetaBySearch(ui)
   await copyKart(ui)
 
   const text = w.copied.at(-1)!.text
   expect(text.match(/Oturum ismi: Zeta işi/g)).toHaveLength(1)
   expect(text).toContain('\nAlt oturumlar:\n  Oturum ismi: Zeta işi\n  Makine: ubuntu\n  Klasör: /srv/zeta\n  Prompt: Zeta devam promptu.')
   expect(text).not.toContain('\n\nOturum ismi: Zeta işi')
+  // Zeta is a picked row, not a child session that the copy adds.
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (2 oturum) · okunamayan makine: broken')
+  await ui.unmount()
+})
+
+test('a child session whose parent row is drawn has no row of its own, and the parent row counts it', async ($, on) => {
+  world(on, [ok(OUTPUT)], archiveOf(KART_ZETA))
+  const ui = await openBulk($, on)
+
+  expect(await headings(ui)).toEqual(['Kart akışı', 'bbbbbbbb'])
+  expect(await ui.find({ type: 'Text', text: /^mac · work · son hareket .* · kapalı · 1 alt oturum$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toMatch(
+    /^Son 7 gün · Gösterilen: 2 oturum · .* · ana oturumu listede olan alt oturum 1 gizli/,
+  )
+  expect(await ui.find({ type: 'Text', text: /Ana oturumu listede olan alt oturum ayrı satırda çıkmaz\./ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a child session has its own row when the search leaves its parent out', async ($, on) => {
+  world(on, [ok(OUTPUT)], archiveOf(KART_ZETA))
+  const ui = await openBulk($, on)
+  await ui.input({ key: 'q', text: 'Zeta' })
+  await ui.redraw()
+
+  expect(await headings(ui)).toEqual(['Zeta işi'])
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).not.toContain('alt oturum')
+  await ui.unmount()
+})
+
+test('a picked child session keeps its row; unpicked, it has no row again', async ($, on) => {
+  world(on, [ok(OUTPUT)], archiveOf(KART_ZETA))
+  const ui = await openBulk($, on)
+  await pickZetaBySearch(ui)
+
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Zeta işi', '☐ 2. Kart akışı', '☐ 3. bbbbbbbb'])
+  await ui.press({ key: 'pick:desk:local_z' })
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['Kart akışı', 'bbbbbbbb'])
+  await ui.unmount()
+})
+
+test('a session too deep for the text of a drawn row has its own row, also under a row that has none', async ($, on) => {
+  // Ana started Alt bir, Alt bir started Alt iki, Alt iki started Alt üç. The text of Ana writes
+  // Alt bir and Alt iki. Alt iki has no row, so Alt üç is not under a drawn row.
+  const out = outputWith([
+    sessionOf('s-a', 'Ana', ACTIVE, WRITTEN),
+    sessionOf('s-b', 'Alt bir', ACTIVE - 60, WRITTEN),
+    sessionOf('s-c', 'Alt iki', ACTIVE - 120, WRITTEN),
+    sessionOf('s-d', 'Alt üç', ACTIVE - 180, WRITTEN),
+  ])
+  const chain = [
+    deskRow('local_a', 'Ana', '/w/x'),
+    deskRow('local_b', 'Alt bir', '/w/x', { startedBy: 'local_a' }),
+    deskRow('local_c', 'Alt iki', '/w/x', { startedBy: 'local_b' }),
+    deskRow('local_d', 'Alt üç', '/w/x', { startedBy: 'local_c' }),
+  ]
+  world(on, [ok(out)], archiveOf(chain))
+  const ui = await openBulk($, on)
+
+  expect(await headings(ui)).toEqual(['Ana', 'Alt üç'])
+  expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket .* · kapalı · 2 alt oturum$/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^Son 7 gün · Gösterilen:/ }))?.text).toContain(
+    '· ana oturumu listede olan alt oturum 2 gizli',
+  )
+  await ui.unmount()
+})
+
+// The Desktop list `rows`, and send_message delivers.
+const deskWith = (rows: unknown[]) => (e: unknown) =>
+  JSON.stringify(e).includes('send_message')
+    ? { value: { content: [{ type: 'text', text: 'Message delivered (delivery: delivered; message_id: m1)' }], isError: false } }
+    : { value: { content: [{ type: 'text', text: JSON.stringify(rows) }], isError: false } }
+
+// OUTPUT after Notsuz oturum and Zeta işi wrote their notes for a request sent at NOW.
+const NOTES_IN = (() => {
+  const note = (prompt: string, path: string) => ({ ...handoffOf(NOW / 1000 + 30), prompt, path })
+  const [mac, ubuntu, broken] = OUTPUT.machines
+  const [kart, other, none] = mac!.sessions
+  return {
+    ...OUTPUT,
+    machines: [
+      { ...mac!, sessions: [kart, other, { ...none!, lastActivity: NOW / 1000 + 40, handoff: note('Notsuz yeni prompt.', '/w/none/.claude/n.md') }] },
+      { ...ubuntu!, sessions: [{ ...ubuntu!.sessions[0]!, lastActivity: NOW / 1000 + 40, handoff: note('Zeta yeni prompt.', '/srv/zeta/.claude/z.md') }] },
+      broken,
+    ],
+  }
+})()
+
+test('the bulk request to a picked parent goes to its child sessions too, and the counter follows their notes', async ($, on) => {
+  // FAMILY: Kart akışı (open) started Notsuz oturum (closed, no note, so no row), which started
+  // Zeta işi (closed, a row under Kart akışı).
+  const w = bulkWorld(on, LIVE_KART, undefined, [OUTPUT, NOTES_IN], deskWith(FAMILY))
+  const ui = await openBulk($, on)
+  expect(await headings(ui)).toEqual(['Kart akışı', 'bbbbbbbb'])
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'send' }))?.text).toBe('Seçilenler için devir notu yazdır (1 + 2 alt oturum)')
+  expect((await ui.find({ type: 'Button', key: 'copy-picked' }))?.text).toBe('Seçilenlerin bilgilerini kopyala (1 + 2 alt oturum)')
+
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+  expect(w.sends.map(s => s.to)).toEqual(['Kart akışı [k1]'])
+  const wakes = w.mcpCalls.map(c => JSON.stringify(c)).filter(c => c.includes('send_message'))
+  expect(wakes).toHaveLength(2)
+  expect(wakes[0]).toContain('"local_n"')
+  expect(wakes[1]).toContain('"local_z"')
+  expect(wakes.every(c => c.includes('[oturum:toplu-devir]'))).toBe(true)
+  expect(w.toasts.at(-1)).toBe('3 oturuma gönderildi (2 alt oturum dahil)')
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/3 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 2 gönderildi · 0/2 not yazıldı' })).toBeDefined()
+  // A copy now counts the notes of the child sessions that are not in yet.
+  await ui.press({ key: 'copy-picked' })
+  expect(w.toasts.at(-1)).toBe(
+    'Seçilenlerin bilgileri kopyalandı (1 oturum, 2 alt oturum) · 3 oturumun notu henüz yazılmadı · okunamayan makine: broken',
+  )
+
+  // The two child sessions write their notes; Kart akışı does not yet.
+  await w.clock.advance(20_000)
+  await ui.redraw()
+  expect(w.runs.length).toBe(2)
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 2/3 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 2 gönderildi · 2/2 not yazıldı' })).toBeDefined()
+
+  // The copy carries the new notes of the child sessions and says which note is not in yet.
+  await ui.press({ key: 'copy-picked' })
+  const text = w.copied.at(-1)!.text
+  expect(text).toContain('\n  Prompt: Notsuz yeni prompt.\n')
+  expect(text).toContain('\n    Prompt: Zeta yeni prompt.')
+  expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum, 2 alt oturum) · 1 oturumun notu henüz yazılmadı · okunamayan makine: broken')
+  await ui.unmount()
+})
+
+test('the bulk request to a picked parent wakes neither the session that draws the pane nor a child where nothing was typed', async ($, on) => {
+  // Panel draws the pane. Two Desktop sessions are named Panel and neither is close in time, so
+  // its row has no Desktop session. Boş is closed, without a note, and nobody typed in it.
+  const out = outputWith([
+    sessionOf('s-a', 'Ana', ACTIVE, WRITTEN),
+    { ...sessionOf('self-id', 'Panel', ACTIVE, null), hasPrompt: true },
+    { ...sessionOf('s-e', 'Boş', ACTIVE - 60, null), hasPrompt: false },
+  ])
+  const far = (s: number) => new Date(s * 1000).toISOString()
+  const desk = [
+    deskRow('local_a', 'Ana', '/w/x'),
+    deskRow('local_p', 'Panel', '/w/x', { startedBy: 'local_a', lastActivityAt: far(ACTIVE - 7200) }),
+    deskRow('local_q', 'Panel', '/w/x', { lastActivityAt: far(ACTIVE - 9000) }),
+    deskRow('local_e', 'Boş', '/w/x', { startedBy: 'local_a' }),
+  ]
+  const w = bulkWorld(on, { listing: '', sections: [] }, undefined, out, deskWith(desk))
+  on('session.id', () => ({ value: 'self-id' }))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_a' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'send' }))?.text).toBe('Seçilenler için devir notu yazdır (1 + 1 alt oturum)')
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+
+  const wakes = w.mcpCalls.map(c => JSON.stringify(c)).filter(c => c.includes('send_message'))
+  expect(wakes).toHaveLength(1)
+  expect(wakes[0]).toContain('"local_a"')
+  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi (1 alt oturum dahil)')
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: paneli açan oturum, devir notunu bu oturumda iste' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 0 gönderildi · 0/0 not yazıldı · 1 oturuma gönderilemedi' })).toBeDefined()
+  await ui.unmount()
+})
+
+// Zeta işi (a child session of Kart akışı) is open.
+const ZETA_OPEN = (kartOpen: boolean) => ({
+  listing: '',
+  sections: [
+    {
+      kind: 'peers',
+      total: 2,
+      rows: [
+        ...(kartOpen ? [{ name: 'Kart akışı', ref: 'k1', type: 'remote_control', status: 'idle' }] : []),
+        { name: 'Zeta işi', ref: 'z1', type: 'remote_control', status: 'idle' },
+      ],
+    },
+  ],
+})
+
+test('"Tümünü seç" picks an open child session whose parent row is not open, and its row shows', async ($, on) => {
+  const w = bulkWorld(on, ZETA_OPEN(false), undefined, OUTPUT, deskWith(KART_ZETA))
+  const ui = await openBulk($, on)
+  expect(await headings(ui)).toEqual(['Kart akışı', 'bbbbbbbb'])
+  await ui.press({ key: 'all' })
+  await ui.redraw()
+
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Zeta işi', '☐ 2. Kart akışı', '☐ 3. bbbbbbbb'])
+  await ui.press({ key: 'send' })
+  expect(w.sends.map(s => s.to)).toEqual(['Zeta işi [z1]'])
+  expect(w.mcpCalls.filter(c => JSON.stringify(c).includes('send_message'))).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('"Tümünü seç" does not pick an open child session under an open parent row; the request reaches it', async ($, on) => {
+  const w = bulkWorld(on, ZETA_OPEN(true), undefined, OUTPUT, deskWith(KART_ZETA))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'all' })
+  await ui.redraw()
+
+  expect(await peerButtons(ui)).toEqual(['☑ 1. Kart akışı', '☐ 2. bbbbbbbb'])
+  await ui.press({ key: 'send' })
+  expect(w.sends.map(s => s.to)).toEqual(['Kart akışı [k1]', 'Zeta işi [z1]'])
+  expect(w.toasts.at(-1)).toBe('2 oturuma gönderildi (1 alt oturum dahil)')
+  await ui.unmount()
+})
+
+// OUTPUT without the transcripts of ubuntu: its machine could not be read.
+const UBUNTU_DOWN = {
+  ...OUTPUT,
+  machines: [OUTPUT.machines[0]!, { name: 'ubuntu', ok: false, error: 'timeout', sessions: [] }, OUTPUT.machines[2]!],
+}
+
+for (const [name, pick] of [
+  ['a picked parent', ['pick:Kart akışı [k1]']],
+  ['"Tümünü seç"', ['all']],
+] as const) {
+  test(`${name}: an open child session without a transcript gets the request once, by its peer key`, async ($, on) => {
+    const w = bulkWorld(on, ZETA_OPEN(true), undefined, UBUNTU_DOWN, deskWith(KART_ZETA))
+    const ui = await openBulk($, on)
+    // Zeta işi has only its peer: no Desktop session, so its row shows.
+    expect(await headings(ui)).toEqual(['Zeta işi', 'Kart akışı', 'bbbbbbbb'])
+    for (const key of pick) await ui.press({ key })
+    await ui.redraw()
+    await ui.press({ key: 'send' })
+
+    expect(w.sends.map(s => s.to).sort()).toEqual(['Kart akışı [k1]', 'Zeta işi [z1]'])
+    expect(w.mcpCalls.filter(c => JSON.stringify(c).includes('send_message'))).toHaveLength(0)
+    await ui.redraw()
+    expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 1 gönderildi · 0/0 not yazıldı · 1 oturumun notu izlenemiyor' })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('two open child sessions of one title without transcripts get one request each', async ($, on) => {
+  const desk = [
+    DESK_KART,
+    deskRow('local_z1', 'Zeta işi', '/srv/zeta', { startedBy: 'local_k' }),
+    deskRow('local_z2', 'Zeta işi', '/srv/zeta', { startedBy: 'local_k' }),
+  ]
+  const agents = peersNamed({ name: 'Kart akışı', ref: 'k1' }, { name: 'Zeta işi', ref: 'z1' }, { name: 'Zeta işi', ref: 'z2' })
+  const w = bulkWorld(on, agents, undefined, UBUNTU_DOWN, deskWith(desk))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:Kart akışı [k1]' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+
+  expect(w.sends.map(s => s.to).sort()).toEqual(['Kart akışı [k1]', 'Zeta işi [z1]', 'Zeta işi [z2]'])
+  expect(w.mcpCalls.filter(c => JSON.stringify(c).includes('send_message'))).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('an open session whose process names another Desktop session is not the closed child session of its title', async ($, on) => {
+  // X is open in another login: its Desktop session is not in this list. The child session X
+  // of this login is closed and has no note.
+  const out = outputWith([
+    sessionOf('s-a', 'Ana', ACTIVE, WRITTEN),
+    { ...sessionOf('s-x-new', 'X', ACTIVE, null), hasPrompt: true, ...liveAs('X', 'local_elsewhere', ACTIVE) },
+    { ...sessionOf('s-x-old', 'X', ACTIVE - 600, null), hasPrompt: true },
+  ])
+  const desk = [deskRow('local_a', 'Ana', '/w/x'), deskRow('local_x', 'X', '/w/x', { startedBy: 'local_a' })]
+  const w = bulkWorld(on, peersNamed({ name: 'X', ref: 'x1' }), undefined, out, deskWith(desk))
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_a' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+
+  expect(w.sends).toHaveLength(0)
+  const wakes = w.mcpCalls.map(c => JSON.stringify(c)).filter(c => c.includes('send_message'))
+  expect(wakes.map(c => (c.includes('"local_a"') ? 'a' : c.includes('"local_x"') ? 'x' : '?'))).toEqual(['a', 'x'])
+  expect(w.toasts.at(-1)).toBe('2 oturuma gönderildi (1 alt oturum dahil)')
+  await ui.unmount()
+})
+
+test('a loop of two sessions in startedBy (a broken list) leaves one of its rows drawn', async ($, on) => {
+  const out = outputWith([sessionOf('s-a', 'Ana', ACTIVE, WRITTEN), sessionOf('s-b', 'Alt bir', ACTIVE - 60, WRITTEN), sessionOf('s-c', 'Kendi', ACTIVE - 120, WRITTEN)])
+  const loop = [
+    deskRow('local_a', 'Ana', '/w/x', { startedBy: 'local_b' }),
+    deskRow('local_b', 'Alt bir', '/w/x', { startedBy: 'local_a' }),
+    deskRow('local_c', 'Kendi', '/w/x', { startedBy: 'local_c' }),
+  ]
+  world(on, [ok(out)], archiveOf(loop))
+  const ui = await openBulk($, on)
+
+  const shown = await headings(ui)
+  expect(shown).toContain('Kendi')
+  expect(shown.filter(t => t === 'Ana' || t === 'Alt bir')).toHaveLength(1)
   await ui.unmount()
 })
 
@@ -2147,6 +2447,9 @@ test('the copy button of an open session also carries its child sessions', async
 test('the copy button of a session without child sessions copies only the prompt', async ($, on) => {
   const w = world(on, [ok(OUTPUT)], archiveOf(FAMILY))
   const ui = await openBulk($, on)
+  // Zeta işi is under Kart akışı: the search leaves Kart akışı out, so Zeta işi has a row.
+  await ui.input({ key: 'q', text: 'Zeta' })
+  await ui.redraw()
   await ui.press({ key: 'prompt:dddddddd-4444' })
 
   expect(w.copied.map(c => c.text)).toEqual(['Zeta devam promptu.'])
