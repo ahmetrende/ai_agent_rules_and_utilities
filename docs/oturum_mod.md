@@ -86,6 +86,10 @@ Her satırın ikinci satırında makine, hesap, son hareket saati ve durum (boş
 
 Mesajda `[oturum:toplu-devir]` işareti vardır. Alıcı oturumdaki `hooks/context-pressure.sh` bu işareti görünce tam devir notu isteğini (kurallar ve dosya yolu) o tura ekler. Hook notu gelmezse mesajın kendisi kısa kuralları da taşır.
 
+Panel devir notunu yalnız adındaki oturum kimliğiyle bulur: `<ad>-handoff-<session id>.md` veya `handoff-<session id>.md`. Başka adla yazılan not panelde görünmez. Örnek: 2026-12-17'de bir oturum notu `RDS-Inventory-handoff-20261217.md` adıyla yazdı, panel oturumu notsuz saydı. O günden beri hook, "devir notunu yenile" gibi elle bir istekte de doğru yolu verir.
+
+Terminalde çalışan `claude` (Desktop oturumu veya Remote Control değil) `ListAgents` listesinde yoktur. Panel onu kapalı sayar. Kendi adıyla bir notu yoksa satırı gösterilmez ve "devir notu olmayan kapalı" sayısına girer.
+
 Sınırlar:
 
 - Çevrimdışı oturum mesaj alamaz.

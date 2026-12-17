@@ -402,6 +402,33 @@ new_env; run context-pressure.sh 'not json' CLAUDE_CONFIG_DIR="$E/cfg"
 t_has "CLAUDE_CONFIG_DIR: log under the config dir" "$(cat "$E/cfg/hooks/context-pressure.log" 2>/dev/null)" "not valid JSON"
 t_false "CLAUDE_CONFIG_DIR: no log under HOME" test -s "$LOGF"
 
+# Handoff ask (2026-12-17): a short prompt that asks for the handoff gets the paths and rules
+# at once, with no threshold, so the note gets the session's own file name.
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "devir notunu yenile. başka bir oturumda devam ettireceğim")"
+t_has "handoff ask: request header below the threshold" "$(msg_of)" "Handoff request"
+t_has "handoff ask: handoff path" "$(msg_of)" "$P/.claude/${PNAME}-handoff-${SID}.md"
+t_has "handoff ask: detail note path" "$(msg_of)" "$P/.claude/${PNAME}-handoff-${SID}.detay.md"
+t_no "handoff ask: not the bulk text" "$(msg_of)" "Bulk handoff request"
+t_true "handoff ask: pending marker exists" test -f "$(marker_path)"
+t_true "handoff ask: turn flag exists" test -f "$S/$SID.bulk"
+# The markers stay for the turn: a tool batch below the threshold keeps them.
+run context-pressure.sh "$(cp_batch_json)"
+t_true "handoff ask: pending marker kept in the turn" test -f "$(marker_path)"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "Devir notunu yaz")"
+t_has "handoff ask: capital letter" "$(msg_of)" "Handoff request"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "please update the handoff now")"
+t_has "handoff ask: English" "$(msg_of)" "Handoff request"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "/x/.claude/RDS-Inventory-handoff-20261217.md dosyasını oku ve devam et.")"
+t_no "handoff ask: reading a handoff is no ask" "$(msg_of)" "Handoff request"
+t_false "handoff ask: reading a handoff sets no marker" test -f "$(marker_path)"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "Devir notunu oku, bulguları düzelt.")"
+t_no "handoff ask: devir notu without a write word" "$(msg_of)" "Handoff request"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "[oturum:tasima v1] devir notlarını yaz")"
+t_no "handoff ask: a pane text is no ask" "$(msg_of)" "Handoff request"
+LONG_PROMPT="devir notunu yaz $(printf 'x%.0s' $(seq 1 400))"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$LONG_PROMPT")"
+t_no "handoff ask: a long pasted text is no ask" "$(msg_of)" "Handoff request"
+
 # Bulk handoff (2026-11-25): the marker [oturum:toplu-devir] in a prompt asks for the
 # handoff at once, with no threshold.
 new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$BULK_PROMPT")"

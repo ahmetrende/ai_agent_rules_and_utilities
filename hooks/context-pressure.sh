@@ -67,6 +67,12 @@
 # and the checks of such a turn while the bulk flag and the marker exist. The next
 # UserPromptSubmit without the marker removes the bulk flag with the other files.
 #
+# Handoff ask (2026-12-17): a short prompt that asks for this session's handoff ("devir
+# notunu yenile", "write the handoff") gets the same paths, rules and turn checks as the bulk
+# request, with no threshold. Without them a session picked a name of its own
+# (RDS-Inventory-handoff-20261217.md), and the /oturum pane, which finds a note only by the
+# session id in its name, showed the session as closed with no note.
+#
 # Worktree drafts (2026-12-03): in a Desktop worktree session (cwd under
 # <project>/.claude/worktrees/<wt>) the app refuses Write and Edit in <project>/.claude/. The
 # requests and the Stop reason then name draft paths in <project>/.claude/worktrees/<wt>/.claude
@@ -690,6 +696,60 @@ EOF
     return 0
 }
 
+# True when a short prompt asks for this session's handoff: "devir not..." with a word for
+# write or update, or "handoff" near write, update or refresh. A prompt that only reads a
+# handoff ("...-handoff-<id>.md dosyasını oku ve devam et"), a pane text ("[oturum:...") and a
+# long pasted text do not match.
+handoff_ask() { # prompt
+    local p="$1"
+    [ -n "$p" ] && [ "${#p}" -le 400 ] || return 1
+    [[ "$p" == "[oturum:"* ]] && return 1
+    if grep -qiE 'devir[[:space:]]+not' <<<"$p"; then
+        grep -qiE 'yaz|yenile|güncelle|hazırla|oluştur|kaydet' <<<"$p" && return 0
+    fi
+    grep -qiE '(write|update|refresh)[^.?!]{0,40}handoff|handoff[^.?!]{0,40}(write|update|refresh)' <<<"$p"
+}
+
+# The shared start of a handoff asked for in this turn (bulk request or handoff ask): the
+# context size text, the paths, the markers for handoff-load.sh and the Stop check, the bulk
+# flag that keeps them for this turn, and BODY. Sets main's variables.
+turn_request() {
+    ctx=$(transcript_ctx "$transcript")
+    mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
+    if [[ $ctx =~ $re_num ]]; then
+        ctxk="$(( (ctx + 500) / 1000 ))K"
+        sizetxt="~${ctxk} tokens"
+        # Above the threshold: record the bucket, so a PostToolBatch of this turn
+        # does not send the threshold request again.
+        if [ "$ctx" -ge "$threshold" ]; then
+            echo "$(( ctx / BUCKET )) $(( ctx / STEP ))" > "$state.tmp.$$" \
+                && mv -f "$state.tmp.$$" "$state" \
+                || log "could not write state file $(clean "$state" 200)"
+        fi
+    else
+        sizetxt="size unknown"
+    fi
+
+    title=$(session_title "$transcript")
+    name=$(name_part "$title" "$proj")
+    handoff=$(resolve_handoff "$proj" "$name" "$session")
+    detail=$(detail_path "$handoff")
+    detail_rules=$(detail_rules_text "$detail" "$(dump_path "$handoff")" "${title:-$name}")
+
+    # Marker for handoff-load.sh, the bulk flag and the turn start (Stop check).
+    mkdir -p "$PENDING_DIR/$phash" 2>/dev/null \
+        && chmod 700 "$PENDING_DIR" "$PENDING_DIR/$phash" 2>/dev/null
+    rm -f "$pending.offered" 2>/dev/null
+    date +%s > "$pending" 2>/dev/null || log "could not write pending marker"
+    date +%s > "$STATE_DIR/$session.bulk" 2>/dev/null \
+        || log "could not write bulk flag $(clean "$session" 60)"
+    date +%s > "$STATE_DIR/$session.turn" 2>/dev/null \
+        || log "could not write turn start $(clean "$session" 60)"
+
+    gitnote=$(git_note "$proj" "$handoff")
+    handoff_body "$handoff" "$name" "$title" "$detail" "$detail_rules"
+}
+
 main() {
     local transcript session cwd proj phash pending threshold ctx bucket last state
     local title name handoff msg re_sid re_num ev agent gitnote step shown ctxk
@@ -775,40 +835,7 @@ main() {
     if [ "$ev" = "UserPromptSubmit" ]; then
         prompt=$(jget prompt)
         if [[ "$prompt" == *"$BULK_MARKER"* ]]; then
-            ctx=$(transcript_ctx "$transcript")
-            mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
-            if [[ $ctx =~ $re_num ]]; then
-                ctxk="$(( (ctx + 500) / 1000 ))K"
-                sizetxt="~${ctxk} tokens"
-                # Above the threshold: record the bucket, so a PostToolBatch of this turn
-                # does not send the threshold request again.
-                if [ "$ctx" -ge "$threshold" ]; then
-                    echo "$(( ctx / BUCKET )) $(( ctx / STEP ))" > "$state.tmp.$$" \
-                        && mv -f "$state.tmp.$$" "$state" \
-                        || log "could not write state file $(clean "$state" 200)"
-                fi
-            else
-                sizetxt="size unknown"
-            fi
-
-            title=$(session_title "$transcript")
-            name=$(name_part "$title" "$proj")
-            handoff=$(resolve_handoff "$proj" "$name" "$session")
-            detail=$(detail_path "$handoff")
-            detail_rules=$(detail_rules_text "$detail" "$(dump_path "$handoff")" "${title:-$name}")
-
-            # Marker for handoff-load.sh, the bulk flag and the turn start (Stop check).
-            mkdir -p "$PENDING_DIR/$phash" 2>/dev/null \
-                && chmod 700 "$PENDING_DIR" "$PENDING_DIR/$phash" 2>/dev/null
-            rm -f "$pending.offered" 2>/dev/null
-            date +%s > "$pending" 2>/dev/null || log "could not write pending marker"
-            date +%s > "$STATE_DIR/$session.bulk" 2>/dev/null \
-                || log "could not write bulk flag $(clean "$session" 60)"
-            date +%s > "$STATE_DIR/$session.turn" 2>/dev/null \
-                || log "could not write turn start $(clean "$session" 60)"
-
-            gitnote=$(git_note "$proj" "$handoff")
-            handoff_body "$handoff" "$name" "$title" "$detail" "$detail_rules"
+            turn_request
             # A touch in place of a new write: only when the pane saw the note as current and
             # both notes exist.
             touchtxt=""
@@ -832,6 +859,16 @@ Bulk handoff request: the user asked from the /oturum pane of another session th
 EOF
             msg="${msg}${BODY}${gitnote}"
             log "bulk handoff request for $(clean "$session" 60)"
+            emit "$ev" "$msg"
+            return
+        fi
+        if handoff_ask "$prompt"; then
+            turn_request
+            IFS= read -r -d '' msg <<EOF
+Handoff request: the user's prompt seems to ask for this session's handoff (it names the handoff with a word for write or update). If it does not, ignore this note. If it does, write the notes now, at the exact paths below: the /oturum pane finds a handoff only by this file name, so a name of your own (for example with a date) leaves the session without a note in the pane. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, a one-line reason, the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
+EOF
+            msg="${msg}${BODY}${gitnote}"
+            log "handoff ask for $(clean "$session" 60)"
             emit "$ev" "$msg"
             return
         fi
