@@ -15,7 +15,10 @@
 #   rule-check                   the answer format self test (scripts/rule_check.py)
 #   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
 #   codex                        the Codex setup tests (codex/tests)
-#   mod-usage, mod-oturum   claude plugin test. Skipped when there is no claude CLI.
+#   mod-usage, mod-oturum   claude plugin validate, then claude plugin test. Skipped
+#                           when there is no claude CLI. install.sh validates too: a
+#                           state key missing from types/index.d.ts passed the tests
+#                           here and stopped install.sh on 2026-12-18 (df739bb).
 #
 # The installer runs more variants: a fallback PATH without git and python3, and
 # /bin/bash 3.2 on macOS. This script does not.
@@ -110,9 +113,16 @@ for mod in usage oturum; do
   fi
   log="${WORK}/mod-${mod}.log"
   rc=0
+  # Exit code 0 also when it prints warnings ("Validation passed with warnings").
+  (cd "${REPO_DIR}/local-mods/${mod}" && claude plugin validate .) > "${log}" 2>&1 || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    report "mod-${mod}" failed "claude plugin validate exit code ${rc}" "${log}"
+    continue
+  fi
+  rc=0
   (cd "${REPO_DIR}/local-mods/${mod}" && claude plugin test .) > "${log}" 2>&1 || rc=$?
   if [[ "${rc}" -eq 0 ]] && grep -q -E "^ *${want} pass\$" "${log}" && grep -q -E '^ *0 fail$' "${log}"; then
-    report "mod-${mod}" ok "${want}/${want}"
+    report "mod-${mod}" ok "${want}/${want}, validate ok"
   else
     report "mod-${mod}" failed "exit code ${rc}, expected ${want} pass and 0 fail" "${log}"
   fi
