@@ -9,7 +9,11 @@ Panelde ve `/oturum ara <sorgu>` komutunda içerik araması vardır. `/oturum ar
 
 Panelin ve `/oturum` metninin üstünde her hesabın son kullanım ölçümü vardır: 5-hour limit, Weekly ve ölçüm saati. Değerler usage modunun bu makinede yazdığı `usage-feed/feed-*.json` dosyalarından gelir. Sıfırlanma saati geçmiş bir pencere "sıfırlandı" olarak görünür.
 
-Veri `bin/sessions.py` script'inden gelir (Python 3, yalnız standart kütüphane). Mod hook, ayar veya dosya değiştirmez. Yalnız "Toplu devir notu" düğmesine basınca mesaj gönderir.
+Veri `bin/sessions.py` script'inden gelir (Python 3, yalnız standart kütüphane). Mod hook, ayar veya dosya değiştirmez. İki iş dışında bir şey göndermez: "Toplu devir notu" düğmesi mesaj gönderir. Başlık kilidi Desktop'un verdiği başlığı aynen yeniden yazar.
+
+## Başlık kilidi
+
+Desktop uygulaması /clear'dan sonra otomatik başlığı değiştirir (19.39161.0'dan beri). Mod, başlık kilitlenene kadar bu oturumu `get_session` ile okur. Okuma zamanları: oturum başı, ana tur başı ve tur bitiminden 20 sn sonra. Etiket `(auto-generated title)` diyorsa aynı başlığı `set_session_title` ile yazar. Kaynak `tool` olur ve /clear başlığı değiştirmez. Kullanıcının veya bir agent'ın koyduğu başlığa dokunmaz. Yeni oturumda geçici başlığı yazmamak için iki okumanın aynı başlığı görmesini bekler. Ayrıntı: `docs/oturum_mod.md`, "Başlık kilidi".
 
 ## Toplu devir notu
 
@@ -27,7 +31,7 @@ Dosyalar:
 - `bin/sessions.py`: oturumları ve devir notlarını tarar. `--json`, `--text`, `--all`, `--days N`, `--search SORGU`.
 - `bin/content_search.py`: içerik araması: transcript, not, döküm ve memory dosyalarında eşleşme bulur.
 - `bin/test_sessions.py`, `bin/test_content_search.py`: script testleri.
-- `hooks/register.tsx`: `/oturum` komutu ve panel.
+- `hooks/register.tsx`: `/oturum` komutu, panel ve başlık kilidi.
 - `hooks/register.test.tsx`: mod testleri.
 - `types/index.d.ts`: JSON şeması ve `$.state` anahtarı.
 

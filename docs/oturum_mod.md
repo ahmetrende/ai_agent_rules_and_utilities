@@ -2,7 +2,7 @@
 
 Mod `/oturum` komutunu ve Claude Desktop'ta bir yan panel ekler. Panel bu makinedeki ve SSH ile bağlı makinelerdeki oturumları gösterir. Her oturumun son devir notunun metadata'sı da görünür.
 
-Kaynak: `local-mods/oturum/`. Mod hook, ayar veya dosya değiştirmez. Yalnız "Toplu devir notu" düğmesine basınca seçilen oturumlara mesaj gönderir.
+Kaynak: `local-mods/oturum/`. Mod hook, ayar veya dosya değiştirmez. İki iş dışında bir şey göndermez. "Toplu devir notu" düğmesine basınca seçilen oturumlara mesaj gönderir. Oturumun başlığını Desktop uygulaması verdiyse aynı başlığı aynen yeniden yazar (bkz. "Başlık kilidi").
 
 ## Ne gösterir
 
@@ -133,6 +133,29 @@ Desktop her login'in oturumlarını ayrı tutar. Bir login'in limiti bitince otu
 - Skill yapıştırma turunun sonunda ilk raporu yazar. Açılan oturumların ilk turu bitince son raporu yazar. Her oturum bir satırdır.
 - SSH makinesindeki oturum için skill Desktop'taki SSH bağlantısını arar. `local/machines.md` içindeki makine adı Desktop'taki bağlantı adıyla aynıysa bağlantı kesin bulunur.
 - Taşıma metni en son yazılmış devir notunu taşır. Limiti bitmiş oturum yeni not yazamaz.
+
+## Başlık kilidi
+
+Mod, Desktop uygulamasının verdiği oturum başlığını kalıcı yapar (2026-12-18, kullanıcı isteği). Neden: Claude uygulaması 19.39161.0'dan beri /clear'dan sonra başlığı değiştiriyor. Yeni başlık /clear'dan sonraki ilk mesajdan üretilir. Uygulama yalnız kaynağı `auto` veya boş olan başlığı değiştirir. Kullanıcının yazdığı başlık (`user`) ve `set_session_title` ile konan başlık (`tool`) kalır. Devir notunun dosya adı ve `/oturum` eşleştirmesi başlığı kullanır. Başlık değişince ikisi de bozulur.
+
+1. Mod bu oturumu `ccd_session_mgmt` sunucusunun `get_session` aracıyla okur (`self`). Okuma zamanları: oturum başlarken, her ana turun başında ve tur bittikten 20 sn sonra. Neden: uygulama başlığı bir mesajdan birkaç saniye sonra verir.
+2. Etiket `"<başlık>" (auto-generated title)` ile başlıyorsa mod aynı başlığı `set_session_title` ile yazar. Kaynak `tool` olur. Ad değişmez.
+3. Sonraki okuma yazmanın tuttuğunu görür. Sonra okumalar durur. Uygulama başlığı yine `auto` yaparsa mod en çok 3 kez yazar, sonra bırakır. Uygulama yazmayı toplam 6 kez reddederse mod da bırakır.
+4. Başlığın kaynağı başkaysa mod bir şey yazmaz. O oturumda bir daha okumaz. Neden: kullanıcının başlığında `set_session_title` kullanıcıdan onay ister.
+5. Başlık henüz yoksa mod sonraki turda yine okur.
+6. Yeni oturum önce geçici bir otomatik başlık alır. Asıl başlık birkaç saniye sonra gelir (Desktop log'ları: 2026-12-05, 2026-12-11, 2026-12-14). Bu yüzden 10 dakikadan yeni oturumda mod iki okuma bekler. İki okuma en az 10 sn arayla aynı başlığı görünce mod yazar. Daha eski oturumda ilk okumada yazar. `createdAt` /clear'da değişmez (2026-12-18'de doğrulandı). Desktop /clear'da Claude Code sürecini yeniden başlatır. Mod da yeniden yüklenir. Oturum başı okuması çoğu durumda başlığı yeni ad gelmeden yazar.
+7. Alt agent turları okuma başlatmaz. Okuma turu bekletmez: Desktop cevap vermese de tur başlar. 2 dakikada bitmeyen okuma başarısız sayılır. Bu okuma geç biterse bir şey yazmaz.
+
+Sınırlar:
+
+- Kullanıcı başlığı istediği zaman değiştirebilir. Mod kullanıcının başlığına dokunmaz.
+- Kaynağı boş olan başlığın etikette nasıl göründüğü doğrulanmadı. Etiket `(auto-generated title)` demiyorsa mod yazmaz. Böyle bir başlık /clear'dan sonra yine değişebilir.
+- Okuma ile yazma arasında kullanıcı başlığı değiştirirse yazma kullanıcının başlığına gider. Uygulama o zaman onay sorar. Bu aralık milisaniyelerdir. API bunu kapatmaya izin vermiyor.
+- Desktop uygulaması olmayan oturumda (terminal, `claude -p`) bu sunucu yoktur. Mac uykudayken SSH oturumu da sunucuya ulaşamaz. Arka arkaya 3 başarısız okumadan sonra mod 30 dakika bekler, sonra yine dener. Hatalar yalnız debug log'a gider.
+- Uygulama yeni adı oturum başı okumasından önce verirse mod yeni adı kilitler. Bu yarış ölçülmedi.
+- Yeni oturumda kilit genellikle ikinci turda olur. Uygulama asıl adı ilk cevaptan 20 sn sonra hâlâ vermediyse mod geçici adı kilitleyebilir.
+- 10 dakikadan yeni bir oturumda kilitten önce /clear yapılırsa başlık değişebilir. Mod yeniden yüklenince ilk okumayı unutur.
+- Geçici başlık ve tırnaklı başlığın etiketteki yazımı eski log'lardan ve tahminden gelir. Gerçek oturumda yeni sürümle doğrulanmadı.
 
 ## Veri nereden gelir
 

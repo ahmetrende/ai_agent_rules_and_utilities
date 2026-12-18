@@ -2939,3 +2939,427 @@ test('the copy judges the notes by the end of the last read, not by its start', 
   expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum)')
   await ui.unmount()
 })
+
+// ---------------------------------------------------------------- title lock
+
+// A session made long before NOW, and one made a minute before it.
+const OLD_SESSION = '2026-11-10T21:12:24.448Z'
+const NEW_SESSION = new Date(NOW - 60_000).toISOString()
+
+// What get_session answers for this session. The label names the source of the title, as the
+// Desktop app writes it (2026-12-18): "(auto-generated title)", "(title set by an agent)", or
+// nothing for a title the user typed. 'none' is a session that has no title yet.
+const sessionInfo = (
+  title: string,
+  source: 'auto' | 'agent' | 'user' | 'none',
+  createdAt = OLD_SESSION,
+  quoted = `"${title}"`,
+) =>
+  source === 'none'
+    ? { sessionId: 'local_t1', label: 'folder /w, last active 2026-12-18 (self)', createdAt }
+    : {
+        sessionId: 'local_t1',
+        title,
+        label: `${quoted}${source === 'auto' ? ' (auto-generated title)' : source === 'agent' ? ' (title set by an agent)' : ''}, folder /w, last active 2026-12-18 (self)`,
+        createdAt,
+      }
+
+// The engine beneath the title lock. `app.info` is what get_session answers: an Error makes the
+// call reject, a string is sent as the text as it is. A set_session_title answers isError from
+// `app.setError`; when it is kept (`app.keeps`), the title becomes the agent's. A get_session
+// waits for `app.gate` when one is set.
+const titleWorld = (on: On, info: unknown) => {
+  const clock = mock.clock(on, { now: NOW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('command.register', (_, e) => ({ value: { command: e.name } }))
+  on('ui.log', () => ({ value: undefined }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  const app: { info: unknown; setError: boolean; keeps: boolean; gate?: Promise<void>; isError?: boolean } = {
+    info,
+    setError: false,
+    keeps: true,
+  }
+  const gets: unknown[] = []
+  const sets: unknown[] = []
+  const answer = (text: string, isError = false) => ({
+    value: { content: [{ type: 'text' as const, text }], isError },
+  })
+  on('mcp.call', async (_, e) => {
+    if (e.server === 'ccd_session_mgmt' && e.tool === 'get_session') {
+      gets.push(e.args)
+      if (app.gate) await app.gate
+      const v = app.info
+      if (v instanceof Error) return { deny: v.message }
+      return answer(typeof v === 'string' ? v : JSON.stringify(v), app.isError === true)
+    }
+    if (e.server === 'ccd_session_mgmt' && e.tool === 'set_session_title') {
+      sets.push(e.args)
+      if (app.setError) return answer('refused', true)
+      const title = String((e.args as { title?: unknown }).title)
+      if (app.keeps) app.info = { ...sessionInfo(title, 'agent'), createdAt: (app.info as { createdAt?: string }).createdAt }
+      return answer(`Renamed this session to "${title}"`)
+    }
+    return { deny: `unexpected call ${e.server} ${e.tool}` }
+  })
+  return { clock, gets, sets, app }
+}
+
+const mainTurn = (turnId: string) => ({ text: 'merhaba', turnId })
+const turnEnd = (turnId: string, agentId?: string) => ({
+  answer: 'tamam',
+  durationMs: 1_000,
+  isAborted: false,
+  turnId,
+  reason: 'answer' as const,
+  ...(agentId ? { agentId } : {}),
+})
+
+const TWO_MINUTES = 2 * 60_000
+
+const startTitled = async ($: Parameters<TestBody>[0]) =>
+  $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+// One main turn: its start, a second, its end and the look 20 s after it.
+const fullTurn = async ($: Parameters<TestBody>[0], w: ReturnType<typeof titleWorld>, id: string) => {
+  await $.turn.start(mainTurn(id))
+  await w.clock.advance(1_000)
+  await $.turn.complete(turnEnd(id))
+  await w.clock.advance(20_000)
+}
+
+test('the auto title of an older session is written back at the first look, as it is', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.gets).toEqual([{ session_id: 'self' }])
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+  // The look after the turn sees that the app kept it. Then the looks stop.
+  await $.turn.complete(turnEnd('t1'))
+  await w.clock.advance(20_000)
+  expect(w.gets.length).toBe(2)
+  await fullTurn($, w, 't2')
+  expect(w.gets.length).toBe(2)
+  expect(w.sets.length).toBe(1)
+})
+
+for (const source of ['user', 'agent'] as const) {
+  test(`a title the ${source} set is never written, and one look is enough`, async ($, on) => {
+    const w = titleWorld(on, sessionInfo('Benim adım', source))
+    await startTitled($)
+    await fullTurn($, w, 't1')
+    await fullTurn($, w, 't2')
+    expect(w.sets).toEqual([])
+    expect(w.gets.length).toBe(1)
+  })
+}
+
+test('a user title that holds the auto words is not taken for an auto title', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Not" (auto-generated title)', 'user'))
+  await startTitled($)
+  await fullTurn($, w, 't1')
+  expect(w.sets).toEqual([])
+})
+
+test('an auto title with a quote mark is written, raw or JSON-quoted in the label', async ($, on) => {
+  const name = 'Rapor "Q4" özeti'
+  const w = titleWorld(on, sessionInfo(name, 'auto', OLD_SESSION, JSON.stringify(name)))
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.sets).toEqual([{ session_id: 'self', title: name }])
+})
+
+test('an auto title with a quote mark is written when the label quotes it raw', async ($, on) => {
+  const name = 'Rapor "Q4" özeti'
+  const w = titleWorld(on, sessionInfo(name, 'auto'))
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.sets).toEqual([{ session_id: 'self', title: name }])
+})
+
+test('a stuck look that ends late does not free the place of the look that runs now', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('', 'none'))
+  const stale = gateOf()
+  w.app.gate = stale.gate
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  void w.clock.advance(1_000)
+  await until(() => w.gets.length === 1)
+  void w.clock.advance(TWO_MINUTES)
+  await until(() => false)
+  // The second look waits too; then the first one ends.
+  const running = gateOf()
+  w.app.gate = running.gate
+  await $.turn.start(mainTurn('t2'))
+  void w.clock.advance(1_000)
+  await until(() => w.gets.length === 2)
+  stale.open()
+  await until(() => false)
+  await $.turn.start(mainTurn('t3'))
+  void w.clock.advance(1_000)
+  await until(() => false)
+  expect(w.gets.length).toBe(2)
+  running.open()
+})
+
+test('a new session: a passing title is not written; the title two looks agree on is', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('merhaba bu bir', 'auto', NEW_SESSION))
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(1)
+  // The app gives the real title a few seconds later.
+  w.app.info = sessionInfo('Yedek planı', 'auto', NEW_SESSION)
+  await $.turn.complete(turnEnd('t1'))
+  await w.clock.advance(20_000)
+  expect(w.gets.length).toBe(2)
+  expect(w.sets).toEqual([])
+  // A look 1 s later is too soon to call the title settled.
+  await $.turn.start(mainTurn('t2'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(3)
+  expect(w.sets).toEqual([])
+  await $.turn.complete(turnEnd('t2'))
+  await w.clock.advance(20_000)
+  expect(w.gets.length).toBe(4)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+})
+
+test('a session with no title yet is asked again after each turn, until its title comes', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('', 'none'))
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(1)
+  w.app.info = sessionInfo('Yeni rapor', 'auto')
+  await $.turn.complete(turnEnd('t1'))
+  await w.clock.advance(19_000)
+  expect(w.gets.length).toBe(1)
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(2)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yeni rapor' }])
+})
+
+test('an empty title is not written', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('  ', 'auto'))
+  await startTitled($)
+  await fullTurn($, w, 't1')
+  expect(w.sets).toEqual([])
+})
+
+test("a subagent's turns ask nothing", async ($, on) => {
+  const w = titleWorld(on, sessionInfo('', 'none'))
+  await startTitled($)
+  // The look of the session start.
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(1)
+  await $.turn.start({ ...mainTurn('a1'), agentId: 'agent-1' })
+  await $.turn.complete(turnEnd('a1', 'agent-1'))
+  await w.clock.advance(60_000)
+  expect(w.gets.length).toBe(1)
+})
+
+test('the session start looks too: after a /clear the new process writes the title before the first message', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  await startTitled($)
+  await w.clock.advance(1_000)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+})
+
+test('a session without createdAt counts as new: its first auto title is not written', async ($, on) => {
+  const { createdAt: _, ...info } = sessionInfo('Yedek planı', 'auto')
+  const w = titleWorld(on, info)
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(1)
+  expect(w.sets).toEqual([])
+})
+
+for (const [minutes, isWritten] of [
+  [9, false],
+  [11, true],
+] as const) {
+  test(`a session ${minutes} minutes old: the first look ${isWritten ? 'writes' : 'does not write'} its auto title`, async ($, on) => {
+    const w = titleWorld(on, sessionInfo('Yedek planı', 'auto', new Date(NOW - minutes * 60_000).toISOString()))
+    await startTitled($)
+    await $.turn.start(mainTurn('t1'))
+    await w.clock.advance(1_000)
+    expect(w.sets.length).toBe(isWritten ? 1 : 0)
+  })
+}
+
+test('three stuck looks pause the looks like three failed ones', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  w.app.gate = gateOf().gate
+  await startTitled($)
+  const settle = () => new Promise(resolve => setTimeout(resolve, 50))
+  for (const [i, id] of ['t1', 't2', 't3'].entries()) {
+    await $.turn.start(mainTurn(id))
+    void w.clock.advance(1_000)
+    await until(() => w.gets.length === i + 1)
+    void w.clock.advance(TWO_MINUTES)
+    await settle()
+  }
+  await $.turn.start(mainTurn('t4'))
+  void w.clock.advance(1_000)
+  await settle()
+  expect(w.gets.length).toBe(3)
+  expect(w.sets).toEqual([])
+})
+
+test('a look given up as stuck writes nothing when it ends late', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  const late = gateOf()
+  w.app.gate = late.gate
+  await startTitled($)
+  void w.clock.advance(1_000)
+  await until(() => w.gets.length === 1)
+  void w.clock.advance(TWO_MINUTES)
+  await until(() => false)
+  late.open()
+  await until(() => false)
+  expect(w.sets).toEqual([])
+})
+
+test('six refused renames in all stop the writes for good', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  w.app.setError = true
+  await startTitled($)
+  for (let round = 0; round < 3; round++) {
+    for (const id of ['a', 'b', 'c']) {
+      await $.turn.start(mainTurn(`${round}${id}`))
+      await w.clock.advance(1_000)
+    }
+    await w.clock.advance(30 * 60_000)
+  }
+  expect(w.sets.length).toBe(6)
+  expect(w.gets.length).toBe(6)
+})
+
+test('a turn start replaces the pending look after a turn end: one look, not two', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('', 'none'))
+  await startTitled($)
+  await $.turn.complete(turnEnd('t1'))
+  await $.turn.start(mainTurn('t2'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(1)
+  await w.clock.advance(60_000)
+  expect(w.gets.length).toBe(1)
+})
+
+test('a look the app does not answer holds up no turn and starts no second look', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  const { gate, open } = gateOf()
+  w.app.gate = gate
+  await startTitled($)
+  expect(await $.turn.start(mainTurn('t1'))).toEqual({ turnId: 't1' })
+  const first = w.clock.advance(1_000)
+  await until(() => w.gets.length === 1)
+  expect(await $.turn.start(mainTurn('t2'))).toEqual({ turnId: 't2' })
+  const second = w.clock.advance(1_000)
+  await until(() => false)
+  expect(w.gets.length).toBe(1)
+  w.app.gate = undefined
+  open()
+  await first
+  await second
+  await until(() => w.sets.length === 1)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+})
+
+test('a look stuck for two minutes no longer holds back the next one', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  const { gate } = gateOf()
+  w.app.gate = gate
+  await startTitled($)
+  await $.turn.start(mainTurn('t1'))
+  void w.clock.advance(1_000)
+  await until(() => w.gets.length === 1)
+  void w.clock.advance(TWO_MINUTES)
+  await until(() => false)
+  w.app.gate = undefined
+  await $.turn.start(mainTurn('t2'))
+  void w.clock.advance(1_000)
+  await until(() => w.sets.length === 1)
+  expect(w.gets.length).toBe(2)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+})
+
+test('three failed looks in a row pause the looks for 30 minutes; it does not throw out of the turn', async ($, on) => {
+  const w = titleWorld(on, new Error('no such server: ccd_session_mgmt'))
+  await startTitled($)
+  for (const id of ['t1', 't2', 't3', 't4']) {
+    expect(await $.turn.start(mainTurn(id))).toEqual({ turnId: id })
+    await w.clock.advance(1_000)
+  }
+  expect(w.gets.length).toBe(3)
+  await w.clock.advance(30 * 60_000)
+  w.app.info = sessionInfo('Yedek planı', 'auto')
+  await $.turn.start(mainTurn('t5'))
+  await w.clock.advance(1_000)
+  expect(w.gets.length).toBe(4)
+  expect(w.sets).toEqual([{ session_id: 'self', title: 'Yedek planı' }])
+})
+
+test('only failures in a row count: a good look between them starts the count again', async ($, on) => {
+  const w = titleWorld(on, new Error('timeout'))
+  await startTitled($)
+  const look = async (id: string) => {
+    await $.turn.start(mainTurn(id))
+    await w.clock.advance(1_000)
+  }
+  await look('t1')
+  await look('t2')
+  w.app.info = sessionInfo('', 'none')
+  await look('t3')
+  w.app.info = new Error('timeout')
+  await look('t4')
+  await look('t5')
+  await look('t6')
+  expect(w.gets.length).toBe(6)
+  await look('t7')
+  expect(w.gets.length).toBe(6)
+})
+
+for (const [what, info, isError] of [
+  ['an error answer', sessionInfo('Yedek planı', 'auto'), true],
+  ['text that is not JSON', 'Error: no session', false],
+  ['JSON that is not a session', { error: 'not found' }, false],
+] as const) {
+  test(`${what} from get_session counts as a failure`, async ($, on) => {
+    const w = titleWorld(on, info)
+    w.app.isError = isError
+    await startTitled($)
+    for (const id of ['t1', 't2', 't3', 't4']) {
+      await $.turn.start(mainTurn(id))
+      await w.clock.advance(1_000)
+    }
+    expect(w.gets.length).toBe(3)
+    expect(w.sets).toEqual([])
+  })
+}
+
+test('a rename the app refuses is tried again; three refusals in a row pause the looks', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  w.app.setError = true
+  await startTitled($)
+  for (const id of ['t1', 't2', 't3', 't4']) {
+    await $.turn.start(mainTurn(id))
+    await w.clock.advance(1_000)
+  }
+  expect(w.sets.length).toBe(3)
+  expect(w.gets.length).toBe(3)
+})
+
+test('a title the app keeps setting back to auto is written three times, then left', async ($, on) => {
+  const w = titleWorld(on, sessionInfo('Yedek planı', 'auto'))
+  w.app.keeps = false
+  await startTitled($)
+  for (const id of ['t1', 't2', 't3', 't4', 't5']) await fullTurn($, w, id)
+  expect(w.sets.length).toBe(3)
+  expect(w.gets.length).toBe(3)
+})

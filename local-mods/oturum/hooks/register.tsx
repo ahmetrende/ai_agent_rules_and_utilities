@@ -1624,6 +1624,183 @@ const transferOf = (ctx: TransferCtx, rows: readonly Row[]): { text: string; chi
 // row deeper than MAX_DEPTH under another row is its own top block.
 const transferText = (ctx: TransferCtx, rows: readonly Row[]): string => transferOf(ctx, rows).text
 
+// ---------------------------------------------------------------- title lock
+
+// Since Claude app 19.39161.0 (2026-12-18) the Desktop app gives a session a new title after a
+// /clear, made from the first message after it, when the source of the title is 'auto' or unset.
+// It keeps a title the user typed ('user') and one set with set_session_title ('tool'). So the
+// mod writes an auto title back, unchanged: its source becomes 'tool' and a /clear keeps it. The
+// user can still rename the session. A title of another source is never written: on a user
+// title, set_session_title asks the user first. Not checked: how the label shows an unset
+// source. A title without the auto mark is not written.
+const SESSIONS_MCP = 'ccd_session_mgmt'
+// get_session names the source in its label: '"<title>" (auto-generated title), folder ...'.
+const AUTO_TITLE = '(auto-generated title)'
+// The app names a session a few seconds after a message (seen 2026-12-18: 3-4 s).
+const TITLE_CHECK_MS = 20_000
+// A new session first gets a passing auto title, then its real one: the main logs of 2026-12-05,
+// 2026-12-11 and 2026-12-14 show two auto titles 2-3 s apart. So in a session younger than
+// TITLE_NEW_MS (by createdAt) an auto title is written only after looks at least
+// TITLE_STABLE_MS apart saw it. An older session's title is written at the first look: the
+// Desktop app starts a new CLI on /clear, so the first look after a /clear is the first look of
+// this module. createdAt is an ISO time that a /clear does not change (seen 2026-12-18: a session
+// cleared that day still had its 2026-11-10 createdAt).
+const TITLE_NEW_MS = 10 * 60_000
+const TITLE_STABLE_MS = 10_000
+// After TITLE_MAX_FAILURES failed looks in a row the mod waits TITLE_PAUSE_MS. A session with no
+// Desktop app behind it (a terminal, claude -p) has no such server. An SSH session loses it
+// while the Mac sleeps.
+const TITLE_MAX_FAILURES = 3
+const TITLE_PAUSE_MS = 30 * 60_000
+// A look that has not ended after this long is a failed look: it no longer holds back the next
+// one, and when it ends late it changes nothing.
+const TITLE_STUCK_MS = 2 * 60_000
+// After this many refused renames in all, the mod stops writing.
+const TITLE_MAX_REFUSALS = 6
+// After this many writes that the app did not keep, the mod stops writing.
+const TITLE_MAX_WRITES = 3
+
+// True once the title is not auto (the app keeps it), or after TITLE_MAX_WRITES writes or
+// TITLE_MAX_REFUSALS refusals: no more looks until a reload starts the module again.
+let titleDone = false
+// No look starts before this time (ms): the pause after failed looks.
+let titlePausedUntil = 0
+let titleRefusals = 0
+// The number of the running look, 0 when none runs.
+let titleRun = 0
+let titleRuns = 0
+let titleFailures = 0
+let titleWrites = 0
+// The auto title of the last look and when a look first saw it.
+let titleSeen: { name: string; at: number } | undefined
+// The pending look; a new one replaces it.
+let titleTimer: Timer | undefined
+
+// Whether the label marks the title as made by the app. The title is quoted at the start of
+// the label, raw or as JSON (not checked which, for a title with a quote mark).
+const isAutoTitle = (name: string, label: string): boolean =>
+  label.startsWith(`"${name}" ${AUTO_TITLE}`) || label.startsWith(`${JSON.stringify(name)} ${AUTO_TITLE}`)
+
+// One look: reads this session and, when the app made its title, sets the same title again.
+// The next look checks that the app kept it. It never throws.
+const lockTitle = async ($: EngineInterface): Promise<void> => {
+  if (titleDone || titleRun !== 0) return
+  const run = ++titleRuns
+  titleRun = run
+  let stuck: Timer | undefined
+  let outcome: 'wait' | 'done' | 'failed' = 'wait'
+  let why = ''
+  try {
+    if ((await $.clock.now()) < titlePausedUntil) {
+      titleRun = 0
+      return
+    }
+    stuck = $.clock.after(TITLE_STUCK_MS, () => {
+      if (titleRun !== run) return
+      titleRun = 0
+      titleFailed($, 'get_session or set_session_title gave no answer in 2 min').catch(() => undefined)
+    })
+    const got = await $.mcp.call(SESSIONS_MCP, 'get_session', { session_id: 'self' })
+    // A look given up as stuck changes nothing.
+    if (titleRun !== run) return
+    const text = String(got.content.find(b => b.type === 'text')?.text ?? '')
+    let info: unknown = null
+    try {
+      info = JSON.parse(text)
+    } catch {
+      info = null
+    }
+    const s = (info && typeof info === 'object' ? info : {}) as {
+      sessionId?: unknown
+      title?: unknown
+      label?: unknown
+      createdAt?: unknown
+    }
+    if (got.isError || typeof s.sessionId !== 'string') {
+      outcome = 'failed'
+      why = `get_session gave no session: ${text}`
+    } else {
+      const name = typeof s.title === 'string' ? s.title : ''
+      const label = typeof s.label === 'string' ? s.label : ''
+      if (!name.trim()) {
+        // No title yet: look again after the next message.
+        outcome = 'wait'
+      } else if (!isAutoTitle(name, label)) {
+        outcome = 'done'
+        $.ui.log(`oturum: title not auto, left as it is: ${label.slice(0, 120)}`, { to: 'debug' })
+      } else {
+        const now = await $.clock.now()
+        const created = typeof s.createdAt === 'string' ? Date.parse(s.createdAt) : NaN
+        if (!Number.isFinite(created)) {
+          $.ui.log(`oturum: title lock: no createdAt, the session counts as new: ${String(s.createdAt)}`, { to: 'debug' })
+        }
+        const isNew = !Number.isFinite(created) || now - created < TITLE_NEW_MS
+        const first = titleSeen?.name === name ? titleSeen.at : now
+        titleSeen = { name, at: first }
+        if (isNew && now - first < TITLE_STABLE_MS) {
+          outcome = 'wait'
+        } else {
+          const set = await $.mcp.call(SESSIONS_MCP, 'set_session_title', { session_id: 'self', title: name })
+          if (set.isError) {
+            titleRefusals += 1
+            outcome = titleRefusals >= TITLE_MAX_REFUSALS ? 'done' : 'failed'
+            why = `set_session_title failed: ${String(set.content.find(b => b.type === 'text')?.text ?? '')}`
+            if (outcome === 'done') $.ui.log(`oturum: title lock stopped: ${why.slice(0, 200)}`, { to: 'debug' })
+          } else {
+            titleWrites += 1
+            outcome = titleWrites >= TITLE_MAX_WRITES ? 'done' : 'wait'
+            $.ui.log(`oturum: title locked (${titleWrites}): ${name.slice(0, 120)}`, { to: 'debug' })
+          }
+        }
+      }
+    }
+  } catch (err) {
+    outcome = 'failed'
+    why = String(err)
+  }
+  stuck?.cancel()
+  // A look given up as stuck leaves the state to the looks after it.
+  if (titleRun !== run) return
+  titleRun = 0
+  if (outcome === 'done') {
+    titleDone = true
+  } else if (outcome === 'wait') {
+    titleFailures = 0
+  } else {
+    await titleFailed($, why)
+  }
+}
+
+// Counts one failed look and logs it. After TITLE_MAX_FAILURES in a row no look starts for
+// TITLE_PAUSE_MS. It never throws.
+const titleFailed = async ($: EngineInterface, why: string): Promise<void> => {
+  titleFailures += 1
+  try {
+    $.ui.log(`oturum: title lock: ${why.slice(0, 200)}`, { to: 'debug' })
+    if (titleFailures >= TITLE_MAX_FAILURES) {
+      titleFailures = 0
+      titlePausedUntil = (await $.clock.now()) + TITLE_PAUSE_MS
+    }
+  } catch {
+    // Nothing to do: the next look tries again.
+  }
+}
+
+// Looks at the title after ms, in place of a pending look. A look never holds up a turn: a
+// Desktop app that does not answer (a sleeping Mac behind an SSH session) must not block it.
+const lockTitleSoon = ($: EngineInterface, ms: number): void => {
+  if (titleDone) return
+  try {
+    titleTimer?.cancel()
+    titleTimer = $.clock.after(ms, () => {
+      titleTimer = undefined
+      lockTitle($).catch(() => undefined)
+    })
+  } catch (err) {
+    $.ui.log(`oturum: title lock not started: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     try {
@@ -1634,6 +1811,22 @@ export const register: Register = on => {
     } catch (err) {
       $.ui.log(`oturum: command not registered: ${String(err).slice(0, 200)}`, { to: 'debug' })
     }
+    // Title lock: the Desktop app starts a new process on /clear, so this look can come before
+    // the app names the session from the first message after the /clear.
+    lockTitleSoon($, 0)
+    return next(e)
+  })
+
+  // Title lock: a main turn looks at its start, and again TITLE_CHECK_MS after its end, when the
+  // app has named a new session. The turns of a subagent do not count. The looks stop once the
+  // app keeps the title.
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) lockTitleSoon($, 0)
+    return next(e)
+  })
+
+  on('turn.complete', ($, e, next) => {
+    if (e.agentId === undefined) lockTitleSoon($, TITLE_CHECK_MS)
     return next(e)
   })
 
