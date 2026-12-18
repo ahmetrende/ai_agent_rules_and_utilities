@@ -188,6 +188,8 @@ declare module 'claude-code' {
       showArchived: Shaped<boolean>
       // The toggle that shows the closed transcripts that went on after /clear.
       showCleared: Shaped<boolean>
+      // The toggle that shows the old copies (closed rows with a newer row of their title and folder).
+      showStale: Shaped<boolean>
       search: Shaped<OturumSearch | null>
     }
   }
