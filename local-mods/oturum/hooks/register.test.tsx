@@ -210,6 +210,10 @@ const ok = (output: unknown) => () => ({ exitCode: 0, stdout: JSON.stringify(out
 const headings = async (ui: { findAll: (q: { type: 'Button'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
   (await ui.findAll({ type: 'Button', text: /^[☐☑] \d+\. / })).map(f => f.text?.replace(/^[☐☑] \d+\. /, ''))
 
+// The footer line under the cards.
+const footerOf = async (ui: { find: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string } | undefined> }) =>
+  (await ui.find({ type: 'Text', text: /^Son \d+ gün · Gösterilen:/ }))?.text ?? ''
+
 // 2026-11-22 11:22 UTC is 14:22 in Turkey.
 const HIT_AT = Date.parse('2026-11-22T11:22:00Z') / 1000
 
@@ -904,6 +908,7 @@ test('a live peer pairs with the transcript its process holds, not with a newer 
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 09:00 · boşta$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^mac · hesap bilinmiyor · son hareket 2026-11-23 10:00 · kapalı$/ })).toBeDefined()
   expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
   await ui.unmount()
 })
 
@@ -956,6 +961,7 @@ test('a closed row with a Desktop session of its own is not an old copy', async 
   const ui = await openBulk($, on)
 
   expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
   expect(await ui.find({ type: 'Button', key: 'pick:desk:local_o' })).toBeDefined()
   await ui.unmount()
 })
@@ -972,6 +978,7 @@ test('a running transcript with its own Desktop session leaves the other one to 
   expect(await ui.find({ type: 'Button', key: 'pick:desk:local_o' })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'pick:desk:local_n' })).toBeDefined()
   expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
   await ui.unmount()
 })
 
@@ -1435,13 +1442,85 @@ const withZetaCopy = (older: boolean, cwd?: string) => {
   return out
 }
 
-test('two closed sessions with the same title and folder: the older one says "eski kopya"', async ($, on) => {
+// Old copies are hidden by default (2026-12-18, user request): the toggle shows them.
+test('an old copy is hidden by default and counted in the footer', async ($, on) => {
   world(on, [ok(withZetaCopy(true))])
   const ui = await openBulk($, on)
 
+  expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(1)
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · kapalı$/ })).toHaveLength(1)
+  expect(await footerOf(ui)).toContain(' · eski kopya 1 gizli')
+  expect((await ui.find({ type: 'Button', key: 'stale:toggle' }))?.text).toBe('☐ Eski kopyaları göster')
+  await ui.unmount()
+})
+
+test('two closed sessions with the same title and folder: the toggle shows the older one with "eski kopya"', async ($, on) => {
+  world(on, [ok(withZetaCopy(true))])
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'stale:toggle' })
+  await ui.redraw()
   expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · eski kopya$/ })).toHaveLength(1)
   expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · kapalı$/ })).toHaveLength(1)
   expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(2)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
+  expect((await ui.find({ type: 'Button', key: 'stale:toggle' }))?.text).toBe('☑ Eski kopyaları göster')
+
+  await ui.press({ key: 'stale:toggle' })
+  await ui.redraw()
+  expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('a picked old copy stays drawn when old copies are hidden', async ($, on) => {
+  world(on, [ok(withZetaCopy(true))])
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'stale:toggle' })
+  await ui.redraw()
+  await ui.press({ key: 'pick:sess:ubuntu:eeeeeeee-5555' })
+  await ui.redraw()
+  await ui.press({ key: 'stale:toggle' })
+  await ui.redraw()
+  expect((await ui.find({ type: 'Button', key: 'stale:toggle' }))?.text).toBe('☐ Eski kopyaları göster')
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · eski kopya$/ })).toHaveLength(1)
+  expect((await ui.find({ type: 'Button', key: 'pick:sess:ubuntu:eeeeeeee-5555' }))?.text).toMatch(/^☑ /)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
+  await ui.unmount()
+})
+
+test('the archive toggle shows two archived copies of one title and folder, both "arşivlendi"', async ($, on) => {
+  world(on, [ok(withZetaCopy(true))], archiveOf([{ ...ZETA, isArchived: true }]))
+  const ui = await openBulk($, on)
+
+  await ui.press({ key: 'archived:toggle' })
+  await ui.redraw()
+  expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · arşivlendi$/ })).toHaveLength(2)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
+  await ui.unmount()
+})
+
+// A live peer takes the newer "Zeta işi", the offline one the older copy.
+test('an offline row older than an open row of its title and folder stays drawn', async ($, on) => {
+  const agents = {
+    listing: '',
+    sections: [{
+      kind: 'peers',
+      total: 2,
+      rows: [
+        { name: 'Zeta işi', ref: 'z2', type: 'interactive', status: 'idle' },
+        { name: 'Zeta işi', ref: 'z1', type: 'interactive', status: 'offline' },
+      ],
+    }],
+  }
+  bulkWorld(on, agents, undefined, withZetaCopy(true))
+  const ui = await openBulk($, on)
+
+  expect((await headings(ui)).filter(t => t?.split(' · ')[0] === 'Zeta işi')).toHaveLength(2)
+  expect(await ui.find({ type: 'Text', text: /^ubuntu · personal · son hareket .* · bağlantı yok/ })).toBeDefined()
+  expect(await footerOf(ui)).not.toContain('eski kopya')
   await ui.unmount()
 })
 
@@ -1451,6 +1530,7 @@ test('the same title in another folder is not an old copy', async ($, on) => {
 
   expect(await ui.findAll({ type: 'Text', text: /^ubuntu · personal · .* · kapalı$/ })).toHaveLength(2)
   expect(await ui.findAll({ type: 'Text', text: / · eski kopya$/ })).toHaveLength(0)
+  expect(await footerOf(ui)).not.toContain('eski kopya')
   await ui.unmount()
 })
 

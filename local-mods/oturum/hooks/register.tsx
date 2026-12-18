@@ -104,6 +104,10 @@ const showArchived = atom({ plugin: 'oturum', key: 'showArchived' } as const, fa
 const showCleared = atom({ plugin: 'oturum', key: 'showCleared' } as const, false, {
   shape: 'oturum-show-cleared-1',
 })
+// The toggle that shows the old copies (isStale rows).
+const showStale = atom({ plugin: 'oturum', key: 'showStale' } as const, false, {
+  shape: 'oturum-show-stale-1',
+})
 // The last bulk handoff request. Change the shape tag when OturumBulk changes.
 const sent = atom({ plugin: 'oturum', key: 'sent' } as const, null as OturumBulk | null, {
   shape: 'oturum-sent-3',
@@ -346,8 +350,9 @@ const archiveKey = (s: OturumSession): string => `${s.title}\n${folderOf(s)}`
 // A closed session the Desktop app archived is left out unless showAll, and counted in
 // archivedHidden. A closed session that went on after /clear is left out unless showCleared,
 // and counted in clearedHidden. A row with a live peer is never left out.
-// A closed row with the same title and folder as a newer shown row gets isStale (marked, not
-// hidden; 2026-12-14, user request), unless it has a Desktop session or a process of its own.
+// A closed row with the same title and folder as a newer shown row gets isStale, unless it has a
+// Desktop session or a process of its own. buildRows only marks it; the pane hides it unless
+// the "Eski kopyaları göster" toggle is on (2026-12-18, user request).
 const buildRows = (
   d: OturumData,
   pe: OturumPeers | null,
@@ -524,8 +529,12 @@ const buildRows = (
     const key = archiveKey(r.session)
     newestShown.set(key, Math.max(newestShown.get(key) ?? 0, r.last ?? 0))
   }
+  // A row whose state says offline, archived or /clear öncesi is not marked: its state shows
+  // instead of "eski kopya", and its own toggle decides if it is drawn. The pane hides marked
+  // rows, so a mark here would hide a /clear row with its toggle on (seen in the tests 2026-12-18).
   for (const r of rows) {
     if (r.peer || r.isSelf || r.desk || r.session?.live || !r.session?.title) continue
+    if (r.isOffline || r.isArchived || r.isCleared) continue
     r.isStale = (newestShown.get(archiveKey(r.session)) ?? 0) > (r.last ?? 0)
   }
   return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden, byDesk }
@@ -1727,6 +1736,7 @@ export const register: Register = on => {
     const arch = (await read($, archived)) ?? null
     const showAll = (await read($, showArchived)) ?? false
     const showClr = (await read($, showCleared)) ?? false
+    const showOld = (await read($, showStale)) ?? false
     // The session that draws the pane: ListAgents does not list it.
     const selfId = await selfIdOf($)
     const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId)
@@ -1739,8 +1749,13 @@ export const register: Register = on => {
     // The child sessions that the send and the copy take with the picked rows.
     const sendKids = withChildren(ctx, picks.rows, built.rows, selfId).children
     const copyKids = n > 0 ? transferOf(ctx, picks.rows).children : 0
+    // An old copy is hidden unless the toggle is on (2026-12-18, user request: "niye ihtiyacım
+    // olsun onlara?"). A picked row stays drawn, so its box can be cleared. The footer counts
+    // the hidden ones: a wrong mark would otherwise hide a row without a trace.
+    const unstale = showOld ? built.rows : built.rows.filter(r => !r.isStale || pickedSet.has(r))
+    const staleHidden = built.rows.length - unstale.length
     // A child session whose parent row is drawn has no row of its own.
-    const listed = view(built.rows, q, acc, mach, order)
+    const listed = view(unstale, q, acc, mach, order)
     const tops = topRows(ctx, listed, pickedSet)
     const shown = tops.rows
     const liveShown = shown.filter(r => r.peer)
@@ -1971,6 +1986,9 @@ export const register: Register = on => {
           <Button key="cleared:toggle" onPress={() => update($, showCleared, v => !v).then(() => undefined)}>
             {`${showClr ? '☑' : '☐'} /clear öncesini göster`}
           </Button>
+          <Button key="stale:toggle" onPress={() => update($, showStale, v => !v).then(() => undefined)}>
+            {`${showOld ? '☑' : '☐'} Eski kopyaları göster`}
+          </Button>
         </Box>
         {!!arch?.error && (
           <Text dimColor size="caption">{`Arşiv listesi okunamadı: ${arch.error}. Arşivlenenler de görünüyor. Kopyalanan metinde alt oturumlar yok.`}</Text>
@@ -1979,7 +1997,7 @@ export const register: Register = on => {
         <Box flexDirection="column">
           {cards}
         </Box>
-        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${tops.children > 0 ? ` · ana oturumu listede olan alt oturum ${tops.children} gizli` : ''}${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}${bots > 0 ? ` · bot ${bots} gizli` : ''}`}</Text>
+        <Text dimColor size="caption">{`Son ${d.days ?? dayN} gün · Gösterilen: ${shown.length} oturum · açık ${liveShown.length} · devir notu olmayan kapalı ${built.hidden} oturum gösterilmedi${tops.children > 0 ? ` · ana oturumu listede olan alt oturum ${tops.children} gizli` : ''}${built.archivedHidden > 0 && !showAll ? ` · arşivlenen ${built.archivedHidden} gizli` : ''}${built.clearedHidden > 0 && !showClr ? ` · /clear öncesi ${built.clearedHidden} gizli` : ''}${staleHidden > 0 ? ` · eski kopya ${staleHidden} gizli` : ''}${built.emptyHidden > 0 ? ` · geçmişi olmayan açık ${built.emptyHidden} gizli` : ''}${bots > 0 ? ` · bot ${bots} gizli` : ''}`}</Text>
         {d.machines
           .filter(m => !m.ok)
           .map(m => (
