@@ -494,11 +494,22 @@ resolve_handoff() { # project dir, name part, session id
 }
 
 # Assign this session's handoff path once per limit event. Same path as
-# context-pressure.sh, so both hooks write one file per session.
+# context-pressure.sh, so both hooks write one file per session. A path whose file is
+# not written yet stays: the model may already write to it. A path whose file is gone
+# while another handoff of this session exists is assigned again: context-pressure.sh
+# renamed the file to a newer session name (seen 2026-12-18: the limit warning and the
+# prompt file kept naming the old path, and no file was there).
 ensure_handoff() {
-    local title
+    local title f moved=""
     handoff=$(sget handoff)
-    [ -n "$handoff" ] && return 0
+    if [ -n "$handoff" ]; then
+        [ -e "$handoff" ] && return 0
+        for f in "${handoff%/*}/"*-handoff-"$sid".md "${handoff%/*}/handoff-$sid.md"; do
+            [ -f "$f" ] && moved=1
+        done
+        [ -n "$moved" ] || return 0
+        log "handoff $(clean "${handoff##*/}" 120) moved: assigning the path again"
+    fi
     title=$(session_title "$tpath")
     handoff=$(resolve_handoff "$proj" "$(name_part "$title" "$proj")" "$sid")
     mkdir -p "$proj/.claude" 2>/dev/null

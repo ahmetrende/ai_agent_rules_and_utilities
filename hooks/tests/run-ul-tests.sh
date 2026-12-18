@@ -908,6 +908,26 @@ t_true "rename: the handoff moved to the session name" test -f "$HF"
 t_true "rename: the detail note follows" test -f "${HF%.md}.detay.md"
 t_false "rename: the old detail note is gone" test -e "${OLDH%.md}.detay.md"
 
+# context-pressure.sh renamed the written handoff to a newer session name: the limit
+# hook follows the file, it does not keep giving the old path (seen 2026-12-18: the
+# limit warning and the prompt file named a path with no file).
+new_env; mk_usage 92 7000 42 200000 30
+run "$(ups "devam")"; OLDH=$(sv handoff); printf '# old\n' > "$OLDH"
+printf '%s\n' '{"type":"custom-title","customTitle":"Yeni ad","sessionId":"x"}' >> "$TR"
+NEWH="$P/.claude/Yeni-ad-handoff-$SID.md"; mv "$OLDH" "$NEWH"
+run "$(ups "devam")"
+t_eq "moved: the state follows the renamed handoff" "$(sv handoff)" "$NEWH"
+t_has "moved: the warning names the new path" "$(ctx_of)" "$NEWH"
+t_false "moved: the old path is not created again" test -e "$OLDH"
+
+# A handoff not written yet keeps the path the warning gave, also after a rename of
+# the session: the model may already write to it.
+new_env; mk_usage 92 7000 42 200000 30
+run "$(ups "devam")"; FIRST=$(sv handoff)
+printf '%s\n' '{"type":"custom-title","customTitle":"Yeni ad","sessionId":"x"}' >> "$TR"
+run "$(ups "devam")"
+t_eq "not written: the path stays" "$(sv handoff)" "$FIRST"
+
 # A Desktop worktree session: the detail note gets its own draft.
 new_env; WTD="$P/.claude/worktrees/wt-b"; mkdir -p "$WTD/sub"
 mk_usage 92 7000 10 200000 30
