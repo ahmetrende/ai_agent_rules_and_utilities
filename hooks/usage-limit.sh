@@ -393,14 +393,16 @@ load_feed() {
     fi
 }
 
+# limit_text names the current usage ("haftalık kullanım %90"), never the threshold: the
+# word "limit" next to the number read as if the limit itself were 90% (2026-12-21).
 # Sets: stage (0, 1 or 2), five_stage, week_stage, limit_text, limit_pct, limit_reset (the
 # later reset of the windows that count).
 eval_stage() {
     stage=0; limit_text=""; limit_pct=0; limit_reset=0
     five_stage=$(win_stage "$five_pct" "$five_reset" "$F1" "$F2")
     week_stage=$(win_stage "$week_pct" "$week_reset" "$W1" "$W2")
-    add_window "$five_pct" "$five_reset" "5 saatlik limit" "$F1" "$F2"
-    add_window "$week_pct" "$week_reset" "haftalık limit" "$W1" "$W2"
+    add_window "$five_pct" "$five_reset" "5 saatlik kullanım" "$F1" "$F2"
+    add_window "$week_pct" "$week_reset" "haftalık kullanım" "$W1" "$W2"
 }
 
 win_stage() { # pct, reset epoch, stage 1 pct, stage 2 pct -> 0, 1 or 2
@@ -648,9 +650,9 @@ decide_ask() {
         asking=1
         ask_reset="$r"
         if [ "$w" = five ]; then
-            ask_win="5 saatlik limit %${five_pct}"; ask_next="$F2"
+            ask_win="5 saatlik kullanım %${five_pct}"; ask_next="$F2"
         else
-            ask_win="haftalık limit %${week_pct}"; ask_next="$W2"
+            ask_win="haftalık kullanım %${week_pct}"; ask_next="$W2"
         fi
         log "limit: question for session $sid (${ask_win})"
     done
@@ -980,7 +982,7 @@ $(handoff_rules)
 ask_text_model() {
     local next
     if [ "$ask_next" -le 100 ]; then
-        next="the hook stops the session automatically at ${ask_next}%"
+        next="the hook stops the session automatically when usage reaches ${ask_next}%; usage is not at ${ask_next}% now"
     else
         next="no automatic stop is set for this window"
     fi
