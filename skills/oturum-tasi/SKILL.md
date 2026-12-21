@@ -169,8 +169,8 @@ Bu oturum bu login'de zaten vardı. Kullanıcı bu oturumun yalnız taşınan de
 
 4. Komut `ok <oturum kimliği>` yazmazsa clear çağırma. "Başka oturumdan mesaj geldi" bölümünü uygula. Raporda "clear yapılmadı: <hata>" yaz.
 5. Bu oturumda arka plan işi varsa clear çağırma. Örnek arka plan işi: background komut, subagent, loop. `clear_session` bu işleri durdurur. Kullanıcıya şu satırı yaz: "Bu oturumda arka plan işi var: <iş>. Taşınan not için bu oturumda /clear yaz." Sonra dur.
-6. Clear'ı çağır. Önce aracı yükle. ToolSearch sorgusu: `select:mcp__ccd_session_mgmt__clear_session`. Çağrı: `clear_session` ile `session_id: "self"`. Clear bu tur bitince olur.
-7. Araç yoksa veya uygulama çağrıyı reddettiyse aynı çağrıyı tekrar yapma. Kullanıcıya 5. maddedeki /clear cümlesini yaz. Yükleme kaydı kullanıcının yazdığı /clear için de geçerlidir.
+6. Clear'ı çağır. Önce aracı yükle. ToolSearch sorgusu: `select:mcp__ccd_session_mgmt__clear_session`. Çağrı: `clear_session` ile `session_id: "self"`. Clear bu tur bitince olur. Sonuç "a hook then changed it" diyorsa çağrıyı bir kez, sonuçta yazan girdiyle yinele.
+7. Araç yoksa veya uygulama çağrıyı reddettiyse çağrıyı yineleme. Clear için başka yol arama. Kullanıcıya şu satırı yaz: "Bu oturumda /clear yaz, sonra 'devam' yaz." Auto mod bu çağrıyı reddedebilir. Bu ret 2026-12-22'de görüldü. Yükleme kaydı kullanıcının yazdığı /clear için de geçerlidir.
 8. Çağrı kabul edildiyse kullanıcıya şu satırı yaz: "Bu oturum şimdi temizlenecek. Sonra bu oturuma 'devam' yaz."
 
 Bu turda alt blokları işleme. Bu turda `Prompt:` satırını uygulama. Bu turda devir notu yazma. Neden: kayıttan sonra yazılan devir notu, taşınan notun yerine yüklenir.
@@ -205,7 +205,7 @@ Rapor, bu oturumun işlediği her bloğu bir satıra yazar. Tek ana blokta bu ot
 | yeni açıldı, N alt oturum açtı | Açılan oturumun ilk turu bitti. Yalnız son raporda kullan. |
 | başarısız: sebep | Oturum açılmadı veya mesaj gitmedi. |
 
-Mesaj giden her oturum kendini clear eder. Clear'dan sonra tur kendiliğinden başlamaz. Mesaj giden oturum varsa raporun altına şu satırı yaz: "Mesaj giden oturumlar kendini temizler. Her birinde 'devam' yaz."
+Mesaj giden her oturum kendini clear etmeyi dener. Clear'dan sonra tur kendiliğinden başlamaz. Mesaj giden oturum varsa raporun altına şu satırı yaz: "Mesaj giden oturumlara bak. /clear isteyen oturumda /clear yaz. Sonra her birinde 'devam' yaz."
 
 Son satır toplamdır: `N oturum: X mesaj, Y yeni, Z başarısız`.
 
