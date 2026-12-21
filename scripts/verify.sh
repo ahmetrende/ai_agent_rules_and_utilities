@@ -8,11 +8,11 @@
 # scripts/install_hooks.sh, the same numbers that the installer checks.
 #
 # Suites:
-#   hooks-A, hooks-B, hooks-SG   the hook suites (bash, python3)
+#   hooks-A, hooks-B, hooks-SG, hooks-RW   the hook suites (bash, python3)
 #   scripts                      python3 -m unittest in scripts/tests
 #   oturum-py                    python3 -m unittest in local-mods/oturum/bin
 #   sade-lint                    the linter self test
-#   rule-check                   the answer format self test (scripts/rule_check.py)
+#   rule-check                   the answer format self test (hooks/rule_check.py)
 #   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
 #   codex                        the Codex setup tests (codex/tests)
 #   mod-usage, mod-oturum   claude plugin validate, then claude plugin test. Skipped
@@ -97,11 +97,12 @@ cp -R "${REPO_DIR}/hooks" "${WORK}/hooks"
 hook_suite hooks-A "$(expect EXPECT_A)" bash "${WORK}/hooks/tests/run-tests.sh" "${WORK}/hooks" hooks-A
 hook_suite hooks-B "$(expect EXPECT_B)" bash "${WORK}/hooks/tests/run-ul-tests.sh" "${WORK}/hooks" hooks-B
 hook_suite hooks-SG "$(expect EXPECT_SG)" python3 "${WORK}/hooks/tests/run-sg-tests.py" "${WORK}/hooks" hooks-SG
+hook_suite hooks-RW "$(expect EXPECT_RW)" python3 "${WORK}/hooks/tests/run-rw-tests.py" "${WORK}/hooks" hooks-RW
 
 unittest_suite scripts - "${REPO_DIR}/scripts/tests"
 unittest_suite oturum-py "$(expect EXPECT_SESSIONS_PY)" "${REPO_DIR}/local-mods/oturum/bin"
 self_suite sade-lint python3 "${REPO_DIR}/skills/sade-teknik-turkce/scripts/sade-lint.py" --selftest
-self_suite rule-check python3 "${REPO_DIR}/scripts/rule_check.py" --selftest
+self_suite rule-check python3 "${REPO_DIR}/hooks/rule_check.py" --selftest
 self_suite bot-export python3 "${REPO_DIR}/scripts/bot_rules.py" --check
 self_suite codex python3 -u -EsB -m unittest discover -s "${REPO_DIR}/codex/tests"
 

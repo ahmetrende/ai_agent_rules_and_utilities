@@ -192,6 +192,21 @@ porcelain() {
 
 # ---------------------------------------------------------------- table
 
+# Print the rule-watch logs of this machine (answer format and Skill calls, last 7
+# days) from the installed hook. Prints nothing when the hook or python3 is missing.
+print_rule_watch() {
+  local script="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/hooks/rule-watch.py" report
+  if [[ ! -f "${script}" ]] || ! type -P python3 >/dev/null 2>&1; then
+    return 0
+  fi
+  report="$(python3 "${script}" --report 2>/dev/null || true)"
+  if [[ -n "${report}" ]]; then
+    echo "This machine, rule-watch logs (hooks/rule-watch.py --report):"
+    printf '%s\n' "${report}" | sed 's/^/  /'
+    echo ""
+  fi
+}
+
 # Print the value of a key in a porcelain file, or nothing.
 value_of() {
   awk -F '\t' -v key="$2" '$1 == key { print $2; exit }' "$1"
@@ -418,6 +433,7 @@ main() {
     echo "${line%"${line##*[! ]}"}"
   done
   echo ""
+  print_rule_watch
 
   for line in "${NOTES[@]+"${NOTES[@]}"}"; do
     echo "NOTE: ${line}"

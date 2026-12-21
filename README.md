@@ -76,7 +76,8 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/codex_rules.py` | Kuralları Codex için tek dosyaya yazar: `~/.codex/AGENTS.md`. |
 | `scripts/bot_rules.py` | Kuralların bir bot'a uyan kısmını verir. Liste: `exports/bot.json`. Ayrıntı: `docs/bot_export.md`. |
 | `scripts/verify.sh` | Test'leri kurulum yapmadan çalıştırır. CI da bunu çalıştırır. |
-| `scripts/rule_check.py` | Yanıt biçimini örnek görevlerle denetler. Örnekler: `scripts/tests/rule_cases.json`. |
+| `hooks/rule_check.py` | Yanıt biçimini örnek görevlerle denetler. Örnekler: `scripts/tests/rule_cases.json`. `scripts/rule_check.py` eski komut için wrapper'dır. |
+| `hooks/rule-watch.py` | Açık oturuma kural değişikliğinin farkını verir. Skill çağrılarını ve yanıt biçimi sonuçlarını log'a yazar. Ayrıntı: `docs/rule_watch.md`. |
 | `scripts/tests/` | `scripts/` altındaki Python script'lerinin test'leri. |
 | `local.example/` | `local/` klasöründeki kişiye özel dosyaların örnekleri. |
 | `scripts/subagents_settings.py` | Subagent ayarlarını `~/.claude/settings.json` dosyasına yazar. |
@@ -143,6 +144,7 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 - Değişikliği repo'da yap. Test'ini aynı commit'e koy. `~/.claude/hooks` altındaki dosyaları elle değiştirme.
 - Kurulu dosyaları repo ile karşılaştırmak için `./install.sh --check` çalıştır. Bu mod hiçbir şeyi değiştirmez. Terim profili cache'inin durumunu da gösterir.
 - Kurulum ve `--check`, `secret-guard.py` için iki şeyi de gösterir: yerel kural dosyası (`~/.claude/hooks/secret-guard.local.json`) ve PATH'teki `claude` sürümü. Bozuk bir yerel kural veya 2.1.295'ten eski bir `claude` uyarı verir. Eski `claude`, hook çalışamadığında çağrıyı engellemez. Kurulum bu uyarıları düzeltmez.
+- `rule-watch.py` üç iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Yanıtı engellemez. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
 - `secret-guard.py`, gizli dosyaların içeriğini ve ortam değişkenlerini transcript'ten uzak tutar. Engellediği bir çağrı için Claude sana bir komut verir. Komutu Claude dışındaki bir terminalde çalıştırırsan secret'ı orada görürsün. Ayrıntı: `docs/secret_guard.md`.
 
 ### Subagent düzeni
@@ -266,9 +268,9 @@ Diğer seçenekler:
 1. `AGENTS.md` dosyasını düzenle.
 2. Yanıt biçimini değiştirdiysen `scripts/tests/rule_cases.json` örneklerini güncelle. Sonra `python3 scripts/rule_check.py --selftest` çalıştır.
 3. Değişikliği commit'le ve push et.
-4. Yeni bir oturum aç. Açık oturumlar değişikliği görmeyebilir.
+4. Yeni bir oturum aç. `rule-watch.py` kuruluysa açık oturumlar farkı bir sonraki mesajda alır. Büyük bir değişiklikte yine yeni oturum aç: not en çok 8000 karakterdir.
 
-`scripts/rule_check.py` yanıt biçimini mekanik olarak denetler: ilk satırdaki çizgi, "Senden:" kısmı, madde sayısı, başlık, ara durum bloğu, uzun tire, noktalı virgül, `---` ve kapanış cümleleri. İçeriği değerlendirmez.
+`hooks/rule_check.py` yanıt biçimini mekanik olarak denetler: ilk satırdaki çizgi, "Senden:" kısmı, madde sayısı, başlık, ara durum bloğu, uzun tire, noktalı virgül, `---` ve kapanış cümleleri. İçeriği değerlendirmez.
 
 - `--check short DOSYA`: tek bir yanıtı denetler. Codex'in yanıtını da bu yolla denetleyebilirsin.
 - `--live`: örnek prompt'ları `claude -p` ile gönderir ve gerçek yanıtları denetler. Bu komut kullanım limitinden harcar.

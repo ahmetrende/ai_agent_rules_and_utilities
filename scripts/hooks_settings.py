@@ -71,6 +71,11 @@ REGISTRATIONS = [
     ("PostToolBatch", "usage-limit.sh", None),
     # Group C: secret guard.
     ("PreToolUse", "secret-guard.py", "Bash|Read|Grep|Glob|NotebookRead"),
+    # Group D: rule watch (rule change note, skill usage log, answer format log).
+    ("SessionStart", "rule-watch.py", "startup|resume|clear|compact"),
+    ("UserPromptSubmit", "rule-watch.py", None),
+    ("PreToolUse", "rule-watch.py", "Skill"),
+    ("Stop", "rule-watch.py", None),
 ]
 
 # More handler keys for some scripts.
