@@ -82,7 +82,8 @@
 # <project>/.claude/worktrees/<wt>) the app refuses Write and Edit in <project>/.claude/. The
 # requests and the Stop reason then name draft paths in <project>/.claude/worktrees/<wt>/.claude
 # (same file names). Before the handoff note (PostToolBatch) and the Stop check, the hook copies
-# the drafts of the session to <project>/.claude/ and removes them (promote_drafts). A draft
+# the drafts of the session to <project>/.claude/ and removes them (promote_drafts), also when
+# no request is open (since 2026-12-22: a compaction removes the request marker). A draft
 # older than an existing target is kept and not copied. Same idea as usage-limit.sh.
 #
 # No set -e and no ERR trap. Every path exits 0 and errors go to the log.
@@ -882,14 +883,16 @@ main() {
     fi
     if [ "$ev" = "Stop" ]; then
         # Worktree drafts first: the check must see the copied files.
-        [ -e "$pending" ] && promote_drafts
+        promote_drafts
         stop_check
         return
     fi
+    # Drafts are copied without a request too: a compaction removes the request marker, and
+    # the session can still write its notes after it.
+    [ "$ev" = "PostToolBatch" ] && promote_drafts
     # A handoff written in this tool batch: give its time (sent with any other note).
     if [ "$ev" = "PostToolBatch" ] && [ -e "$pending" ]; then
         mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
-        promote_drafts
         handoff_note
     fi
 

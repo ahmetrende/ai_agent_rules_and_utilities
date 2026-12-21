@@ -1648,6 +1648,19 @@ t_true "worktree stop: draft copied" test -f "$HF"
 t_false "worktree stop: draft removed" test -e "$WD/${PNAME}-handoff-${SID}.md"
 t_no "worktree stop: not sent back as older than this turn" "$(reason_of)" "Handoff check (context-pressure hook)"
 
+# After a compaction the context is small again and the request marker is gone. A draft
+# written then is copied too: the next session must not read the older handoff.
+for EV in PostToolBatch Stop; do
+    new_env; mk_tr 350000; wt_run UserPromptSubmit
+    mk_tr 50000; wt_run PostToolBatch
+    t_eq "worktree after compact, $EV: no request marker" "$(find "$S/pending.d" -type f 2>/dev/null)" ""
+    WD="$P/.claude/worktrees/wt1/.claude"; HF=$(mk_handoff "$SID" 300)
+    mkdir -p "$WD"; printf '# t\nDRAFT-BODY\n' > "$WD/${PNAME}-handoff-${SID}.md"
+    wt_run "$EV" "Bitti."
+    t_has "worktree after compact, $EV: draft copied" "$(cat "$HF")" "DRAFT-BODY"
+    t_false "worktree after compact, $EV: draft removed" test -e "$WD/${PNAME}-handoff-${SID}.md"
+done
+
 # A draft older than an existing target is not copied and stays. The log says so once.
 new_env; mk_tr 350000; wt_run UserPromptSubmit
 WD="$P/.claude/worktrees/wt1/.claude"; HF=$(mk_handoff "$SID")
