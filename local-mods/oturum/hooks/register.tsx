@@ -874,7 +874,8 @@ const currentRows = async ($: EngineInterface): Promise<ReturnType<typeof buildR
 
 // The pane reads the notes again this often after a bulk request, until every session that got
 // it wrote its note, or POLL_LIMIT_MS passed. One read runs sessions.py (about 3 s, 2026-12-14).
-const POLL_MS = 20_000
+// 10 s since 2026-12-21 (the user asked for it; 20 s before).
+const POLL_MS = 10_000
 const POLL_LIMIT_MS = 20 * 60_000
 // A note counts as written for the request when its time is at most this much before the send:
 // the machines' clocks can differ a little, and a session takes longer than this to write.
@@ -933,10 +934,29 @@ const progressOf = (bulk: OturumBulk, rows: readonly Row[]) => {
     waiting: tracked.length - written,
     untracked: sentItems.length - tracked.length,
     failed: bulk.items.length - sentItems.length,
+    failedItems: bulk.items.filter(item => !item.ok),
   }
 }
 
-const failedPart = (failed: number): string => (failed > 0 ? ` · ${failed} oturuma gönderilemedi` : '')
+// The items the request did not reach, by name: at most FAILED_NAMES names, then "+N daha".
+// withReason adds the reason, cut at FAILED_REASON_CHARS. The user could not tell which row
+// failed from a count alone (2026-12-21): the row can be a sub-session or out of view.
+const FAILED_NAMES = 3
+const FAILED_REASON_CHARS = 60
+const failedNames = (items: readonly OturumSent[], withReason: boolean): string => {
+  const shown = items.slice(0, FAILED_NAMES).map(item => {
+    const name = `"${item.title || 'adsız oturum'}"`
+    const reason = (item.reason ?? 'bilinmiyor').replace(/\s+/g, ' ').trim()
+    const cut = reason.length > FAILED_REASON_CHARS ? `${reason.slice(0, FAILED_REASON_CHARS - 1)}…` : reason
+    return withReason ? `${name} (${cut})` : name
+  })
+  const more = items.length - shown.length
+  return `${shown.join(', ')}${more > 0 ? ` +${more} daha` : ''}`
+}
+const failedPart = (items: readonly OturumSent[]): string =>
+  items.length > 0 ? ` · ${items.length} oturuma gönderilemedi: ${failedNames(items, true)}` : ''
+// The count only, for the sub-session line of a row: each sub-session row shows its own reason.
+const failedCountPart = (failed: number): string => (failed > 0 ? ` · ${failed} oturuma gönderilemedi` : '')
 const untrackedPart = (n: number): string => (n > 0 ? ` · ${n} oturumun notu izlenemiyor` : '')
 const lostPart = (n: number): string => (n > 0 ? ` · ${n} seçili oturum listede yok` : '')
 
@@ -965,11 +985,11 @@ const pollBulk = async ($: EngineInterface, gen: number): Promise<void> => {
       const bad = (d?.machines ?? []).filter(m => !m.ok).map(m => m.name)
       let toast: string | null = null
       if (p.waiting === 0) {
-        toast = `Devir notu yazdırma bitti (${p.written}/${p.tracked})${untrackedPart(p.untracked)}${failedPart(p.failed)}`
+        toast = `Devir notu yazdırma bitti (${p.written}/${p.tracked})${untrackedPart(p.untracked)}${failedPart(p.failedItems)}`
       } else if (now - bulk.at >= POLL_LIMIT_MS) {
         toast =
           `Devir notu yazdırma bitti: ${p.written}/${p.tracked} yazıldı, ${p.waiting} oturum ${POLL_LIMIT_MS / 60_000} dk içinde yazmadı` +
-          `${untrackedPart(p.untracked)}${failedPart(p.failed)}${bad.length > 0 ? ` · okunamayan makine: ${bad.join(', ')}` : ''}`
+          `${untrackedPart(p.untracked)}${failedPart(p.failedItems)}${bad.length > 0 ? ` · okunamayan makine: ${bad.join(', ')}` : ''}`
       } else {
         again = true
       }
@@ -1106,7 +1126,7 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
     lastSendEnd = await $.clock.now()
     await save(follow ? {} : { stoppedAt: lastSendEnd })
     $.ui.toast(
-      `${failCount === 0 ? `${okCount} oturuma gönderildi` : `${okCount} gönderildi, ${failCount} gönderilemedi`}` +
+      `${failCount === 0 ? `${okCount} oturuma gönderildi` : `${okCount} gönderildi, ${failCount} gönderilemedi: ${failedNames(items.filter(item => !item.ok), false)}`}` +
         `${family.children > 0 ? ` (${family.children} alt oturum dahil)` : ''}${lostPart(picks.lost)}`,
     )
   } catch (err) {
@@ -1584,7 +1604,7 @@ const childSendLine = (bulk: OturumBulk | null, kids: readonly OturumDesktop[], 
   const written = tracked.filter(item => writtenFor(item, rows) !== null).length
   return (
     `alt oturumlara devir isteği: ${sentItems.length} gönderildi · ${written}/${tracked.length} not yazıldı` +
-    `${untrackedPart(sentItems.length - tracked.length)}${failedPart(items.length - sentItems.length)}`
+    `${untrackedPart(sentItems.length - tracked.length)}${failedCountPart(items.length - sentItems.length)}`
   )
 }
 
@@ -2122,14 +2142,14 @@ export const register: Register = on => {
               {progress.sent === 0
                 ? sending
                   ? 'Devir isteği gönderiliyor'
-                  : `Devir isteği hiçbir oturuma gönderilemedi (${progress.failed})`
+                  : `Devir isteği hiçbir oturuma gönderilemedi (${progress.failed}): ${failedNames(progress.failedItems, true)}`
                 : progress.tracked === 0
-                  ? `Devir isteği ${progress.sent} oturuma gönderildi, notları izlenemiyor${failedPart(progress.failed)}`
+                  ? `Devir isteği ${progress.sent} oturuma gönderildi, notları izlenemiyor${failedPart(progress.failedItems)}`
                   : progress.waiting === 0
-                    ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failed)}`
+                    ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}`
                     : nowMs - bulk.at >= POLL_LIMIT_MS
-                      ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı, ${progress.waiting} oturum ${POLL_LIMIT_MS / 60_000} dk içinde yazmadı${untrackedPart(progress.untracked)}${failedPart(progress.failed)}`
-                      : `Devir notu yazdırma sürüyor: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failed)}${sending ? '. Gönderim sürüyor.' : polling && !bulk.stoppedAt ? `. Panel notları ${POLL_MS / 1000} sn'de bir okuyor.` : ". Notları okumak için Yenile'ye bas."}`}
+                      ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı, ${progress.waiting} oturum ${POLL_LIMIT_MS / 60_000} dk içinde yazmadı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}`
+                      : `Devir notu yazdırma sürüyor: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}${sending ? '. Gönderim sürüyor.' : polling && !bulk.stoppedAt ? `. Panel notları ${POLL_MS / 1000} sn'de bir okuyor.` : ". Notları okumak için Yenile'ye bas."}`}
             </Text>
           )}
           <Text dimColor size="caption">

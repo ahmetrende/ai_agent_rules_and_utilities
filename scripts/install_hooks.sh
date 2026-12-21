@@ -83,7 +83,7 @@ EXPECT_B_FALLBACK=427  # tests/run-ul-tests.sh, fallback PATH (no python3: the d
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
 EXPECT_RW=59           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage
-EXPECT_MOD_OTURUM=168  # claude plugin test, oturum
+EXPECT_MOD_OTURUM=169  # claude plugin test, oturum
 EXPECT_SESSIONS_PY=102 # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.

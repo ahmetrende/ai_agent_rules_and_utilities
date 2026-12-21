@@ -1107,18 +1107,36 @@ test('a picked row that no request reaches is listed as not sent, and no read fo
   await ui.redraw()
 
   expect(w.sends).toHaveLength(0)
-  expect(w.toasts.at(-1)).toBe('0 gönderildi, 2 gönderilemedi')
+  expect(w.toasts.at(-1)).toBe('0 gönderildi, 2 gönderilemedi: "Panel", "Kapalı iş"')
   expect(await ui.find({ type: 'Text', text: 'gönderilemedi: paneli açan oturum, devir notunu bu oturumda iste' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'gönderilemedi: ulaşılamıyor: açık değil, Desktop listesinde de yok' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: 'Devir isteği hiçbir oturuma gönderilemedi (2)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Devir isteği hiçbir oturuma gönderilemedi (2): "Panel" (paneli açan oturum, devir notunu bu oturumda iste), "Kapalı iş" (ulaşılamıyor: açık değil, Desktop listesinde de yok)' })).toBeDefined()
   const runs = w.runs.length
   await w.clock.advance(60_000)
   expect(w.runs.length).toBe(runs)
   await ui.unmount()
 })
 
+test('the not-sent part names at most 3 sessions, then "+N daha" (2026-12-21)', async ($, on) => {
+  const names = ['Bir', 'İki', 'Üç', 'Dört', 'Beş']
+  const out = outputWith(names.map((t, i) => sessionOf(`k-${i}`, t, ACTIVE - 3600 * (i + 1), WRITTEN)))
+  const w = bulkWorld(on, { listing: '', sections: [] }, undefined, out)
+  const ui = await openBulk($, on)
+  for (let i = 0; i < names.length; i++) await ui.press({ key: `pick:sess:mac:k-${i}` })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+  await ui.redraw()
+
+  expect(w.toasts.at(-1)).toBe('0 gönderildi, 5 gönderilemedi: "Bir", "İki", "Üç" +2 daha')
+  const why = 'ulaşılamıyor: açık değil, Desktop listesinde de yok'
+  expect(
+    await ui.find({ type: 'Text', text: `Devir isteği hiçbir oturuma gönderilemedi (5): "Bir" (${why}), "İki" (${why}), "Üç" (${why}) +2 daha` }),
+  ).toBeDefined()
+  await ui.unmount()
+})
+
 // NOW is 12:05 in Turkey.
-test('after a send the pane reads the notes every 20 s and says when all are written', async ($, on) => {
+test('after a send the pane reads the notes every 10 s and says when all are written', async ($, on) => {
   const before = outputWith([sessionOf('k1', 'Kurallar', ACTIVE, WRITTEN)])
   const after = outputWith([sessionOf('k1', 'Kurallar', NOW / 1000 + 40, NOW / 1000 + 30)])
   const w = bulkWorld(on, peersNamed({ name: 'Kurallar', ref: 'r1' }), undefined, [before, before, after])
@@ -1130,16 +1148,16 @@ test('after a send the pane reads the notes every 20 s and says when all are wri
   expect(w.sends[0]!.text).not.toContain('[oturum:not-guncel]')
   expect(w.sends[0]!.text).not.toContain("'touch -c'")
   expect(await ui.find({ type: 'Text', text: /^devir isteği gönderildi 12:05 TR · not bekleniyor$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 10 sn'de bir okuyor." })).toBeDefined()
   // A copy now says which note is not in yet.
   await ui.press({ key: 'copy-picked' })
   expect(w.toasts.at(-1)).toBe('Seçilenlerin bilgileri kopyalandı (1 oturum) · 1 oturumun notu henüz yazılmadı')
 
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(w.runs.length).toBe(2)
   expect(w.toasts).not.toContain('Devir notu yazdırma bitti (1/1)')
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(w.runs.length).toBe(3)
   expect(w.toasts.at(-1)).toBe('Devir notu yazdırma bitti (1/1)')
@@ -1270,7 +1288,7 @@ test('a failed send records the reason and the toast counts both', async ($, on)
   await ui.redraw()
 
   expect(w.sends).toHaveLength(2)
-  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi')
+  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi: "Notsuz oturum"')
   expect(await ui.find({ type: 'Text', text: /^gönderilemedi: recipient gone$/ })).toBeDefined()
   await ui.unmount()
 })
@@ -2201,7 +2219,7 @@ test('the bulk request to a picked parent goes to its child sessions too, and th
   expect(wakes[1]).toContain('"local_z"')
   expect(wakes.every(c => c.includes('[oturum:toplu-devir]'))).toBe(true)
   expect(w.toasts.at(-1)).toBe('3 oturuma gönderildi (2 alt oturum dahil)')
-  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/3 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/3 yazıldı. Panel notları 10 sn'de bir okuyor." })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 2 gönderildi · 0/2 not yazıldı' })).toBeDefined()
   // A copy now counts the notes of the child sessions that are not in yet.
   await ui.press({ key: 'copy-picked' })
@@ -2210,10 +2228,10 @@ test('the bulk request to a picked parent goes to its child sessions too, and th
   )
 
   // The two child sessions write their notes; Kart akışı does not yet.
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(w.runs.length).toBe(2)
-  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 2/3 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 2/3 yazıldı. Panel notları 10 sn'de bir okuyor." })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 2 gönderildi · 2/2 not yazıldı' })).toBeDefined()
 
   // The copy carries the new notes of the child sessions and says which note is not in yet.
@@ -2252,7 +2270,7 @@ test('the bulk request to a picked parent wakes neither the session that draws t
   const wakes = w.mcpCalls.map(c => JSON.stringify(c)).filter(c => c.includes('send_message'))
   expect(wakes).toHaveLength(1)
   expect(wakes[0]).toContain('"local_a"')
-  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi (1 alt oturum dahil)')
+  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi: "Panel" (1 alt oturum dahil)')
   expect(await ui.find({ type: 'Text', text: 'gönderilemedi: paneli açan oturum, devir notunu bu oturumda iste' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'alt oturumlara devir isteği: 0 gönderildi · 0/0 not yazıldı · 1 oturuma gönderilemedi' })).toBeDefined()
   await ui.unmount()
@@ -2628,7 +2646,7 @@ test('a new request while a read of the old one runs gives one chain of reads an
   const ui = await openBulk($, on)
   await ui.press({ key: 'pick:Kurallar [r1]' })
   await ui.press({ key: 'send' })
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   expect(w.runs.length).toBe(2)
 
   // A second request while that read runs.
@@ -2639,7 +2657,7 @@ test('a new request while a read of the old one runs gives one chain of reads an
   // The old read stops: no toast from it, and no read of its own follows.
   expect(w.toasts.filter(t => t.startsWith('Devir notu yazdırma bitti'))).toHaveLength(0)
 
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   expect(w.runs.length).toBe(3)
   expect(w.toasts.filter(t => t.startsWith('Devir notu yazdırma bitti'))).toEqual(['Devir notu yazdırma bitti (1/1)'])
   await w.clock.advance(120_000)
@@ -2732,7 +2750,7 @@ test('a note counts for the request from 10 s before the send, not from 11 s', a
   await ui.press({ key: 'pick:A işi [a]' })
   await ui.press({ key: 'pick:B işi [b]' })
   await ui.press({ key: 'send' })
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(await ui.find({ type: 'Text', text: 'devir isteği gönderildi 12:05 TR · not yazıldı 12:04 TR' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'devir isteği gönderildi 12:05 TR · not bekleniyor' })).toBeDefined()
@@ -2750,7 +2768,7 @@ test('a note written for the request before /clear counts, and the pick goes on 
   const ui = await openBulk($, on)
   await ui.press({ key: 'pick:Kurallar [r1]' })
   await ui.press({ key: 'send' })
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(await peerButtons(ui)).toEqual(['☑ 1. Kurallar'])
   expect(await ui.find({ type: 'Text', text: 'devir notu 2026-11-23 12:05 (/clear öncesi)' })).toBeDefined()
@@ -2768,11 +2786,11 @@ test('a note time a read saw stays when a later read cannot read the machine', a
   await ui.press({ key: 'pick:A işi [a]' })
   await ui.press({ key: 'pick:B işi [b]' })
   await ui.press({ key: 'send' })
-  await w.clock.advance(20_000)
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(w.runs.length).toBe(3)
-  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 1/2 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 1/2 yazıldı. Panel notları 10 sn'de bir okuyor." })).toBeDefined()
 
   // At the limit the toast names the machine that could not be read.
   await w.clock.advance(20 * 60_000)
@@ -2881,7 +2899,7 @@ test('a note of a same-named session on another machine does not count for the r
   const ui = await openBulk($, on)
   await ui.press({ key: 'pick:Kurallar [r1]' })
   await ui.press({ key: 'send' })
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   await ui.redraw()
   expect(await ui.find({ type: 'Text', text: /^Devir notu yazdırma sürüyor: 0\/1 yazıldı/ })).toBeDefined()
   await ui.unmount()
@@ -2898,7 +2916,7 @@ test('a pick found by its peer key while its machine cannot be read is still fol
   await ui.press({ key: 'send' })
   await ui.redraw()
   expect(w.sends).toHaveLength(1)
-  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 20 sn'de bir okuyor." })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: "Devir notu yazdırma sürüyor: 0/1 yazıldı. Panel notları 10 sn'de bir okuyor." })).toBeDefined()
   await ui.unmount()
 })
 
@@ -2929,7 +2947,7 @@ test('the copy judges the notes by the end of the last read, not by its start', 
   // A read that takes 20 s.
   const read = ui.press({ key: 'refresh' })
   await until(() => w.runs.length === 2)
-  await w.clock.advance(20_000)
+  await w.clock.advance(10_000)
   open()
   await read
   // 10 s after the end of the read (30 s after its start): no new read.
