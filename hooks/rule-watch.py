@@ -11,7 +11,7 @@
    the session's directory and in each parent directory, plus every file they import with
    an "@path" token (outside code), up to 5 levels deep. .claude/rules/ files are not read.
    A session that started before this hook was installed has no copy: its first prompt
-   only saves one.
+   only saves one. A change of generated/term_profile.md gives no note (install.sh rebuilds it).
 
 2. Skill usage log (PreToolUse, matcher "Skill"). Each Skill tool call appends one line to
    state/skill-usage.jsonl: time, session, skill name, and whether a subagent made the call.
@@ -57,6 +57,10 @@ MAX_FILE_DIFF_CHARS = 3000
 SNAPSHOT_DAYS = 14
 PROJECT_FILES = ("CLAUDE.md", os.path.join(".claude", "CLAUDE.md"), "CLAUDE.local.md")
 INTERIM_LINE = "⏳ Arka planda devam ediyor."
+# Files whose change gives no note. generated/term_profile.md is rebuilt by every install.sh
+# run and by the weekly SessionStart job: on 2026-12-21 three notes in a row held only its
+# message count (the user chose to leave it out).
+NOTE_SKIP_SUFFIXES = (os.sep + os.path.join("generated", "term_profile.md"),)
 
 NOTE_HEAD = (
     "Rule files changed after this session loaded them (rule-watch hook). The diff below "
@@ -226,6 +230,8 @@ def file_diff(path, old, new):
 def change_note(old_files, new_files):
     parts = []
     for path in sorted(set(old_files) | set(new_files)):
+        if path.endswith(NOTE_SKIP_SUFFIXES):
+            continue
         old, new = old_files.get(path), new_files.get(path)
         if old != new:
             parts.append(file_diff(path, old, new))

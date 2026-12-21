@@ -41,6 +41,9 @@ const STALE_GAP_S = 600
 
 const ALL = '__all'
 const NO_ACCOUNT = '__none'
+// The account filter's default: the account of the session that draws the pane (2026-12-21, user
+// request: "default olarak üstünde durduğu hesabın oturumları gelsin").
+const CURRENT = '__current'
 const NO_ACCOUNT_LABEL = 'hesap bilinmiyor'
 
 const SORT_NEW = 'handoff-new'
@@ -82,7 +85,7 @@ const data = atom({ plugin: 'oturum', key: 'data' } as const, null as OturumData
 const days = atom({ plugin: 'oturum', key: 'days' } as const, DEFAULT_DAYS, { shape: 'oturum-days-1' })
 // The pane controls.
 const query = atom({ plugin: 'oturum', key: 'query' } as const, '', { shape: 'oturum-query-1' })
-const account = atom({ plugin: 'oturum', key: 'account' } as const, ALL, { shape: 'oturum-account-1' })
+const account = atom({ plugin: 'oturum', key: 'account' } as const, CURRENT, { shape: 'oturum-account-2' })
 const machine = atom({ plugin: 'oturum', key: 'machine' } as const, ALL, { shape: 'oturum-machine-1' })
 const sort = atom({ plugin: 'oturum', key: 'sort' } as const, SORT_NEW, { shape: 'oturum-sort-1' })
 // Bulk handoff: the live peers and the picks. A pick is the list of its row's ids at the press
@@ -549,10 +552,12 @@ const matches = (r: Row, q: string): boolean => {
     .some(field => lower(field).includes(needle))
 }
 
-// A peer-only row has no machine and no account: it shows only when both filters are Tümü.
-const view = (rows: Row[], q: string, acc: string, mach: string, order: string): Row[] => {
+// A peer-only row has no machine and no account: it shows only when both filters are Tümü, or
+// under the default "Bu hesap" filter (peersToo): a live session of unknown account may be one
+// of the current login.
+const view = (rows: Row[], q: string, acc: string, mach: string, order: string, peersToo = false): Row[] => {
   const out = rows.filter(r => {
-    if (!r.session) return mach === ALL && acc === ALL && matches(r, q)
+    if (!r.session) return mach === ALL && (acc === ALL || peersToo) && matches(r, q)
     if (mach !== ALL && r.machine !== mach) return false
     if (acc === NO_ACCOUNT && r.account) return false
     if (acc !== ALL && acc !== NO_ACCOUNT && r.account !== acc) return false
@@ -571,10 +576,23 @@ const view = (rows: Row[], q: string, acc: string, mach: string, order: string):
   return out
 }
 
-const accountOptions = (d: OturumData) => {
+// The account the user is on now: the account of the session that draws the pane, else the
+// account with the newest usage reading (this machine's hooks and mod measure the current login).
+// null when neither is known: the "Bu hesap" filter then shows every account.
+const currentAccountOf = (d: OturumData, selfId: string | null): string | null => {
+  const self = selfId ? d.machines.flatMap(m => m.sessions ?? []).find(s => s.sessionId === selfId) : undefined
+  if (self?.account) return self.account
+  const newest = [...(d.usage ?? [])]
+    .filter(u => !!u.account && typeof u.measuredAt === 'number')
+    .sort((a, b) => (b.measuredAt ?? 0) - (a.measuredAt ?? 0))[0]
+  return newest?.account ?? null
+}
+
+const accountOptions = (d: OturumData, current: string | null) => {
   const all = d.machines.flatMap(m => m.sessions ?? [])
   const names = [...new Set(all.map(s => s.account).filter((a): a is string => !!a))].sort()
   return [
+    { value: CURRENT, label: current ? `Bu hesap (${current})` : 'Bu hesap (bilinmiyor, hepsi)' },
     { value: ALL, label: 'Tümü' },
     ...names.map(n => ({ value: n, label: n })),
     ...(all.some(s => !s.account) ? [{ value: NO_ACCOUNT, label: NO_ACCOUNT_LABEL }] : []),
@@ -1937,7 +1955,7 @@ export const register: Register = on => {
     }
 
     const q = (await read($, query)) ?? ''
-    const acc = (await read($, account)) ?? ALL
+    const accPick = (await read($, account)) ?? CURRENT
     const mach = (await read($, machine)) ?? ALL
     const order = (await read($, sort)) ?? SORT_NEW
     const dayN = await daysOf($)
@@ -1952,6 +1970,8 @@ export const register: Register = on => {
     const showOld = (await read($, showStale)) ?? false
     // The session that draws the pane: ListAgents does not list it.
     const selfId = await selfIdOf($)
+    const currentAcc = currentAccountOf(d, selfId)
+    const acc = accPick === CURRENT ? (currentAcc ?? ALL) : accPick
     const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId)
     const ctx: TransferCtx = { machines: d.machines, desktop: arch?.desktop ?? [], byDesk: built.byDesk }
     // The count is of rows, as the copy and the send take rows: a pick that finds no row does
@@ -1968,7 +1988,7 @@ export const register: Register = on => {
     const unstale = showOld ? built.rows : built.rows.filter(r => !r.isStale || pickedSet.has(r))
     const staleHidden = built.rows.length - unstale.length
     // A child session whose parent row is drawn has no row of its own.
-    const listed = view(unstale, q, acc, mach, order)
+    const listed = view(unstale, q, acc, mach, order, accPick === CURRENT)
     const tops = topRows(ctx, listed, pickedSet)
     const shown = tops.rows
     const liveShown = shown.filter(r => r.peer)
@@ -2175,8 +2195,8 @@ export const register: Register = on => {
           <Select
             key="account"
             label="Hesap"
-            options={accountOptions(d)}
-            value={acc}
+            options={accountOptions(d, currentAcc)}
+            value={accPick}
             onSelect={v => update($, account, () => v).then(() => undefined)}
           />
           <Select

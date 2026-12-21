@@ -153,6 +153,20 @@ def test_rule_change(src):
         rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
         note = note_of(out) or ""
         report("(removed)" in note and "-- New file." in note, "removed file shown as removed", note)
+
+        profile = os.path.join(rules, "generated", "term_profile.md")
+        env.write(profile, "Kaynak: 1 mesaj.\n")
+        env.write(os.path.join(rules, "AGENTS.md"), "# Rules\n\n@local/ben.md\n@generated/term_profile.md\n")
+        env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        env.write(profile, "Kaynak: 2 mesaj.\n")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        report(rc == 0 and out == "", "term_profile.md change gives no note", out)
+        env.write(profile, "Kaynak: 3 mesaj.\n")
+        env.write(os.path.join(rules, "local", "ben.md"), "- I am a DBA.\n")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        note = note_of(out) or ""
+        report("+- I am a DBA." in note and "term_profile" not in note,
+               "with another change only the other file is noted", note)
     finally:
         env.close()
 

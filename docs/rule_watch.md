@@ -29,7 +29,7 @@ Sınırlar:
 - `.claude/rules/` klasörleri okunmaz. Bu repo o klasörü kullanmaz.
 - Not en çok 8000 karakterdir. Bir dosyanın farkı en çok 3000 karakterdir. Fark kesilirse not, okunacak dosyanın yolunu yazar.
 - Hook kurulmadan önce açılmış bir oturumda kopya yoktur. O oturumun ilk mesajı yalnız kopyayı kaydeder. Sonraki değişiklikler not olarak gelir.
-- Terim profili (`generated/term_profile.md`) haftada bir yeniden üretilir. Profil değişince açık oturumlar bu farkı da alır.
+- Terim profili (`generated/term_profile.md`) not vermez. `install.sh` ve haftalık iş onu yeniden üretir. 2026-12-21'de art arda üç not yalnız mesaj sayısını taşıdı.
 - 14 günden eski kopyalar SessionStart'ta silinir.
 - Kopyalar `local/` dosyalarının metnini de içerir. Klasörün izni 700, dosyaların izni 600'dür.
 

@@ -445,6 +445,39 @@ test('the search matches the title, the handoff path and the account, in Turkish
   await ui.unmount()
 })
 
+test('by default the pane shows the account of the session that draws it, Tümü shows all (2026-12-21)', async ($, on) => {
+  world(on, [ok(OUTPUT)])
+  on('session.id', () => ({ value: 'dddddddd-4444' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.redraw()
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi'])
+
+  await ui.select({ key: 'account', value: '__all' })
+  await ui.redraw()
+  expect((await headings(ui)).length).toBe(3)
+
+  await ui.select({ key: 'account', value: '__current' })
+  await ui.redraw()
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Zeta işi'])
+  await ui.unmount()
+})
+
+test('without its own session in the list the default account is the one with the newest usage reading', async ($, on) => {
+  const reading = (orgId: string, acc: string, measuredAt: number) => ({
+    orgId, account: acc, fivePct: 10, fiveReset: null, weekPct: 20, weekReset: null, measuredAt,
+  })
+  world(on, [ok({ ...OUTPUT, usage: [reading('org-2', 'personal', 100), reading('org-1', 'work', 200)] })])
+  on('session.id', () => ({ value: 'not-listed' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.command.run(RUN)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.redraw()
+  expect((await headings(ui)).map(t => t?.split(' · ')[0])).toEqual(['Kart akışı'])
+  await ui.unmount()
+})
+
 test('the account and machine filters narrow the list', async ($, on) => {
   world(on, [ok(OUTPUT)])
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
