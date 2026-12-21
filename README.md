@@ -89,7 +89,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `skills/humanizer` | İngilizce orijinal. |
 | `skills/ai-writing-signs` | Bu repo'nun İngilizce skill'i. Wikipedia'nın "Signs of AI writing" sayfasında olup `humanizer`'da olmayan işaretler. `humanizer` ile birlikte yüklenir. |
 | `skills/asd-ste100` | İngilizce orijinal. |
-| `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. |
+| `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. Var olan oturum temizlenir ve yalnız taşınan notu yükler. |
 | `UPSTREAM.md` | Kaynak repo'lar, commit'ler ve lisanslar. |
 | `install.sh` | Claude Code kurulumu. `--check` ile yalnız karşılaştırır. |
 

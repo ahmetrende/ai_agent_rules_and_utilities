@@ -11,7 +11,7 @@
 #                              Exit 0 when they pass. It never starts the claude CLI.
 #
 # Target: $CLAUDE_CONFIG_DIR when it is set and not empty, else ~/.claude.
-#   <config>/hooks/       four hook scripts, secret-guard.py and its Codex adapter,
+#   <config>/hooks/       four hook scripts, handoff-next.sh, secret-guard.py and its Codex adapter,
 #                         rule-watch.py with rule_check.py, usage-limit.conf and the
 #                         four test suites
 #   <config>/local-mods/  the local marketplace with the usage and oturum mods
@@ -56,7 +56,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 
 # Group A files, group B files, the shared test shims, then the secret guard (group C).
-HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py rule-watch.py rule_check.py tests/run-rw-tests.py"
+HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh handoff-next.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py rule-watch.py rule_check.py tests/run-rw-tests.py"
 CONF_FILE="usage-limit.conf"
 MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
 
@@ -76,10 +76,10 @@ MIN_CLAUDE_VERSION="2.1.308"
 MIN_ONFAILURE_VERSION="2.1.295"
 
 # Expected number of passed tests in each run.
-EXPECT_A=635           # tests/run-tests.sh, normal PATH
-EXPECT_A_FALLBACK=572  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
-EXPECT_B=436           # tests/run-ul-tests.sh, normal PATH
-EXPECT_B_FALLBACK=427  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
+EXPECT_A=778           # tests/run-tests.sh, normal PATH
+EXPECT_A_FALLBACK=715  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
+EXPECT_B=441           # tests/run-ul-tests.sh, normal PATH
+EXPECT_B_FALLBACK=432  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=354          # tests/run-sg-tests.py, each python3
 EXPECT_RW=61           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage
@@ -96,11 +96,11 @@ MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/
 NO_HOOKS_SETTINGS='{"disableAllHooks":true}'
 
 # Tools the hooks need (prerequisite list of the hooks).
-HOOK_TOOLS="bash jq iconv awk sed find sort head tail wc cut tr mktemp date grep"
+HOOK_TOOLS="bash jq iconv awk sed find sort head tail wc cut tr mktemp date grep ps"
 # Tools this installer needs in addition.
 INSTALLER_TOOLS="python3 diff cmp cp mv rm mkdir chmod stat uname dirname ln cat"
 # Tools of the fallback test PATH. tac, sha1sum and git are left out on purpose.
-FALLBACK_TOOLS="bash env jq iconv awk sed find sort head tail wc cut tr mktemp date shasum cat rm mv mkdir chmod cp touch sleep dirname basename rmdir grep ls seq id od ln cmp diff true false"
+FALLBACK_TOOLS="bash env jq iconv awk sed find sort head tail wc cut tr mktemp date shasum cat rm mv mkdir chmod cp touch sleep dirname basename rmdir grep ls seq id od ln cmp diff true false ps"
 
 MODE="install"
 STEP="start"

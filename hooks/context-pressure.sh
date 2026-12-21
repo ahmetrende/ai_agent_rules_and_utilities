@@ -50,6 +50,11 @@
 # transcript can be tens of MB). HANDOFF_DUMP_SYNC=1 runs it in the foreground (tests).
 # No python3, no handoff-dump.py or a dump error is logged and never stops the hook.
 #
+# Fresh notes (2026-12-22): on Stop, a reply with the CLEAR or COMPACT line is also sent back
+# once when tool calls did work after the last write of the handoff, or between the last
+# writes of the detail note and of the handoff (JQ_WORK says which calls count). The next
+# session read such work as open. The note after a write of the handoff names an old D too.
+#
 # Bulk handoff (2026-11-25): a message from another session (or the user) that holds the
 # fixed marker [oturum:toplu-devir] asks this session for its handoff at once. On
 # UserPromptSubmit the hook then needs no threshold: it creates the pending marker, writes
@@ -366,6 +371,32 @@ def kind:
     end;
 '
 
+# jq definition for a tool call that did work: something the handoff notes should know.
+# Left out: reads and searches, the app's task list and usage tools, writes of the notes and
+# of memory files, Bash commands on a handoff file, and a plain date. at: the time of a
+# record in epoch seconds, or nothing. Same text in usage-limit.sh.
+JQ_WORK='
+def at: (.timestamp // "") | if type == "string" and length >= 19 then (.[0:19] + "Z" | fromdateiso8601) else empty end;
+def is_work:
+    (.name // "" | tostring) as $n
+    | ((try .input.file_path catch null) // "" | tostring) as $f
+    | ((try .input.command catch null) // "" | tostring) as $c
+    | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__(get|list)_")) then false
+      elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
+      elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
+      else true end;
+'
+
+# How many tool calls of the main thread did work after one time and up to another
+# (0: no end). Counts in the last TAIL_LINES lines of the transcript.
+work_calls() { # transcript, after (epoch), until (epoch or 0)
+    { tail -n "$TAIL_LINES" "$1" 2>/dev/null; echo; } | jq -R -n -r --argjson a "$2" --argjson b "$3" "$JQ_WORK"'
+        [inputs | fromjson? | select(type == "object" and .type == "assistant" and .isSidechain != true)
+         | at as $t | select($t > $a and ($b == 0 or $t <= $b))
+         | (try .message.content catch null) | arrays | .[] | select(type == "object" and .type == "tool_use")
+         | select(is_work)] | length' 2>/dev/null
+}
+
 # True when a line of the reply is the CLEAR or COMPACT line this hook asks for,
 # for example "CLEAR ~420K tokens: …". Leading markdown marks are allowed.
 has_clear_line() { # reply text
@@ -432,14 +463,41 @@ handoff_note() {
     if [ -n "$dm" ]; then
         HNOTE="${HNOTE}
 Detail note $(detail_path "$NH_F"): missing sections: ${dm}. Write it before the CLEAR or COMPACT line."
+    else
+        dm=$(detail_age_text "$NH_F" "$NH_T")
+        [ -n "$dm" ] && HNOTE="${HNOTE}
+${dm# }"
     fi
     start_dump "$NH_F"
+}
+
+# The sentence about a detail note that is older than the handoff while work ran between
+# the two, or nothing. Same words in usage-limit.sh.
+detail_age_text() { # handoff path, handoff mtime
+    local d dm n
+    d=$(detail_path "$1")
+    dm=$(file_mtime "$d")
+    [[ $dm =~ $re_num ]] && [ "$dm" -lt "$2" ] || return 0
+    n=$(work_calls "$transcript" "$dm" "$2")
+    [[ $n =~ $re_num ]] && [ "$n" -gt 0 ] || return 0
+    printf '%s' " The detail note ${d} was last written at $(tr_hhmm "$dm") Turkey time, before the handoff, and ${n} tool call(s) did work between the two. Bring the detail note up to date (open tasks, background jobs, environment), so that it does not contradict the handoff."
+}
+
+# Work that the notes do not hold yet (2026-12-22), as sentences, or nothing: tool calls
+# after the last write of the handoff, and a detail note that is older than the handoff.
+stale_notes_text() { # handoff path, handoff mtime
+    local n
+    n=$(work_calls "$transcript" "$2" 0)
+    if [[ $n =~ $re_num ]] && [ "$n" -gt 0 ]; then
+        printf '%s' " After the last write of the handoff at $(tr_hhmm "$2") Turkey time, ${n} tool call(s) did work. Add to the handoff and to the detail note what they changed. If they changed nothing that the notes should say, leave the notes as they are."
+    fi
+    detail_age_text "$1" "$2"
 }
 
 # Stop: send the reply back once when it ends the turn with the CLEAR or COMPACT
 # line but the handoff was not written in this turn. Uses the globals of main.
 stop_check() {
-    local active msg p p_tr h hf title name want what reason hm said ds dt
+    local active msg p p_tr h hf title name want what reason hm said ds dt st
 
     [ -e "$pending" ] || return 0
     active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
@@ -478,19 +536,27 @@ stop_check() {
         [ -n "$hm" ] || return 0
         said=$(line_handoff_time "$msg")
         ds=$(detail_state "$(detail_path "$hf")")
+        st=$(stale_notes_text "$hf" "$h")
         if [ "$said" != "$hm" ]; then
             if [ -z "$said" ]; then what="gives no handoff time"; else what="says handoff ${said}"; fi
-            reason="Handoff time check (context-pressure hook): the CLEAR or COMPACT line of this reply ${what}, but the handoff ${hf} was last written at ${hm} Turkey time (UTC+3). The line shows the user when the handoff was written, so it must say \"handoff ${hm}\". End the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it: do not repeat the rest of the reply.$(detail_reason_tail "$hf" "$ds")"
+            reason="Handoff time check (context-pressure hook): the CLEAR or COMPACT line of this reply ${what}, but the handoff ${hf} was last written at ${hm} Turkey time (UTC+3). The line shows the user when the handoff was written, so it must say \"handoff ${hm}\". End the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it: do not repeat the rest of the reply.$(detail_reason_tail "$hf" "$ds")${st}"
             jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
                 || { log "could not build output JSON"; return 0; }
             log "stop: handoff time in the line is '$(clean "$said" 5)', not ${hm}, in $session, reply sent back"
             return 0
         fi
         if [ -n "$ds" ]; then
-            reason="Detail note check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the detail note $(detail_path "$hf") ${ds}. A fresh session on another account, or in Codex, needs that note to go on without loss. Write it now, with every required heading and the content the Context pressure request described. Then end the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it (the handoff time stays the same unless you write the handoff again; this hook then gives the new time): do not repeat the rest of the reply. Required headings, in this order: $(detail_headings_text)."
+            reason="Detail note check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the detail note $(detail_path "$hf") ${ds}. A fresh session on another account, or in Codex, needs that note to go on without loss. Write it now, with every required heading and the content the Context pressure request described. Then end the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it (the handoff time stays the same unless you write the handoff again; this hook then gives the new time): do not repeat the rest of the reply. Required headings, in this order: $(detail_headings_text).${st}"
             jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
                 || { log "could not build output JSON"; return 0; }
             log "stop: detail note ${ds} in $session, reply sent back"
+            return 0
+        fi
+        if [ -n "$st" ]; then
+            reason="Handoff freshness check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the notes are older than the work. The next session would take finished work for open work.${st} Then end the reply with the CLEAR or COMPACT line again, alone, with the last write time of the handoff as \"handoff HH:MM\" (now ${hm}; this hook gives the new time after a write): do not repeat the rest of the reply."
+            jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
+                || { log "could not build output JSON"; return 0; }
+            log "stop: notes older than the work in $session, reply sent back"
             return 0
         fi
         # Everything passes: the dump gets the last turns too.

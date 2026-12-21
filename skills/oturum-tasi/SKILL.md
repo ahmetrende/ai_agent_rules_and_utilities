@@ -3,8 +3,8 @@ name: oturum-tasi
 description: |
   "[oturum:tasima v1]" ile başlayan taşıma metnini işler. Metni /oturum paneli kopyalar.
   Metin, başka bir Claude login'indeki oturumların devir notlarını ve alt oturumlarını taşır.
-  Skill var olan oturuma mesaj gönderir. Olmayan oturumu start_session ile açar. Sonunda
-  başarılı / başarısız raporu yazar. Mesajın ilk satırı "[oturum:tasima v1]" ile başlıyorsa
+  Var olan oturum kendini clear eder ve yalnız taşınan notu yükler. Skill olmayan oturumu
+  aynı ad ve klasörle açar. Sonunda başarılı / başarısız raporu yazar. Mesajın ilk satırı "[oturum:tasima v1]" ile başlıyorsa
   bu skill'i kullan.
 ---
 
@@ -18,7 +18,9 @@ Kullanıcının iki Claude login'i var. Bir login'in limiti bitince kullanıcı 
 2. Mesajı kullanıcı yazdıysa "Kullanıcı yapıştırdı" bölümünü uygula.
 3. Bu oturumu başka bir oturum açtıysa "Başka oturumdan mesaj geldi" bölümünü uygula. Örnek: ilk mesaj bir `start_session` brief'i veya kullanıcının tıkladığı karttır. Neden: uygulama böyle bir turda `start_session` ile oturum açmayı reddeder. Bu ret 2026-12-09'da görüldü.
 4. Mesaj başka bir oturumdan geldiyse "Başka oturumdan mesaj geldi" bölümünü uygula. Desktop böyle bir mesajı gönderen oturumun başlığıyla işaretler.
-5. İşaret yoksa metni işleme. Sürüm `v1` değilse metni işleme. İki durumda da kullanıcıya şu satırı yaz: "Bu metin oturum-tasi biçiminde değil."
+5. Mesajı başka bir oturum gönderdiyse ve ikinci satırı `Önce clear: evet` ise "Clear isteği geldi" bölümünü uygula. Bu durumda 3. ve 4. maddeyi uygulama.
+6. SessionStart hook'u "The transfer block of this session is in <dosya>" yazdıysa "Clear sonrası" bölümünü uygula. Bu durumda işaret aranmaz.
+7. İşaret yoksa metni işleme. Sürüm `v1` değilse metni işleme. İki durumda da kullanıcıya şu satırı yaz: "Bu metin oturum-tasi biçiminde değil."
 
 ## Metnin biçimi
 
@@ -43,7 +45,13 @@ Alt oturumlar:
 - `Prompt:` satırı, o bloğun oturumunun ilk işidir. Bu oturum yalnız kendi bloğunun prompt'unu uygular.
 - `Prompt: devir notu yok. Transcript: <yol>` satırında devir notu yoktur. O bloğun oturumu transcript dosyasını okur.
 
+- `Önce clear: evet` satırını panel yazmaz. Skill bu satırı yalnız var olan oturuma giden mesaja koyar. Satır, işaret satırının hemen altında durur.
+
 Blok metni: bir blok ve altındaki bütün bloklar. Blok metnini göndermeden önce girintiyi azalt. Bloğun ilk satırı girintisiz olur. Blok metninin önüne işaret satırını ve bir boş satır koy.
+
+Clear'lı blok metni: işaret satırı, altında `Önce clear: evet` satırı, sonra bir boş satır, sonra blok. Var olan oturuma her zaman clear'lı blok metnini gönder. Yeni açılan oturuma `Önce clear: evet` satırını yazma.
+
+Neden: var olan oturumda eski bağlam durur. Eski bağlam ve taşınan not birlikte kalırsa oturum biten işleri yeniden önerebilir.
 
 ## Hazırlık
 
@@ -96,12 +104,16 @@ Kullanıcı taşıma metnini yapıştırarak blokların açılmasını istedi. B
 
 Önce ana blok için eşleşen oturumu ara. Bkz. "Eşleştirme".
 
-- Ana blok bir oturumla eşleşirse ana bloğun oturumu bu login'de zaten var. O oturuma blok metnini gönder. Çağrı: `send_message`. Sonra raporu yaz ve dur. Bu oturumun başlığını değiştirme. Alt blokları işleme. `Prompt:` satırını uygulama.
-- Ana blok hiçbir oturumla eşleşmezse bu oturum ana bloğun oturumudur. Aşağıdaki adımları uygula.
+- Ana blok bir oturumla eşleşirse ana bloğun oturumu bu login'de zaten var. O oturuma clear'lı blok metnini gönder. Çağrı: `send_message`. Sonra raporu yaz ve dur. Bu oturumun başlığını değiştirme. Alt blokları işleme. `Prompt:` satırını uygulama.
+- Ana blok hiçbir oturumla eşleşmezse iki koşula bak. Klasörleri "Eşleştirme" bölümündeki gibi karşılaştır.
+  - Birinci koşul: yapıştırılan metin bu oturumun ilk kullanıcı mesajıdır.
+  - İkinci koşul: bu oturumun klasörü bloktaki klasörle aynıdır.
+  - İki koşul da doğruysa bu oturum ana bloğun oturumudur. Aşağıdaki adımları uygula.
+  - Bir koşul yanlışsa ana blok için yeni oturum aç. Çağrı: `start_session` ile `wake_when_done: true`. Sonra "İki veya daha çok ana blok" bölümünün 4. adımından devam et.
 
 1. Bu oturumun başlığını ana bloğun `Oturum ismi:` değeri yap. Çağrı: `set_session_title` ile `session_id: "self"`. Başlık zaten aynıysa bu adımı atla.
 2. Her doğrudan alt blok için eşleşen oturumu ara.
-3. Alt blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+3. Alt blok bir oturumla eşleşirse o oturuma clear'lı blok metnini gönder. Çağrı: `send_message`.
 4. Alt blok hiçbir oturumla eşleşmezse yeni oturum aç. Çağrı: `start_session`. Bkz. "Yeni oturumun yeri".
 5. İlk raporu yaz. Bkz. "Rapor".
 6. Ana bloğun `Prompt:` satırını uygula.
@@ -113,7 +125,7 @@ Açılan alt oturumların ilk turu bitince Desktop bu oturumu uyandırır. O tur
 Bu oturum dağıtıcıdır. Dağıtıcı hiçbir bloğun `Prompt:` satırını uygulamaz. Dağıtıcı yalnız dağıtır ve rapor yazar.
 
 1. Her ana blok için eşleşen oturumu ara.
-2. Ana blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+2. Ana blok bir oturumla eşleşirse o oturuma clear'lı blok metnini gönder. Çağrı: `send_message`.
 3. Ana blok hiçbir oturumla eşleşmezse yeni oturum aç. Çağrı: `start_session` ile `wake_when_done: true`.
 4. İlk raporu yaz.
 
@@ -132,7 +144,7 @@ Bu uyanma turunda `start_session` çağırma.
 Bu oturum bloğun oturumudur. Bu oturumu başka bir oturum açtı veya ona mesaj gönderdi. Böyle bir turda yeni oturum açılamaz. Bu yüzden eksik alt oturum için kart öner. Bu oturumun başlığını değiştirme.
 
 1. Her doğrudan alt blok için eşleşen oturumu ara.
-2. Alt blok bir oturumla eşleşirse o oturuma blok metnini gönder. Çağrı: `send_message`.
+2. Alt blok bir oturumla eşleşirse o oturuma clear'lı blok metnini gönder. Çağrı: `send_message`.
 3. Alt blok hiçbir oturumla eşleşmezse kart öner. Çağrı: `start_session` ile `initiation: "own_initiative"`. `title`, `prompt`, `background` ve `context` alanları "Yeni oturumun yeri" bölümündeki gibidir.
 4. Kart `cwd` ve `host` alamaz. Kart bu oturumun klasöründe açılır.
    - Her kartta `use_worktree: false` ver. Neden: SSH makinesinde `use_worktree: true` kartı açılırken düşer. Hata `remote_path_rejected` idi (2026-12-09).
@@ -140,6 +152,44 @@ Bu oturum bloğun oturumudur. Bu oturumu başka bir oturum açtı veya ona mesaj
    - Alt bloğun klasörü farklıysa kartın `prompt`'unun başına şu satırı koy: "Bu oturum üst oturumun klasöründe açıldı. Asıl klasörün: <alt bloğun klasörü>. Dosya değiştirmeden önce bu farkı kullanıcıya söyle."
 5. Kısa rapor yaz. Her kart için kartın başlığını ve alt bloğun klasörünü yaz. Kullanıcıya şu satırı yaz: "Kartları açmak için karta tıkla veya bu oturumda 'kartları başlat' yaz."
 6. Bloğun `Prompt:` satırını uygula.
+
+## Clear isteği geldi
+
+Bu oturum bu login'de zaten vardı. Kullanıcı bu oturumun yalnız taşınan devir notuyla devam etmesini istedi (2026-12-22). Bu oturum kendini clear eder. Clear sonrası `handoff-load.sh` hook'u taşınan notu yükler. Hook bu oturumun kendi eski notunu yüklemez.
+
+1. `Prompt:` satırından devir notunun yolunu al. Yol `-handoff-` içerir ve `.md` ile biter.
+2. Satır `devir notu yok` diyorsa clear çağırma. "Başka oturumdan mesaj geldi" bölümünü uygula. Raporda "clear yapılmadı: devir notu yok" yaz.
+3. Yükleme kaydını yaz. Blok metninde `Önce clear: evet` satırı olmaz. Komut:
+
+   ```
+   "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/hooks/handoff-next.sh" '<devir notunun yolu>' <<'BLOK'
+   <blok metni>
+   BLOK
+   ```
+
+4. Komut `ok <oturum kimliği>` yazmazsa clear çağırma. "Başka oturumdan mesaj geldi" bölümünü uygula. Raporda "clear yapılmadı: <hata>" yaz.
+5. Bu oturumda arka plan işi varsa clear çağırma. Örnek arka plan işi: background komut, subagent, loop. `clear_session` bu işleri durdurur. Kullanıcıya şu satırı yaz: "Bu oturumda arka plan işi var: <iş>. Taşınan not için bu oturumda /clear yaz." Sonra dur.
+6. Clear'ı çağır. Önce aracı yükle. ToolSearch sorgusu: `select:mcp__ccd_session_mgmt__clear_session`. Çağrı: `clear_session` ile `session_id: "self"`. Clear bu tur bitince olur.
+7. Araç yoksa veya uygulama çağrıyı reddettiyse aynı çağrıyı tekrar yapma. Kullanıcıya 5. maddedeki /clear cümlesini yaz. Yükleme kaydı kullanıcının yazdığı /clear için de geçerlidir.
+8. Çağrı kabul edildiyse kullanıcıya şu satırı yaz: "Bu oturum şimdi temizlenecek. Sonra bu oturuma 'devam' yaz."
+
+Bu turda alt blokları işleme. Bu turda `Prompt:` satırını uygulama. Bu turda devir notu yazma. Neden: kayıttan sonra yazılan devir notu, taşınan notun yerine yüklenir.
+
+Yükleme kaydı 3 gün geçerlidir.
+
+## Clear sonrası
+
+Hook taşınan notu bağlama koydu. Hook blok dosyasının yolunu yalnız alt oturum varsa yazar. Bu bölümü kullanıcının başlattığı ilk turda uygula. Böyle bir turda `start_session` oturum açabilir.
+
+1. Blok dosyasını oku.
+2. "Hazırlık" bölümünü uygula.
+3. Her doğrudan alt blok için eşleşen oturumu ara.
+4. Alt blok bir oturumla eşleşirse o oturuma clear'lı blok metnini gönder. Çağrı: `send_message`.
+5. Alt blok hiçbir oturumla eşleşmezse yeni oturum aç. Çağrı: `start_session` ile `initiation: "user_asked"`. Bkz. "Yeni oturumun yeri".
+6. Raporu yaz. Rapor yalnız alt blokları sayar.
+7. Blok dosyasını sil. Komut: `rm '<blok dosyası>'`.
+
+`Prompt:` satırını uygulama. Hook notu zaten yükledi.
 
 ## Rapor
 
@@ -154,6 +204,8 @@ Rapor, bu oturumun işlediği her bloğu bir satıra yazar. Tek ana blokta bu ot
 | açıldı, çalışıyor | `start_session` oturumu açtı. Oturumun ilk turu henüz bitmedi. Yalnız ilk raporda kullan. |
 | yeni açıldı, N alt oturum açtı | Açılan oturumun ilk turu bitti. Yalnız son raporda kullan. |
 | başarısız: sebep | Oturum açılmadı veya mesaj gitmedi. |
+
+Mesaj giden her oturum kendini clear eder. Clear'dan sonra tur kendiliğinden başlamaz. Mesaj giden oturum varsa raporun altına şu satırı yaz: "Mesaj giden oturumlar kendini temizler. Her birinde 'devam' yaz."
 
 Son satır toplamdır: `N oturum: X mesaj, Y yeni, Z başarısız`.
 

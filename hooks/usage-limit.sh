@@ -146,6 +146,32 @@ file_mtime() {
     return 1
 }
 
+# jq definition for a tool call that did work: something the handoff notes should know.
+# Left out: reads and searches, the app's task list and usage tools, writes of the notes and
+# of memory files, Bash commands on a handoff file, and a plain date. at: the time of a
+# record in epoch seconds, or nothing. Same text in context-pressure.sh.
+JQ_WORK='
+def at: (.timestamp // "") | if type == "string" and length >= 19 then (.[0:19] + "Z" | fromdateiso8601) else empty end;
+def is_work:
+    (.name // "" | tostring) as $n
+    | ((try .input.file_path catch null) // "" | tostring) as $f
+    | ((try .input.command catch null) // "" | tostring) as $c
+    | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__(get|list)_")) then false
+      elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
+      elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
+      else true end;
+'
+
+# How many tool calls of the main thread did work after one time and up to another
+# (0: no end). Counts in the last 500 lines of the transcript.
+work_calls() { # transcript, after (epoch), until (epoch or 0)
+    { tail -n 500 "$1" 2>/dev/null; echo; } | jq -R -n -r --argjson a "$2" --argjson b "$3" "$JQ_WORK"'
+        [inputs | fromjson? | select(type == "object" and .type == "assistant" and .isSidechain != true)
+         | at as $t | select($t > $a and ($b == 0 or $t <= $b))
+         | (try .message.content catch null) | arrays | .[] | select(type == "object" and .type == "tool_use")
+         | select(is_work)] | length' 2>/dev/null
+}
+
 # Detail note D of a handoff H: <H without .md>.detay.md in the same folder. The handoff
 # globs end in "-handoff-<id>.md", so D is never taken for a handoff. Same in context-pressure.sh.
 detail_path() { # handoff path
@@ -715,7 +741,7 @@ build_prompt() {
     fi
     out="Önceki oturumun işine devam ediyorum. Önceki oturum kullanım limiti eşiğinde durdu.
 Oturum: $(sget title) · Proje: $(sget proj)
-Aşağıda önceki oturumun devir notunun ve detay notunun tamamı var. Önce ikisini de oku.
+Aşağıda önceki oturumun devir notunun ve detay notunun tamamı var. Önce ikisini de oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula.
 
 --- DEVİR NOTU BAŞI (${handoff}) ---
 ${body:-(Devir notu henüz yazılmadı.)}${note}
@@ -840,7 +866,7 @@ Bu makinedeki bütün workspace ve hesaplar. Güncel: $(fmt_tr "$(date +%s)") TR
 ## ${t} (${p})
 - Workspace/hesap: ${a%%-*}… · Sebep: ${r}
 - Devir notu: ${h}
-- Prompt (kopyala, yeni oturuma yapıştır): Önceki oturumun işine devam ediyorum. ${h} devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle.
+- Prompt (kopyala, yeni oturuma yapıştır): Önceki oturumun işine devam ediyorum. ${h} devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle.
 - Uzun sürüm (notun tamamı): ${UL_INDEX_DIR}/$(basename "$h" .md).prompt.txt
 - Son yazım: $(fmt_tr "$w") TR
 "
@@ -929,7 +955,7 @@ thresholds_model() {
 # read-only until the user approves, so pasting it twice does no harm.
 short_prompt() {
     # Same text as the prompt of /oturum (local-mods/oturum/bin/sessions.py handoff_prompt).
-    printf '%s' "Önceki oturumun işine devam ediyorum. ${handoff} devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
+    printf '%s' "Önceki oturumun işine devam ediyorum. ${handoff} devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle."
 }
 
 # The session name for the new session: the name the app shows, else the project folder.
@@ -1230,7 +1256,19 @@ Then end your reply."
         if [ -n "$dstate" ]; then
             dm_all=$(detail_headings_text)
             dhint=" The detail note ${detail} ${dstate}: write it now, with every required heading (${dm_all}), 'Yok.' where there is nothing to report."
-            [ -n "$ddraft" ] && dhint="${dhint} This session runs in a worktree: write it to ${ddraft}; a hook copies it."
+        else
+            # Complete, but older than work of this session. Same words in context-pressure.sh.
+            dm=$(file_mtime "$detail")
+            n=""
+            [[ $dm =~ $re_num ]] && [ "$dm" -lt "$now" ] && n=$(work_calls "$tpath" "$dm" 0)
+            if [[ $n =~ $re_num ]] && [ "$n" -gt 0 ]; then
+                dstate="is old"
+                dhint=" The detail note ${detail} was last written at $(fmt_tr "$dm" | cut -c12-16) Turkey time, before the handoff, and ${n} tool call(s) did work between the two. Bring the detail note up to date (open tasks, background jobs, environment), so that it does not contradict the handoff."
+                log "limit: detail note of $sid is older than $n tool call(s)"
+            fi
+        fi
+        if [ -n "$dhint" ] && [ -n "$ddraft" ]; then
+            dhint="${dhint} This session runs in a worktree: write it to ${ddraft}; a hook copies it."
         fi
         decide_stop
         if [ "$stopping" -eq 1 ]; then

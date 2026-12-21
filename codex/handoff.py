@@ -37,7 +37,8 @@ def directory(home, session):
 def prompt(note):
     return (
         f"Önceki oturumun işine devam ediyorum. {note} devir notunu ve bağlı detay notunu "
-        "tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
+        "tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. "
+        "READ FIRST bölümünü özetle ve onayımı bekle."
     )
 
 

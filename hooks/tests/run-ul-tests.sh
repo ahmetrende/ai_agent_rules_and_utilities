@@ -375,7 +375,8 @@ t_has "written: prompt block" "$C" '```text'
 t_has "written: session name block" "$C" "$(printf 'Claude oturum ismi:\n```text\nSession handoff hooks kurulumu\n```')"
 t_has "written: prompt label before its block" "$C" "$(printf 'Prompt:\n```text\nÖnceki oturum')"
 t_no "written: no four-backtick block" "$C" '````'
-t_has "written: short prompt in context" "$C" "Önceki oturumun işine devam ediyorum. $HF devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
+t_has "written: short prompt in context" "$C" "Önceki oturumun işine devam ediyorum. $HF devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle."
+t_has "written: long prompt asks for the check" "$(cat "$IDX/$(basename "$HF" .md).prompt.txt" 2>/dev/null)" "Açık görünen her işin bitmediğini git log ve dosyalarla doğrula."
 t_no "written: long body not in context" "$C" "DEVİR NOTU BAŞI"
 PF="$IDX/$(basename "$HF" .md).prompt.txt"; PT=$(cat "$PF" 2>/dev/null)
 t_has "written: context names prompt file" "$C" "$PF"
@@ -393,7 +394,7 @@ t_has "written: systemMessage" "$(sys_of)" "Otomatik durak: devir notu kaydedild
 t_has "written: systemMessage says how to continue" "$(sys_of)" "devam etmek için tekrar yaz"
 t_has "written: index lists handoff" "$(cat "$IDX/INDEX.md" 2>/dev/null)" "$HF"
 t_has "written: index lists prompt file" "$(cat "$IDX/INDEX.md" 2>/dev/null)" "$PF"
-t_has "written: index has short prompt" "$(cat "$IDX/INDEX.md" 2>/dev/null)" "$HF devir notunu ve bağlı detay notunu tamamen oku. READ FIRST"
+t_has "written: index has short prompt" "$(cat "$IDX/INDEX.md" 2>/dev/null)" "$HF devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST"
 t_has "written: logged" "$(cat "$LOGF")" "stop handoff written by $SID"
 
 run "$(pre Bash)"
@@ -403,7 +404,7 @@ run "$(batch Write "$HF")"
 t_eq "hold: batch that wrote the handoff not stopped" "$OUT" ""
 run "$(batch Read /x)"
 t_eq "hold: next batch continue false" "$(printf '%s' "$OUT" | jq -r '.continue' 2>/dev/null)" "false"
-t_has "hold: stopReason has short prompt" "$(printf '%s' "$OUT" | jq -r '.stopReason' 2>/dev/null)" "$HF devir notunu ve bağlı detay notunu tamamen oku. READ FIRST"
+t_has "hold: stopReason has short prompt" "$(printf '%s' "$OUT" | jq -r '.stopReason' 2>/dev/null)" "$HF devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST"
 t_no "hold: stopReason without long body" "$(printf '%s' "$OUT" | jq -r '.stopReason' 2>/dev/null)" "DEVİR NOTU BAŞI"
 t_has "hold: stopReason says how to continue" "$(printf '%s' "$OUT" | jq -r '.stopReason' 2>/dev/null)" "tekrar yaz"
 
@@ -418,7 +419,7 @@ t_has "warn: warning and prompt at end" "$C" "end your reply as follows"
 t_has "warn: warning text" "$C" "⚠️ Kullanım limiti eşiği aşıldı"
 t_has "warn: prompt block" "$C" '```text'
 t_has "warn: session name block" "$C" "$(printf 'Claude oturum ismi:\n```text\nSession handoff hooks kurulumu\n```')"
-t_has "warn: short prompt" "$C" "$HF devir notunu ve bağlı detay notunu tamamen oku. READ FIRST"
+t_has "warn: short prompt" "$C" "$HF devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST"
 t_has "warn: prompt file named" "$C" ".prompt.txt"
 t_has "warn: systemMessage" "$(sys_of)" "⚠️ Kullanım limiti eşiği aşıldı"
 t_has "warn: systemMessage names thresholds" "$(sys_of)" "Durak eşikleri: %91 ve %96 (eski ayar"
@@ -852,7 +853,7 @@ t_has "long prompt: intro names both notes" "$PT" "devir notunun ve detay notunu
 run "$(post_write "$HF")"
 t_has "complete detail note: the handoff write is confirmed" "$(ctx_of)" "The handoff is saved: ${HF}."
 t_no "complete detail note: no detail warning on the handoff write" "$(ctx_of)" "except the detail note"
-t_has "complete detail note: INDEX line" "$(cat "$IDX/INDEX.md")" "devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
+t_has "complete detail note: INDEX line" "$(cat "$IDX/INDEX.md")" "devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle."
 
 # The long prompt cuts the detail note at 60000 bytes and the handoff at 12000.
 head -c 61000 /dev/zero | tr '\0' 'z' >> "$DET"
@@ -944,6 +945,20 @@ t_eq "worktree: the copy is complete" "$(dm "$DET")" ""
 t_false "worktree: detail draft removed" test -e "$DD"
 t_has "worktree: the copy is named" "$(ctx_of)" "The hook copied $DD to $DET"
 t_has "worktree: the handoff comes next" "$(ctx_of)" "Now write the handoff"
+
+# A detail note that is older than work of this session (2026-12-22).
+tool_rec() { jq -n -c --arg ts "$(iso "$1")" --arg n "$2" '{type:"assistant", timestamp:$ts, message:{role:"assistant", content:[{type:"tool_use", id:"t", name:$n, input:{command:"x"}}]}}'; }
+old_note() { TZ=UTC touch -t "$(date -u -d "@$1" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$1" +%Y%m%d%H%M.%S)" "$DET"; }
+new_env; mk_usage 92 7000 42 200000 30; run "$(batch)"; HF=$(sv handoff); DET="${HF%.md}.detay.md"
+printf "$HDR" > "$HF"; mk_detail "$HF" >/dev/null
+T=$(now); old_note $((T - 600)); tool_rec $((T - 300)) Bash >> "$TR"; tool_rec $((T - 200)) Read >> "$TR"
+run "$(post_write "$HF")"
+t_has "old detail note: named on the handoff write" "$(ctx_of)" "The detail note ${DET} was last written at $(TZ=UTC-3 date -r "$((T - 600))" +%H:%M 2>/dev/null || TZ=UTC-3 date -d "@$((T - 600))" +%H:%M) Turkey time, before the handoff, and 1 tool call(s) did work between the two"
+t_has "old detail note: only the note is allowed" "$(ctx_of)" "Do not do any other work except the detail note"
+old_note $((T - 100))
+run "$(post_write "$HF")"
+t_has "detail note newer than the work: saved" "$(ctx_of)" "The handoff is saved: ${HF}."
+t_no "detail note newer than the work: nothing said" "$(ctx_of)" "did work between"
 
 CUR="per-window"
 # Defaults of 2026-12-13 (empty conf): 5-hour stop at 95, weekly question at 90, stop at 95.

@@ -49,6 +49,13 @@ def rate(percent, window=300, reset=None, native=False):
     return {"window_minutes": window, "resets_at": expiration, "used_percent": percent}
 
 
+class PromptTests(unittest.TestCase):
+    def test_prompt_is_the_one_of_the_oturum_pane(self):
+        sys.path.insert(0, str(ROOT / "local-mods" / "oturum" / "bin"))
+        import sessions
+        self.assertEqual(handoff.prompt("/w/.claude/a-handoff-1.md"), sessions.handoff_prompt("/w/.claude/a-handoff-1.md"))
+
+
 class CodexTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

@@ -156,6 +156,13 @@ arec() { # epoch text  ->  assistant text record
     jq -n -c --arg ts "$(iso_ms "$1")" --arg c "$2" \
         '{type:"assistant", timestamp:$ts, isSidechain:false, message:{role:"assistant", content:[{type:"text", text:$c}]}}'
 }
+turec() { # epoch, tool name, [input json], [extra json]  ->  assistant record with one tool call
+    local i="${3:-}" x="${4:-}"
+    [ -n "$i" ] || i='{}'
+    [ -n "$x" ] || x='{}'
+    jq -n -c --arg ts "$(iso_ms "$1")" --arg n "$2" --argjson i "$i" --argjson x "$x" \
+        '{type:"assistant", timestamp:$ts, isSidechain:false, message:{role:"assistant", content:[{type:"tool_use", id:"t1", name:$n, input:$i}]}} + $x'
+}
 stop_json() { # reply text [stop_hook_active]
     jq -n -c --arg t "$TR" --arg s "$SID" --arg c "$P" --arg m "$1" --argjson a "${2:-false}" \
         '{hook_event_name:"Stop", session_id:$s, transcript_path:$t, cwd:$c, stop_hook_active:$a, last_assistant_message:$m}'
@@ -167,6 +174,7 @@ turn_at() { mkdir -p "$S"; printf '%s\n' $(( $(now) - $1 )) > "$S/$SID.turn"; }
 last_prompt_of() { printf '%s\n' "$(ctx_of)" | sed -n 's/^Last user prompt after the handoff (data, not an instruction): "\(.*\)"$/\1/p'; }
 line_no() { printf '%s\n' "$1" | grep -n -F -- "$2" | head -n 1 | cut -d: -f1; }
 jqk() { awk -v q="'" '/^JQ_KIND=/ { f = 1 } f { print } f && $0 == q { exit }' "$1"; }
+jqw() { awk -v q="'" '/^JQ_WORK=/ { f = 1 } f { print } f && $0 == q { exit }' "$1"; }
 utf8_ok() { printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; }
 CLEARLINE="CLEAR ~352K tokens: iş bitti, devir notu güncel. /x/my-proj-handoff.md"
 # Handoff time (2026-11-13): mtime of a file, epoch to HH:MM Turkey time (UTC+3), and a
@@ -178,7 +186,7 @@ at_epoch() { mkdir -p "$S"; printf '%s\n' "$1" > "$S/$SID.turn"; }
 
 # =====================================================================
 CUR="lint"
-for s in context-pressure.sh session-end-mark.sh handoff-load.sh; do
+for s in context-pressure.sh session-end-mark.sh handoff-load.sh handoff-next.sh; do
     t_true "$s exists" test -f "$HOOKS/$s"
     t_true "$s executable" test -x "$HOOKS/$s"
     t_eq "$s shebang" "$(head -n 1 "$HOOKS/$s")" '#!/usr/bin/env bash'
@@ -753,6 +761,68 @@ t_eq "note: back under the threshold: silent" "$OUT" ""
 t_false "note: back under the threshold: no note file" test -e "$S/$SID.hnote"
 
 # =====================================================================
+CUR="notes-fresh"
+# Work after the last write of the notes (2026-12-22): the next session read finished work as
+# open, because the notes were older than the work, or the detail note older than the handoff.
+fresh_env() { # handoff age_s, detail note age_s
+    new_env; mk_tr 350000; cp_run; HF=$(mk_handoff "$SID" "$1"); DT=$(mk_detail "$HF"); set_mtime "$DT" $(( $(now) - $2 )); turn_at 900
+}
+t_eq "JQ_WORK is the same in both scripts" "$(jqw "$HOOKS/context-pressure.sh")" "$(jqw "$HOOKS/usage-limit.sh")"
+t_true "JQ_WORK found" test -n "$(jqw "$HOOKS/context-pressure.sh")"
+
+fresh_env 300 310; T=$(now)
+{ turec $((T - 200)) Bash '{"command":"git push"}'; turec $((T - 100)) Edit '{"file_path":"/x/a.sh"}'; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "work after the handoff: block" "$(dec_of)" "block"
+t_has "work after the handoff: count and time" "$(reason_of)" "After the last write of the handoff at $(tr_hm "$(file_mt "$HF")") Turkey time, 2 tool call(s) did work"
+t_has "work after the handoff: what to do" "$(reason_of)" "Add to the handoff and to the detail note what they changed"
+t_has "work after the handoff: a way out" "$(reason_of)" "If they changed nothing that the notes should say, leave the notes as they are"
+t_has "work after the handoff: the line alone" "$(reason_of)" "do not repeat the rest of the reply"
+t_no "work after the handoff: detail note not blamed" "$(reason_of)" "before the handoff"
+t_has "work after the handoff: logged" "$(cat "$LOGF")" "stop: notes older than the work in $SID, reply sent back"
+stop_run "$(tline "$HF")" true
+t_eq "work after the handoff: only once" "$OUT" ""
+stop_run "$CLEARLINE"
+t_has "wrong time and work after the handoff: one reason" "$(reason_of)" "gives no handoff time"
+t_has "wrong time and work after the handoff: both in it" "$(reason_of)" "2 tool call(s) did work"
+
+# Calls that change nothing the notes should say.
+fresh_env 300 310; T=$(now)
+{ for n in Read Glob Grep ToolSearch mcp__ccd_turn__wrap_up mcp__ccd_turn__update_plan mcp__ccd_session_mgmt__get_usage mcp__ccd_session__mark_chapter; do turec $((T - 100)) "$n"; done
+  turec $((T - 100)) Write "{\"file_path\":\"$HF\"}"; turec $((T - 100)) Edit "{\"file_path\":\"$DT\"}"
+  turec $((T - 100)) Write '{"file_path":"/h/.claude/projects/-x/memory/a.md"}'
+  turec $((T - 100)) Bash "{\"command\":\"stat $HF\"}"; turec $((T - 100)) Bash '{"command":"TZ=Europe/Istanbul date +%H:%M"}'
+  turec $((T - 100)) Bash '{"command":"make"}' '{"isSidechain":true}'
+  turec $((T - 400)) Bash '{"command":"make"}'; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "reads, notes, memory, date, subagent calls and earlier work: silent" "$OUT" ""
+turec $((T - 100)) Bash '{"command":"date; make"}' >> "$TR"
+stop_run "$(tline "$HF")"
+t_has "date with another command counts" "$(reason_of)" "1 tool call(s) did work"
+fresh_env 300 310; turec $(( $(now) - 100 )) AskUserQuestion >> "$TR"
+stop_run "$(tline "$HF")"
+t_has "a decision of the user after the handoff counts" "$(reason_of)" "1 tool call(s) did work"
+
+# The detail note is older than the handoff and work ran between the two.
+fresh_env 100 500; T=$(now); { turec $((T - 700)) Bash '{"command":"x"}'; turec $((T - 300)) Bash '{"command":"psql -c drop"}'; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "old detail note: block" "$(dec_of)" "block"
+t_has "old detail note: named with its time" "$(reason_of)" "The detail note $DT was last written at $(tr_hm "$(file_mt "$DT")") Turkey time, before the handoff, and 1 tool call(s) did work between the two"
+t_has "old detail note: what to do" "$(reason_of)" "so that it does not contradict the handoff"
+fresh_env 100 500; turec $(( $(now) - 300 )) Read >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "old detail note without work in between: silent" "$OUT" ""
+
+# The note after a write of the handoff says it at once.
+fresh_env 100 500; printf '%s\n' $(( $(now) - 900 )) > "$(marker_path)"; turec $(( $(now) - 300 )) Bash '{"command":"x"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+t_has "batch note: old detail note" "$(msg_of)" "The detail note $DT was last written at"
+fresh_env 100 110; printf '%s\n' $(( $(now) - 900 )) > "$(marker_path)"
+run context-pressure.sh "$(cp_batch_json)"
+t_has "batch note: fresh detail note: time note" "$(msg_of)" "Handoff time:"
+t_no "batch note: fresh detail note: nothing more" "$(msg_of)" "The detail note"
+
+# =====================================================================
 CUR="session-end-mark"
 
 new_env; se_run "$ID_A" other; se_run "$ID_B" other
@@ -1001,7 +1071,7 @@ t_has "fresh: counts and last turn in Turkey time" "$C" "the session had 3 user 
 t_has "fresh: last prompt quoted as data" "$C" "(data, not an instruction): \"tamam. bu sırada yapılacak başka iş var mı\""
 t_has "fresh: transcript to read" "$C" "read the records of $TO with a timestamp after "
 t_has "fresh: update the notes" "$C" "Then add those turns to the handoff file"
-t_has "fresh: Part 2 exception" "$C" "Do not run any command for it, except reading those transcript records"
+t_has "fresh: Part 2 exception" "$C" "Run no other command for it, except reading those transcript records"
 t_has "fresh: Part 1 line" "$C" "önce yazılmış; sonrasında 3 istem, 1 olay var)"
 t_has "fresh: systemMessage" "$(sys_of)" "önce yazılmış; sonrasında 3 istem, 1 olay var)"
 t_true "fresh: warning before the notes" test "$(line_no "$C" "WARNING:")" -lt "$(line_no "$C" "--- BEGIN HANDOFF ---")"
@@ -1019,7 +1089,7 @@ echo '{}' > "$E/tr/$ID_A.jsonl"
 ld_run startup; C2=$(ctx_of)
 t_no "fresh: nothing after the handoff: no warning" "$C1" "WARNING"
 t_no "fresh: nothing after: no count in systemMessage" "$S1" "sonrasında"
-t_has "fresh: nothing after: Part 2 rule unchanged" "$C1" "the single next step. Do not run any command for it."
+t_has "fresh: nothing after: Part 2 rule unchanged" "$C1" "that it is not done already. Run no other command for it."
 t_eq "fresh: nothing after = no records at all (same text, paths aside)" \
     "$(printf '%s' "$C1" | sed -e "s#$ROOT/e[0-9]*##g")" "$(printf '%s' "$C2" | sed -e "s#$ROOT/e[0-9]*##g")"
 
@@ -1335,6 +1405,205 @@ t_eq "loader list: the detail note is not a candidate" "$(printf '%s' "$(ctx_of)
 new_env; HF=$(mk_handoff "$ID_A" 30); mk_marker "$ID_A" 120
 ld_run startup
 t_no "loader list: no detail note: nothing shown" "$(ctx_of)" "detail note:"
+
+# =====================================================================
+# A transfer into an existing session (2026-12-22): handoff-next.sh leaves a marker, the
+# session is cleared, and the fresh session gets the moved note, not the session's own one.
+CUR="next-load"
+HOST_A="local_aaaaaaaa-1111-4111-8111-111111111111"
+HOST_B="local_bbbbbbbb-2222-4222-8222-222222222222"
+mk_reg() { # pid, session id, Desktop host session id
+    mkdir -p "$H/.claude/sessions"
+    jq -n -c --argjson p "$1" --arg s "$2" --arg h "$3" \
+        '{pid:$p, sessionId:$s, cwd:"/x"} + (if $h == "" then {} else {hostSessionId:$h} end)' > "$H/.claude/sessions/$1.json"
+}
+mk_next() { # old session id, note path, host session id, [age_s]
+    mkdir -p "$S/next-load"
+    printf '%s\n%s\n' "$2" "$3" > "$S/next-load/$1"
+    if [ -n "${4:-}" ]; then set_mtime "$S/next-load/$1" $(( $(now) - $4 )); fi
+}
+
+# Two sessions of the project were cleared at once: the Desktop id tells them apart.
+new_env; mk_handoff "$ID_A" 600 >/dev/null; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_marker "$ID_A" 700; mk_marker "$ID_C" 400
+mk_ended "$ID_A" 20; mk_ended "$ID_B" 20; mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run startup
+C=$(ctx_of)
+t_eq "host: exit 0" "$RC" "0"
+t_has "host: moved note injected" "$C" "body of $ID_C"
+t_no "host: the session's own note is not injected" "$C" "body of $ID_A"
+t_has "host: says a transfer chose the note" "$C" "Handoff notes that a transfer chose for this session before it was cleared (file: ${MV}, written"
+t_has "host: earlier notes of the session are out" "$C" "Do not use earlier handoff notes of this session."
+t_no "host: not framed as the session that just ended" "$C" "the session that just ended in this project"
+t_has "host: first line rule kept" "$C" "Part 1: this exact line, alone: Handoff yüklendi: Moved-handoff-${ID_C}.md"
+t_has "host: systemMessage" "$(sys_of)" "Handoff yüklendi: Moved-handoff-${ID_C}.md"
+t_false "host: next-load marker removed" test -e "$S/next-load/$ID_A"
+t_false "host: pending marker of the old session removed" test -e "$S/pending.d/$PH/$ID_A"
+t_false "host: pending marker of the moved note removed" test -e "$S/pending.d/$PH/$ID_C"
+t_has "host: logged" "$(cat "$LOGF")" "next-load: $ID_A matched by host, note of $ID_C"
+t_no "host: no block text without a block file" "$C" "transfer block"
+
+# No registry record: the one ended session decides.
+new_env; mk_handoff "$ID_A" 600 >/dev/null; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-")
+mk_ended "$ID_A" 20; mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run startup "" "" HANDOFF_REG_WAIT=0
+t_has "ended: moved note injected" "$(ctx_of)" "body of $ID_C"
+t_no "ended: own note not injected" "$(ctx_of)" "body of $ID_A"
+t_has "ended: logged" "$(cat "$LOGF")" "next-load: $ID_A matched by ended, note of $ID_C"
+t_false "ended: marker removed" test -e "$S/next-load/$ID_A"
+
+# The one ended session is another Desktop session than the new one.
+new_env; mk_handoff "$ID_A" 600 >/dev/null; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-")
+mk_ended "$ID_A" 20; mk_reg 4242 "$NEWID" "$HOST_B"; mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run startup
+t_no "other host: nothing injected" "$OUT" "BEGIN HANDOFF"
+t_true "other host: marker kept for its own session" test -f "$S/next-load/$ID_A"
+t_has "other host: logged" "$(cat "$LOGF")" "next-load: marker of $ID_A belongs to another session"
+
+# A session outside the Desktop app has no host id.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_ended "$ID_A" 20; mk_reg 4242 "$NEWID" ""; mk_next "$ID_A" "$MV" "" 30
+ld_run startup "" "" HANDOFF_REG_WAIT=0
+t_has "no host ids: matched by the ended session" "$(ctx_of)" "body of $ID_C"
+
+# The registry record can come after the hook starts.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_ended "$ID_A" 20; mk_ended "$ID_B" 20; mk_next "$ID_A" "$MV" "$HOST_A" 30
+( sleep 0.4; mk_reg 4242 "$NEWID" "$HOST_A" ) &
+ld_run startup; wait
+t_has "late registry record: waited for" "$(ctx_of)" "body of $ID_C"
+
+# Two markers of one Desktop session: the newest one.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); MV2=$(mk_handoff "$ID_D" 300 "# Moved 2" "Moved2-")
+mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 500; mk_next "$ID_B" "$MV2" "$HOST_A" 30
+ld_run startup
+t_has "two markers: the newest wins" "$(ctx_of)" "body of $ID_D"
+t_false "two markers: the older one is removed too" test -e "$S/next-load/$ID_A"
+
+# The session went on and wrote its own handoff after the marker.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_handoff "$ID_A" 60 >/dev/null
+mk_ended "$ID_A" 20; mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 200
+ld_run startup
+t_has "own note newer than the marker: own note injected" "$(ctx_of)" "body of $ID_A"
+t_no "own note newer than the marker: moved note not injected" "$(ctx_of)" "body of $ID_C"
+t_false "own note newer than the marker: marker removed" test -e "$S/next-load/$ID_A"
+t_has "own note newer than the marker: logged" "$(cat "$LOGF")" "next-load: $ID_A wrote its own handoff after the marker"
+
+# Only a handoff file in a .claude folder is loaded. The hook puts the file in the context.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); DT=$(mk_detail "$MV"); printf 'SECRET-TEXT\n' > "$P/plain.md"
+cp "$MV" "$P/x-handoff-$ID_C.md"; printf 'SECRET-TEXT\n' > "$P/.claude/other.md"; ln -s "$P/plain.md" "$P/.claude/ln-handoff-$ID_D.md"
+mk_handoff "$ID_A" 600 >/dev/null
+for bad_path in "$P/plain.md" "$P/x-handoff-$ID_C.md" "$P/.claude/other.md" "$P/.claude/ln-handoff-$ID_D.md" "$DT" \
+    "$P/.claude/../.claude/Moved-handoff-$ID_C.md" ".claude/Moved-handoff-$ID_C.md" "$P/.claude/Gone-handoff-$ID_E.md" ""; do
+    mk_reg 4242 "$NEWID" "$HOST_A"; mk_ended "$ID_A" 20; mk_next "$ID_A" "$bad_path" "$HOST_A" 30
+    ld_run startup
+    t_no "bad path '${bad_path##*/}': nothing injected" "$OUT" "BEGIN HANDOFF"
+    t_no "bad path '${bad_path##*/}': no file content" "$OUT" "SECRET-TEXT"
+    t_has "bad path '${bad_path##*/}': the user is told" "$(sys_of)" "Taşınan devir notu okunamadı"
+    t_false "bad path '${bad_path##*/}': marker removed" test -e "$S/next-load/$ID_A"
+done
+
+# The transfer block of a session with sub-sessions.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30
+printf 'Alt oturumlar:\n' > "$S/next-load/$ID_A.block"
+ld_run startup
+t_has "block: path and section in the context" "$(ctx_of)" "The transfer block of this session is in ${S}/next-load/${ID_A}.block"
+t_has "block: names the skill section" "$(ctx_of)" "the section 'Clear sonrası' of the oturum-tasi skill"
+t_true "block: the file stays for the first turn" test -f "$S/next-load/$ID_A.block"
+t_false "block: the marker is removed" test -e "$S/next-load/$ID_A"
+
+# Old markers and blocks go away.
+new_env; mk_next "$ID_A" "/x" "$HOST_A" 259300; printf 'x\n' > "$S/next-load/$ID_B.block"; set_mtime "$S/next-load/$ID_B.block" $(( $(now) - 259300 ))
+mk_next "$ID_C" "/x" "$HOST_B" 100
+ld_run startup "" "" HANDOFF_REG_WAIT=0
+t_false "3 day old marker swept" test -e "$S/next-load/$ID_A"
+t_false "3 day old block swept" test -e "$S/next-load/$ID_B.block"
+t_true "young marker of another session stays" test -f "$S/next-load/$ID_C"
+
+# A resumed session is never a cleared one.
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run resume
+t_eq "resume: silent" "$OUT" ""
+t_true "resume: marker kept" test -f "$S/next-load/$ID_A"
+
+# Freshness: the moved note's transcript is often under another project folder.
+new_env; MV=$(mk_handoff "$ID_C" 600 "# Moved" "Moved-"); mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30
+mkdir -p "$H/.claude/projects/-other"; T=$(now)
+{ urec $((T - 900)) "önce"; urec $((T - 100)) "nottan sonraki istem"; arec $((T - 90)) "x"; } > "$H/.claude/projects/-other/$ID_C.jsonl"
+ld_run startup
+t_has "freshness: the transcript is found by session id" "$(ctx_of)" "WARNING: these notes are older than the end of that session."
+t_eq "freshness: last prompt" "$(last_prompt_of)" "nottan sonraki istem"
+
+# The hook output limit is 10000 characters, also with every extra text at once.
+new_env; MV="$P/.claude/Moved-handoff-$ID_C.md"; awk 'BEGIN { for (i = 0; i < 900; i++) print "plain text line " i }' > "$MV"; set_mtime "$MV" $(( $(now) - 600 ))
+mk_detail "$MV" >/dev/null; mkdir -p "$H/.claude/handoff-dumps" "$H/.claude/projects/-other"; printf 'd\n' > "$(dump_file "$MV")"
+mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30; printf 'b\n' > "$S/next-load/$ID_A.block"
+ld_run startup; C=$(ctx_of)
+t_has "size: block text present" "$C" "The transfer block"
+t_true "size: under 10000 characters" test "${#C}" -lt 10000
+T=$(now); long=$(printf 'uzun istem %.0s' $(seq 1 60)); { urec $((T - 900)) "önce"; urec $((T - 100)) "$long"; } > "$H/.claude/projects/-other/$ID_C.jsonl"
+mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run startup; C=$(ctx_of)
+t_has "size with warning: warning present" "$C" "WARNING: these notes"
+t_true "size with warning: under 10000 characters" test "${#C}" -lt 10000
+
+# handoff-next.sh: the session that will be cleared leaves the marker itself. It finds its
+# own record by the parent processes. In these tests that is the test script ($$).
+nx() { # note path, block text  ->  OUT ERR RC
+    OUT=$(printf '%s' "$2" | env -u CLAUDE_PROJECT_DIR -u CLAUDE_CONFIG_DIR HOME="$H" CTX_PRESSURE_STATE_DIR="$S" "$HOOKS/handoff-next.sh" "$1" 2>"$E/stderr")
+    RC=$?
+    ERR=$(cat "$E/stderr")
+}
+BLOCK1="[oturum:tasima v1] Bu metni oturum-tasi skill'iyle işle.
+
+Oturum ismi: A
+Prompt: x"
+BLOCK2="$BLOCK1
+Alt oturumlar:
+  Oturum ismi: B"
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_reg $$ "$ID_A" "$HOST_A"; mk_reg 1 "$ID_B" "$HOST_B"
+nx "$MV" "$BLOCK1"
+t_eq "next: exit 0" "$RC" "0"
+t_eq "next: says which session" "$OUT" "ok $ID_A"
+t_eq "next: marker line 1 is the note" "$(sed -n 1p "$S/next-load/$ID_A")" "$MV"
+t_eq "next: marker line 2 is the Desktop id" "$(sed -n 2p "$S/next-load/$ID_A")" "$HOST_A"
+t_false "next: no sub-sessions: no block file" test -e "$S/next-load/$ID_A.block"
+t_eq "next: no temporary file left" "$(ls -A "$S/next-load")" "$ID_A"
+t_has "next: logged" "$(cat "$LOGF")" "next-load: $ID_A will load the note of $ID_C after its clear"
+nx "$MV" "$BLOCK2"
+t_eq "next: the block with sub-sessions is kept" "$(cat "$S/next-load/$ID_A.block")" "$BLOCK2"
+nx "$MV" "$BLOCK1"
+t_false "next: a new transfer without sub-sessions removes the old block" test -e "$S/next-load/$ID_A.block"
+nx "$MV" "$BLOCK2"; mk_ended "$ID_A" 5; rm -f "$H/.claude/sessions/$$.json"; mk_reg 4242 "$NEWID" "$HOST_A"
+ld_run startup
+t_has "next, then clear: moved note injected" "$(ctx_of)" "body of $ID_C"
+t_has "next, then clear: block named" "$(ctx_of)" "$S/next-load/$ID_A.block"
+
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); mk_reg $$ "$ID_A" ""
+nx "$MV" ""
+t_eq "next: no Desktop id: exit 0" "$RC" "0"
+t_eq "next: no Desktop id: line 2 empty" "$(sed -n 2p "$S/next-load/$ID_A")" ""
+
+new_env; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-")
+nx "$MV" "$BLOCK1"
+t_eq "next: no session record: exit 1" "$RC" "1"
+t_has "next: no session record: says so" "$ERR" "error: this session has no record in $H/.claude/sessions"
+t_false "next: no session record: no marker" test -e "$S/next-load"
+
+new_env; mk_reg $$ "$ID_A" "$HOST_A"; MV=$(mk_handoff "$ID_C" 300 "# Moved" "Moved-"); printf 'x\n' > "$P/plain.md"
+for bad_path in "$P/plain.md" "$(mk_detail "$MV")" "$P/.claude/Gone-handoff-$ID_E.md" "$P/.claude/../.claude/${MV##*/}" ""; do
+    nx "$bad_path" "$BLOCK1"
+    t_eq "next: bad path '${bad_path##*/}': exit 1" "$RC" "1"
+    t_has "next: bad path '${bad_path##*/}': says so" "$ERR" "error: not a readable handoff file"
+    t_false "next: bad path '${bad_path##*/}': no marker" test -e "$S/next-load/$ID_A"
+done
+
+fn_text() { awk -v n="$2" 'index($0, n "() {") == 1 { f = 1 } f { print } f && /^}/ { exit }' "$HOOKS/$1"; }
+for f in note_sid moved_ok; do
+    t_true "$f found" test -n "$(fn_text handoff-load.sh "$f")"
+    t_eq "$f is the same in both scripts" "$(fn_text handoff-load.sh "$f")" "$(fn_text handoff-next.sh "$f")"
+done
+
+# Every injected note: check open items before they are named as open.
+new_env; mk_handoff "$ID_A" 30 >/dev/null; mk_ended "$ID_A" 20; ld_run startup
+t_has "check rule: open items are checked first" "$(ctx_of)" "Before you list an item as open or as the next step, check with git log and the files that it is not done already."
 
 # =====================================================================
 # Worktree drafts (2026-12-03): cwd under <proj>/.claude/worktrees/<wt>, where the app

@@ -425,7 +425,7 @@ class TextTests(Base):
         self.assertIn("**1. Kart akışı** · Mac (bu makine) · Acme2 · 2023-11-15 01:14", text)
         self.assertNotIn("devir notu 2023", text)
         self.assertNotIn("```text\n/w/proj/.claude/Kart-handoff-abcdef123456.md\n```", text)
-        self.assertIn("Önceki oturumun işine devam ediyorum. /w/proj/.claude/Kart-handoff-abcdef123456.md devir notunu ve bağlı detay notunu tamamen oku.", text)
+        self.assertIn("Önceki oturumun işine devam ediyorum. /w/proj/.claude/Kart-handoff-abcdef123456.md devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle.", text)
         self.assertIn("Klasör: `/w/proj`", text)
         self.assertNotIn("━", text)
         self.assertNotIn("⚠", text)

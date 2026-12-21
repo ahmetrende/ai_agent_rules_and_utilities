@@ -330,7 +330,8 @@ def handoff_prompt(path):
     """The prompt the user gives another session to go on with this handoff."""
     return (
         "Önceki oturumun işine devam ediyorum. %s devir notunu ve bağlı detay notunu "
-        "tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle." % path
+        "tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. "
+        "READ FIRST bölümünü özetle ve onayımı bekle." % path
     )
 
 

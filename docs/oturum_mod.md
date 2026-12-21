@@ -20,7 +20,7 @@ Her oturum bir bloktur. Bloklar numaralıdır ve aralarında bir boş satır var
 - Uyarılar, yalnız gerektiğinde: "⚠ nottan sonra 2 sa daha çalıştı" (oturum devir notundan 10 dakikadan uzun süre sonra da çalıştıysa not eski olabilir) ve "⚠ detay notu yok".
 - Sohbetteki cevap yalnız özettir (2026-12-14'ten beri): başlık satırı, kullanım ölçümleri ve sayılar. Oturum listesi yalnız yan paneldedir. `sessions.py --text` listeyi yine yazar. Orada prompt code block'ta yazar. Devir notunun yolu prompt'un içindedir, ayrıca yazılmaz. Yan panelde prompt yazmaz: "Prompt'u kopyala" ve "Klasörü kopyala" düğmeleri panoya kopyalar.
 
-Prompt: "Önceki oturumun işine devam ediyorum. <yol> devir notunu ve bağlı detay notunu tamamen oku. READ FIRST bölümünü özetle ve onayımı bekle."
+Prompt: "Önceki oturumun işine devam ediyorum. <yol> devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle."
 
 Komut cevabındaki liste devir notu en yeni olan üstte olacak biçimde sıralanır. Panel son harekete göre sıralar. Komut cevabı en çok 15 oturum gösterir. Yan panel hepsini gösterir.
 
@@ -127,9 +127,11 @@ Desktop her login'in oturumlarını ayrı tutar. Bir login'in limiti bitince otu
 
 - Alt oturumu olan oturumda "Prompt'u kopyala" taşıma metnini kopyalar. Alt oturumu olmayan oturumda yalnız prompt'u kopyalar.
 - Alt oturum, onu `start_session` ile açan oturumun altına yazılır. Arşivlenmiş alt oturum yazılmaz. En çok 3 seviye yazılır.
-- Metni `oturum-tasi` skill'i işler. Tek oturumluk metinde yapıştırılan oturum o oturum olur ve alt oturumlarını açar. O oturum bu login'de zaten varsa skill yalnız ona mesaj gönderir. Çok oturumluk metinde yapıştırılan oturum yalnız dağıtır: var olan oturuma mesaj gönderir, olmayanı açar.
+- Metni `oturum-tasi` skill'i işler. Oturum bu login'de yoksa skill onu aynı ad ve klasörle açar. Oturum bu login'de varsa skill ona `Önce clear: evet` satırlı bir mesaj gönderir. Tek oturumluk metin yeni bir oturuma aynı klasörde yapıştırılırsa yapıştırılan oturum o oturum olur.
+- Var olan oturum kendini temizler ve yalnız taşınan notu yükler. Oturumun eski notu yüklenmez. Temizlikten sonra o oturuma "devam" yaz. Uygulama temizliği reddederse o oturumda `/clear` yaz: sonuç aynıdır. Neden: eski bağlam ve taşınan not birlikte kalınca oturum biten işleri yeniden önerebiliyordu (2026-12-22).
+- Mekanizma: oturum `~/.claude/hooks/handoff-next.sh` ile `hooks/state/next-load/<oturum kimliği>` kaydını yazar. `handoff-load.sh` bu kaydı Desktop oturum kimliğiyle eşleştirir. Kimlik yoksa projede son biten tek oturumla eşleştirir. Kayıt 3 gün geçerlidir. Oturum kayıttan sonra kendi devir notunu yazdıysa o not yüklenir.
 - Skill oturumları başlık ve klasörle eşleştirir. Desktop'un oturum listesi makine adı vermez.
-- Mesaj alan var olan oturum yeni oturum açamaz. Eksik alt oturumları için kart önerir.
+- Temizlenen oturum, "devam" yazdığın turda eksik alt oturumlarını açar. Temizlenemeyen oturum yeni oturum açamaz. O oturum eksik alt oturumları için kart önerir.
 - Skill yapıştırma turunun sonunda ilk raporu yazar. Açılan oturumların ilk turu bitince son raporu yazar. Her oturum bir satırdır.
 - SSH makinesindeki oturum için skill Desktop'taki SSH bağlantısını arar. `local/machines.md` içindeki makine adı Desktop'taki bağlantı adıyla aynıysa bağlantı kesin bulunur.
 - Taşıma metni en son yazılmış devir notunu taşır. Limiti bitmiş oturum yeni not yazamaz.
