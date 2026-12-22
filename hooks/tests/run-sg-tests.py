@@ -356,6 +356,13 @@ def run_all(guard, codex, hooks, home):
         "cat > /p/note.md <<'EOF' && echo written\nprintenv\nEOF",
         "cat > /p/note.md <<'EOF' || echo failed\nprintenv\nEOF",
         "git log --oneline | cat > /p/note.md <<'EOF'\nset\nEOF",
+        # A later command that only reads, copies or measures the written file runs nothing.
+        "cat > $D/note.md <<'EOF'\nset\nEOF\nwc -c \"$D/note.md\" && grep -n x $D/note.md | head -3",
+        "cat > /p/a.sh <<'EOF'\nprintenv\nEOF\nchmod 600 /p/a.sh; git add a.sh; bash other.sh",
+        # Another note can name the file.
+        "cat > /p/a.sh <<'EOF'\nprintenv\nEOF\ncat > /p/b.md <<'EOF'\nbash /p/a.sh\nEOF",
+        # The time must not double with each document (run() stops after 20 s).
+        "\n".join("cat > /p/n{}.md <<'EOF'\nprintenv\nEOF".format(n) for n in range(40)),
     ]
     for cmd in doc_allow:
         check(guard, h, "Bash", {"command": cmd}, None, name="document allow: " + cmd)
@@ -383,6 +390,15 @@ def run_all(guard, codex, hooks, home):
         ("cat > /p/note.md <<EOF\n`cat ~/.aws/credentials`\nEOF", "aws"),
         # Without an end line nothing says where the body ends.
         ("cat > /p/note.md <<'EOF'\ntext\nEOF2\ncat ~/.ssh/id_rsa", "ssh"),
+        # A file that the same command runs, or hands to another program, is a command.
+        ("cat > /p/a.sh <<'EOF'\nprintenv\nEOF\nbash /p/a.sh", "printenv"),
+        ("cat > /p/a.sh <<'EOF' && bash /p/a.sh\nprintenv\nEOF", "printenv"),
+        ("cat > \"$S/a.sh\" <<'EOF'\nprintenv\nEOF\nchmod +x \"$S/a.sh\" && \"$S/a.sh\"", "printenv"),
+        ("cat <<'EOF' > a.sh\nprintenv\nEOF\nssh host bash -s < a.sh", "printenv"),
+        ("tee /p/a.sh > /dev/null <<'EOF'\nprintenv\nEOF\nsource /p/a.sh", "printenv"),
+        ("cat > /p/a.sh <<'EOF'\nprintenv\nEOF\ncat /p/a.sh | sh", "printenv"),
+        ("F=/p/a.sh; cat > $F <<'EOF'\nprintenv\nEOF\nsudo sh $F", "printenv"),
+        ("cat > /p/a.py <<'EOF'\nopen('/home/u/.aws/credentials')\nEOF\npython3 /p/a.py", "aws"),
         # A body that an interpreter runs is still read.
         ("python3 - <<'PY'\nprint(open('/home/u/.aws/credentials').read())\nPY", "aws"),
     ]

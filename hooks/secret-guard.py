@@ -152,6 +152,13 @@ HEREDOC_RX = re.compile(r"(?<!<)<<(?!<)-?\s*\\?['\"]?[A-Za-z_]")
 DOC_OPEN_RX = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\3")
 # Commands that only store or print the here-document they get.
 DOC_WRITERS = {"cat", "tee"}
+# Commands that read, copy or measure a written file without running it. Any other command that
+# names the file counts as running it.
+FILE_READERS = (SAFE_VERBS - {"ssh", "source", "."}) | {
+    "cat", "head", "tail", "grep", "rg", "sed", "awk", "cut", "sort", "uniq", "tr", "diff", "cmp", "less",
+    "cp", "mv", "rm", "ln", "git", "echo", "printf", "tee", "jq", "shasum", "cd", "=",
+}
+REDIRECT_RX = re.compile(r"(?<![<>])>>?[ \t]*([^\s<>;&|]+)")
 GROUP_OPENERS = ("$(", "<(", ">(", "(", "{")
 HOME_DIR_RX = re.compile(r"^(/root|/(home|Users)/[^/]+)$")
 GLOB_CHARS_RX = re.compile(r"[*?\[{]")
@@ -259,7 +266,35 @@ def stores_document(before, tail):
     return not delims or delims[0] not in ("|", "`") + GROUP_OPENERS
 
 
-def drop_document_data(text):
+def written_names(before, tail):
+    """The base names of the files that the command around a here-document operator writes."""
+    owner = SPLIT_RX.split(before)[-1] + " " + SPLIT_RX.split(tail)[0]
+    ws = words(REDIRECT_RX.sub(" ", owner))
+    i = strip_prefix(ws, strip_env=True)[0]
+    paths = REDIRECT_RX.findall(owner)
+    if i < len(ws) and os.path.basename(ws[i]) == "tee":
+        paths += [w for w in ws[i + 1:] if not w.startswith("-")]
+    return {os.path.basename(p.strip("\"'")) for p in paths} - {"", "null"}
+
+
+def runs_file(names, rest):
+    """True when a command in rest names one of the files and can run it (see FILE_READERS)."""
+    named = False
+    for seg in split_segments(rest)[0]:
+        ws = words(seg)
+        i = strip_prefix(ws, strip_env=True)[0]
+        verb = plain_verb(ws, i) or "="
+        if any(n in seg for n in names):
+            named = True
+            if verb not in FILE_READERS:
+                return True
+        elif named and verb in NAME_READERS and len(ws) == i + 1:
+            # cat FILE | sh
+            return True
+    return False
+
+
+def drop_document_data(text, memo=None):
     """Return text without the here-document bodies that are data.
 
     A note that cat or tee writes can name commands and secret paths: "set", "printenv",
@@ -267,10 +302,16 @@ def drop_document_data(text):
     30 days before 2026-12-22). A body is data when stores_document() is true, the end line is
     there, and the delimiter is quoted or the body has no "$(" and no backtick: an unquoted
     delimiter runs these. Every other body stays and is read as commands, as before: the body of
-    bash, sh or python3, and a body that goes into a pipe. The operator line always stays.
-    Limit: a script written this way and run by a later command is not read, the same as a script
+    bash, sh or python3, a body that goes into a pipe, and the body of a file that the same command
+    runs. The operator line always stays.
+    Limit: a script written this way and run by a later tool call is not read, the same as a script
     written with the Write tool.
+    memo holds the results for the ends of the text, by length: each document looks at the text
+    after it, and without memo the time doubles with each document.
     """
+    memo = {} if memo is None else memo
+    if len(text) in memo:
+        return memo[len(text)]
     out, pos = [], 0
     while True:
         m = DOC_OPEN_RX.search(text, pos)
@@ -286,13 +327,21 @@ def drop_document_data(text):
             break
         body = text[line_end + 1:end.start()]
         expands = not (slash or quote) and ("$(" in body or "`" in body)
-        if not expands and stores_document("".join(out) + text[pos:m.start()], text[m.end():line_end]):
+        before, tail = "".join(out) + text[pos:m.start()], text[m.end():line_end]
+        is_data = not expands and stores_document(before, tail)
+        if is_data:
+            # The rest of the operator line after the owner, and what follows the document. Notes
+            # in there are data too, so a note that names the file does not run it.
+            after = "".join(SPLIT_RX.split(tail, maxsplit=1)[1:]) + drop_document_data(text[end.end():], memo)
+            is_data = not runs_file(written_names(before, tail), after)
+        if is_data:
             # The body and its end line go. The operator line stays.
             out.append(text[pos:line_end + 1])
         else:
             out.append(text[pos:end.end()])
         pos = end.end()
-    return "".join(out) + text[pos:]
+    memo[len(text)] = "".join(out) + text[pos:]
+    return memo[len(text)]
 
 
 def split_segments(text):
