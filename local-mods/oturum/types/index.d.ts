@@ -127,7 +127,9 @@ export type OturumArchived = { at: number; error?: string; keys: string[]; deskt
 // A session of the Desktop app's list that is not archived. id is its local_ id; last is the
 // epoch seconds of its last activity. A closed row of the pane is matched to one of these.
 // startedBy is the local_ id of the session that started it with start_session (list_sessions).
-export type OturumDesktop = { id: string; title: string; cwd: string; last: number; startedBy?: string }
+// rc is true when the Desktop app lists the session with Remote Control on (list_sessions
+// remoteControlActive); older data has none.
+export type OturumDesktop = { id: string; title: string; cwd: string; last: number; startedBy?: string; rc?: boolean }
 
 export type OturumHit = {
   kind: 'session' | 'memory'

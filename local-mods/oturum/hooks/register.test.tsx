@@ -814,11 +814,11 @@ test('a peer without a session shows its type and ref, and busy says meşgul', a
   })
   const ui = await openBulk($, on)
 
-  expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref e2 · son hareket bilinmiyor · meşgul$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref e2 · kaydı bulunamadı, ad eşleşmedi · meşgul$/ })).toBeDefined()
   // An unknown type is shown as it is. A row without a ref has no ref part.
-  expect(await ui.find({ type: 'Text', text: /^tür sdk · son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^tür sdk · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
   // No type: the section kind is shown.
-  expect(await ui.find({ type: 'Text', text: /^tür peers · son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^tür peers · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -872,7 +872,7 @@ test('a live peer without a session is a row with an unknown last activity', asy
   const ui = await openBulk($, on)
 
   // No type on the row: the section kind names it.
-  expect(await ui.find({ type: 'Text', text: /^tür yerel · ref p1 · son hareket bilinmiyor · boşta$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^tür yerel · ref p1 · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', key: 'pick:Yalnız peer [p1]' })).toBeDefined()
   // Machine and account filters hide it: its machine and account are unknown.
   await ui.select({ key: 'machine', value: 'mac' })
@@ -1407,6 +1407,86 @@ test('the list is sorted by last activity, not by handoff time', async ($, on) =
   await ui.select({ key: 'sort', value: 'handoff-old' })
   await ui.redraw()
   expect((await headings(ui)).map(t => t?.split(' · ')[0]).filter(t => t !== 'Yalnız')).toEqual(['A işi', 'B işi'])
+  await ui.unmount()
+})
+
+// Pairing by elimination: Remote Control peers whose name matches no session title.
+const remotePeers = (...names: string[]) => ({
+  sections: [
+    {
+      kind: 'peers',
+      total: names.length,
+      rows: names.map((name, i) => ({ name, ref: `r${i + 1}`, type: 'remote_control', status: 'idle' })),
+    },
+  ],
+})
+const KANBAN = () => sessionOf('sk', 'Kanban işi', WRITTEN + 1100, WRITTEN)
+const remoteDeskRow = (id: string, title: string) => deskRow(id, title, '/w/x', { remoteControlActive: true })
+const titlesOf = async (ui: Parameters<typeof headings>[0]) => (await headings(ui)).map(t => t?.split(' · ')[0])
+
+test('a Remote Control peer with another name pairs with the one Desktop session left', async ($, on) => {
+  bulkWorld(on, remotePeers('Başka ad'), undefined, outputWith([KANBAN()]), archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toEqual(['Kanban işi'])
+  expect(
+    await ui.find({ type: 'Text', text: /^mac · .*son hareket 2026-11-23 10:48 · .*boşta.* · Remote Control adı farklı: Başka ad$/ }),
+  ).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /kaydı bulunamadı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a peer of a Remote Control section without a type pairs by elimination too', async ($, on) => {
+  const peers = { sections: [{ kind: 'remote_control', total: 1, rows: [{ name: 'Başka ad', ref: 'r1', status: 'idle' }] }] }
+  bulkWorld(on, peers, undefined, outputWith([KANBAN()]), archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toEqual(['Kanban işi'])
+  expect(await ui.findAll({ type: 'Text', text: / · Remote Control adı farklı: Başka ad$/ })).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('two unpaired Remote Control peers are not paired by elimination', async ($, on) => {
+  bulkWorld(on, remotePeers('Başka ad', 'Üçüncü ad'), undefined, outputWith([KANBAN()]), archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
+  const ui = await openBulk($, on)
+
+  const titles = await titlesOf(ui)
+  expect(titles).toContain('Başka ad')
+  expect(titles).toContain('Üçüncü ad')
+  expect(await ui.findAll({ type: 'Text', text: /^tür Remote Control · ref r[12] · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toHaveLength(2)
+  expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('two Desktop sessions left are not paired by elimination', async ($, on) => {
+  const out = outputWith([KANBAN(), sessionOf('sm', 'Metrik işi', WRITTEN + 2000, WRITTEN)])
+  const desk = [remoteDeskRow('local_kb', 'Kanban işi'), remoteDeskRow('local_m', 'Metrik işi')]
+  bulkWorld(on, remotePeers('Başka ad'), undefined, out, archiveOf(desk))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toContain('Başka ad')
+  expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref r1 · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a Desktop session without Remote Control is not paired by elimination', async ($, on) => {
+  bulkWorld(on, remotePeers('Başka ad'), undefined, outputWith([KANBAN()]), archiveOf([deskRow('local_kb', 'Kanban işi', '/w/x')]))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toEqual(['Başka ad', 'Kanban işi'])
+  expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref r1 · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a peer paired by elimination sorts by its last activity', async ($, on) => {
+  const out = outputWith([KANBAN(), sessionOf('sy', 'Yeni iş', WRITTEN + 5000, WRITTEN)])
+  // The newer session has no Desktop row, so only Kanban işi is left for the peer.
+  bulkWorld(on, remotePeers('Başka ad'), undefined, out, archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toEqual(['Yeni iş', 'Kanban işi'])
   await ui.unmount()
 })
 

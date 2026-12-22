@@ -243,6 +243,9 @@ type Row = {
   desk: OturumDesktop | null
   // The Desktop session of a closed or offline row: picking it sends the request with send_message.
   wake: OturumDesktop | null
+  // The name ListAgents gave the row's Remote Control peer when no session has that name; the pair
+  // was made by elimination.
+  rcName?: string
 }
 
 // A transcript row of a Desktop session and the handoff a transfer block shows for it.
@@ -469,6 +472,30 @@ const buildRows = (
     const hit = take(peer.name)
     if (hit) offlinePairs.add(hit.session)
   }
+  // Remote Control can list a session under another name than its Desktop title, and ListAgents
+  // gives no session id (seen 2026-12-22). So the one Remote Control peer and the one Remote
+  // Control Desktop session that no name matches are a pair. More than one candidate on either
+  // side means no pair.
+  const rcNames = new Map<OturumSession, string>()
+  const peerNames = new Set([...(pe?.rows ?? []), ...(pe?.offline ?? [])].map(p => p.name))
+  const rcTitles = new Set(desktop.filter(e => e.rc === true).map(e => e.title))
+  // The kind is read like peerKindOf reads it: the type, else the section kind.
+  const isRemote = (p: OturumPeer): boolean => (p.type ?? p.section) === 'remote_control'
+  const peerLeft = peerOnly.filter(r => r.peer && isRemote(r.peer) && !rcTitles.has(r.peer.name))
+  const deskLeft = desktop.filter(e => {
+    const session = byDesk.get(e.id)?.session
+    return e.rc === true && !peerNames.has(e.title) && !(session && isSelf(session))
+  })
+  if (peerLeft.length === 1 && deskLeft.length === 1) {
+    const row = peerLeft[0]!
+    const hit = byDesk.get(deskLeft[0]!.id)
+    if (hit && !taken.has(hit.session) && !cleared.has(hit.session)) {
+      pairs.set(hit.session, row.peer!)
+      taken.add(hit.session)
+      peerOnly.splice(peerOnly.indexOf(row), 1)
+      rcNames.set(hit.session, row.peer!.name)
+    }
+  }
   const rows: Row[] = []
   let hidden = 0
   let archivedHidden = 0
@@ -515,6 +542,7 @@ const buildRows = (
       handoff,
       handoffFromClear: !!fromClear,
       peer,
+      ...(rcNames.has(x.session) ? { rcName: rcNames.get(x.session)! } : {}),
       title: titleOf(x.session),
       account: x.session.account,
       // The last real record: the file time can be later (a cost record at the end).
@@ -1270,6 +1298,7 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
           isArchived?: unknown
           lastActivityAt?: unknown
           startedBy?: unknown
+          remoteControlActive?: unknown
         }[]) {
           if (!row || typeof row.title !== 'string' || typeof row.cwd !== 'string' || !row.title || !row.cwd) continue
           const key = `${row.title}\n${row.cwd.split(WORKTREE_MARK)[0]}`
@@ -1282,6 +1311,7 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
               cwd: row.cwd,
               last,
               ...(typeof row.startedBy === 'string' && row.startedBy ? { startedBy: row.startedBy } : {}),
+              ...(row.remoteControlActive === true ? { rc: true } : {}),
             })
           }
         }
@@ -2042,8 +2072,8 @@ export const register: Register = on => {
       const kidPart = kids.length > 0 ? ` · ${kids.length} alt oturum` : ''
       const kidLine = childSendLine(bulk, kids, built.rows)
       const caption = s
-        ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}${kidPart}`
-        : `${peer ? `${peerKindOf(peer)} · ${peer.ref ? `ref ${peer.ref} · ` : ''}` : ''}son hareket bilinmiyor · ${durum}${kidPart}`
+        ? `${r.machine || 'makine bilinmiyor'} · ${r.account || NO_ACCOUNT_LABEL} · son hareket ${trTime(r.last ?? 0)} · ${durum}${kidPart}${r.rcName ? ` · Remote Control adı farklı: ${r.rcName}` : ''}`
+        : `${peer ? `${peerKindOf(peer)} · ${peer.ref ? `ref ${peer.ref} · ` : ''}` : ''}${peer ? 'kaydı bulunamadı, ad eşleşmedi' : 'son hareket bilinmiyor'} · ${durum}${kidPart}`
       return [
         // A blank line between cards, no separator line (easier on the eyes).
         ...(i > 0 ? [<Text>{' '}</Text>] : []),
