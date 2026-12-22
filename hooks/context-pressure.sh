@@ -802,13 +802,20 @@ EOF
 # True when a short prompt asks for this session's handoff: "devir not..." with a word for
 # write or update, or "handoff" near write, update or refresh. A prompt that only reads a
 # handoff ("...-handoff-<id>.md dosyasını oku ve devam et"), a pane text ("[oturum:...") and a
-# long pasted text do not match.
+# long pasted text do not match. A negated write word reports a note that was not written
+# ("bir oturum devir notu yazamadı"): the prompt is an ask only when it has more write words
+# than negated ones. The patterns use no bracket with a Turkish letter: in the C locale a
+# bracket matches one byte.
+HANDOFF_WRITE_RE='yaz|yenile|güncelle|hazırla|oluştur|kaydet|kayded'
+HANDOFF_NEG_RE='(yazıl|yaz|yenilen|yenile|güncellen|güncelle|hazırlan|hazırla|oluşturul|oluştur|kaydet|kayded)y?(a|e)?(ma|me|mı|mi)(dı|di|yor|mış|miş|z)'
 handoff_ask() { # prompt
-    local p="$1"
+    local p="$1" words negated
     [ -n "$p" ] && [ "${#p}" -le 400 ] || return 1
     [[ "$p" == "[oturum:"* ]] && return 1
     if grep -qiE 'devir[[:space:]]+not' <<<"$p"; then
-        grep -qiE 'yaz|yenile|güncelle|hazırla|oluştur|kaydet' <<<"$p" && return 0
+        words=$(grep -oiE "$HANDOFF_WRITE_RE" <<<"$p" | wc -l)
+        negated=$(grep -oiE "$HANDOFF_NEG_RE" <<<"$p" | wc -l)
+        [ "$((words))" -gt "$((negated))" ] && return 0
     fi
     grep -qiE '(write|update|refresh)[^.?!]{0,40}handoff|handoff[^.?!]{0,40}(write|update|refresh)' <<<"$p"
 }
