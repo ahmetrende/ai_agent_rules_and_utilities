@@ -38,6 +38,10 @@ export type OturumSession = {
   startCwd?: string | null
   // True when the user typed at least one prompt. Older output has none (counts as true).
   hasPrompt?: boolean
+  // The last prompts the user typed, oldest first, each on one line and cut (sessions.py
+  // PROMPT_KEEP and PROMPT_CHARS). The pane reads them only for the candidates of a Remote Control
+  // peer that no name matches. Older output has none.
+  lastPrompts?: string[]
   sizeBytes: number
   cwdExists: boolean
   // The transcript file on its machine. Older output has none.

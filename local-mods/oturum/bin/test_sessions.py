@@ -139,6 +139,59 @@ class ScanTests(Base):
         self.assertFalse(by_id["commands"]["hasPrompt"])
         self.assertTrue(by_id["blocks"]["hasPrompt"])
 
+    def test_last_prompts_are_the_last_three_typed_prompts_oldest_first(self):
+        human = {"kind": "human"}
+        self.session_file(
+            "s1",
+            {"cwd": "/a"},
+            say("birinci", "2026-11-28T10:00:00.000Z"),
+            say("ikinci", "2026-11-28T10:01:00.000Z"),
+            {"type": "user", "origin": human, "message": {"content": [{"type": "text", "text": "üçüncü"}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "content": "x"}]}},
+            {"type": "user", "origin": human, "message": {"content": "dördüncü"}},
+            # Not typed by the user: a command, meta text, a task note, a subagent prompt, a summary.
+            {"type": "user", "message": {"content": "<command-name>/oturum</command-name>"}},
+            {"type": "user", "isMeta": True, "message": {"content": "meta text"}},
+            {"type": "user", "origin": {"kind": "task-notification"}, "message": {"content": "task bitti"}},
+            {"type": "user", "isSidechain": True, "message": {"content": "agent görevi"}},
+            {"type": "user", "isCompactSummary": True, "message": {"content": "özet"}},
+        )
+        item = sessions.collect_local(FIXED_DATE_DAYS)["sessions"][0]
+        self.assertEqual(item["lastPrompts"], ["ikinci", "üçüncü", "dördüncü"])
+        self.assertTrue(item["hasPrompt"])
+
+    def test_last_prompts_skip_reminders_and_tagged_text(self):
+        reminder = "<system-reminder>\nhook notu\n</system-reminder>"
+        self.session_file(
+            "s1",
+            {"cwd": "/a"},
+            {"type": "user", "message": {"content": reminder + "\n\nasıl mesaj"}},
+            {"type": "user", "message": {"content": [{"type": "text", "text": reminder}, {"type": "text", "text": "ikinci blok"}]}},
+            # A reminder alone, a task note, pasted text and an interrupt mark are no prompt.
+            {"type": "user", "message": {"content": reminder}},
+            {"type": "user", "message": {"content": "<task-notification>bitti</task-notification>"}},
+            {"type": "user", "message": {"content": '<pasted_content id="1">gizli olabilir</pasted_content>'}},
+            {"type": "user", "message": {"content": reminder + "<task-notification>bitti</task-notification>"}},
+            {"type": "user", "message": {"content": "[Request interrupted by user]"}},
+        )
+        item = sessions.collect_local(3)["sessions"][0]
+        self.assertEqual(item["lastPrompts"], ["asıl mesaj", "ikinci blok"])
+
+    def test_last_prompts_are_one_line_and_cut(self):
+        long_text = "kart   akışı\n\tiçin " + "a" * 300
+        self.session_file("s1", {"cwd": "/a"}, {"type": "user", "message": {"content": long_text}})
+        prompt = sessions.collect_local(3)["sessions"][0]["lastPrompts"][0]
+        self.assertEqual(len(prompt), sessions.PROMPT_CHARS)
+        self.assertTrue(prompt.startswith("kart akışı için aaa"))
+        self.assertTrue(prompt.endswith("a…"))
+
+    def test_a_session_without_a_typed_prompt_has_no_last_prompts(self):
+        self.session_file("s1", {"cwd": "/a"}, {"type": "user", "message": {"content": "<command-name>/oturum</command-name>"}})
+        self.session_file("s2", {"cwd": "/b"})
+        by_id = {s["sessionId"]: s for s in sessions.collect_local(3)["sessions"]}
+        self.assertEqual(by_id["s1"]["lastPrompts"], [])
+        self.assertEqual(by_id["s2"]["lastPrompts"], [])
+
     def test_start_cwd_is_the_first_cwd_and_sets_the_folder(self):
         self.session_file("s1", {"cwd": "/p/proj"}, {"cwd": "/p/proj/.claude"})
         item = sessions.collect_local(3)["sessions"][0]

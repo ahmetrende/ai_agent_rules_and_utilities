@@ -206,6 +206,8 @@ const usageLine = (u: OturumUsage, nowS: number): string => {
 
 const titleOf = (s: OturumSession): string => s.title || String(s.sessionId ?? '').slice(0, 8)
 
+const lower = (text: string): string => text.toLocaleLowerCase('tr')
+
 // The folder to open a new session in. sessions.py sends it; older output has only cwd.
 const folderOf = (s: OturumSession): string =>
   s.folder || (s.cwd ? s.cwd.split(WORKTREE_MARK)[0]! : '')
@@ -246,7 +248,50 @@ type Row = {
   // The name ListAgents gave the row's Remote Control peer when no session has that name; the pair
   // was made by elimination.
   rcName?: string
+  // The Desktop sessions that may be the session of this row: set on a Remote Control peer row
+  // that no name matches and that elimination did not pair. The first one can be marked likely.
+  candidates?: Candidate[]
 }
+
+// A Desktop session with Remote Control on whose title is not in the ListAgents list: it may be
+// the session of a Remote Control peer that no name matches. machine and prompt are null when no
+// transcript of it is known; last is then the time of the Desktop list (epoch seconds).
+type Candidate = {
+  title: string
+  machine: string | null
+  last: number | null
+  // The last prompt the user typed there (sessions.py lastPrompts), or null.
+  prompt: string | null
+  // True for the one candidate whose title or last prompts share a word with the peer name.
+  likely: boolean
+}
+
+// The words of a text for the comparison of a peer name with a candidate. A word shorter than
+// WORD_MIN letters does not count: such words ("ve", "bu", "mi") are in most prompts. Turkish
+// lower case turns "I" into "ı", so "Index" in a title would not match "index" in a prompt: both
+// forms of the letter count as one.
+const WORD_MIN = 4
+const wordsOf = (text: string): string[] =>
+  lower(text)
+    .replaceAll('ı', 'i')
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(w => w.length >= WORD_MIN)
+
+// True when a word of one list starts a word of the other, or is the same. Turkish puts its
+// suffixes at the end, so "talebi" and "talebini" share a start.
+const sharesWord = (a: readonly string[], b: readonly string[]): boolean =>
+  a.some(x => b.some(y => x.startsWith(y) || y.startsWith(x)))
+
+// The last prompt in a candidate line is cut to this length: the line stays short, and a prompt
+// can hold a secret.
+const PROMPT_SHOWN = 80
+const cut = (text: string, limit: number): string =>
+  text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text
+
+const candidateLine = (c: Candidate): string =>
+  `${c.likely ? 'olası aday' : 'aday'}: ${c.title} · ${c.machine || 'makine bilinmiyor'} · son hareket ${
+    c.last === null ? 'bilinmiyor' : trTime(c.last)
+  }${c.prompt ? ` · son mesaj: ${cut(c.prompt, PROMPT_SHOWN)}` : ''}`
 
 // A transcript row of a Desktop session and the handoff a transfer block shows for it.
 type DeskSession = { machine: string; session: OturumSession; handoff: OturumHandoff | null }
@@ -496,6 +541,49 @@ const buildRows = (
       rcNames.set(hit.session, row.peer!.name)
     }
   }
+  // A peer row that is still left gets the Desktop sessions left as candidates: more than one
+  // candidate on either side, or one whose transcript is not known. Nothing is paired here: the
+  // user reads the lines and decides (user, 2026-12-22). ListAgents gives no last message of a
+  // peer, so its name is compared with the title and the last prompts of each candidate. The one
+  // candidate that shares a word with the name comes first and is marked; the others go by their
+  // last activity, newest first.
+  const stillLeft = peerLeft.filter(r => peerOnly.includes(r))
+  if (stillLeft.length > 0) {
+    const pool = deskLeft
+      .flatMap(e => {
+        const hit = byDesk.get(e.id)
+        // A transcript that another peer took by its registry name is not left.
+        if (hit && taken.has(hit.session)) return []
+        // Output of an older or another script: anything but a list of texts counts as none.
+        const raw: unknown = hit?.session.lastPrompts
+        const prompts = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === 'string') : []
+        return [
+          {
+            title: e.title,
+            machine: hit?.machine ?? null,
+            last: hit ? (hit.session.lastRecord ?? hit.session.lastActivity ?? null) : e.last,
+            prompt: prompts[prompts.length - 1] ?? null,
+            words: wordsOf([e.title, ...prompts].join(' ')),
+          },
+        ]
+      })
+      .sort((a, b) => (b.last ?? 0) - (a.last ?? 0))
+    for (const row of stillLeft) {
+      const name = wordsOf(row.peer!.name)
+      const sharing = pool.filter(c => sharesWord(name, c.words))
+      const likely = sharing.length === 1 ? sharing[0]! : null
+      const ordered = likely ? [likely, ...pool.filter(c => c !== likely)] : pool
+      if (ordered.length > 0) {
+        row.candidates = ordered.map(c => ({
+          title: c.title,
+          machine: c.machine,
+          last: c.last,
+          prompt: c.prompt,
+          likely: c === likely,
+        }))
+      }
+    }
+  }
   const rows: Row[] = []
   let hidden = 0
   let archivedHidden = 0
@@ -570,8 +658,6 @@ const buildRows = (
   }
   return { rows: [...rows, ...peerOnly], hidden, archivedHidden, clearedHidden, emptyHidden, byDesk }
 }
-
-const lower = (text: string): string => text.toLocaleLowerCase('tr')
 
 const matches = (r: Row, q: string): boolean => {
   const needle = lower(q.trim())
@@ -2093,6 +2179,8 @@ export const register: Register = on => {
           {`${isOn ? '☑' : '☐'} ${head}`}
         </Button>,
         <Text dimColor size="caption">{caption}</Text>,
+        // The Desktop sessions this peer row may be, when no name and no elimination paired it.
+        ...(r.candidates ?? []).map(c => <Text dimColor size="caption">{candidateLine(c)}</Text>),
         ...(s && folderOf(s) ? [<Text>{`Klasör: ${folderOf(s)}`}</Text>] : []),
         ...(ho
           ? [<Text dimColor size="caption">{`devir notu ${trTime(ho.writtenAt)}${r.handoffFromClear ? ' (/clear öncesi)' : ''}`}</Text>]

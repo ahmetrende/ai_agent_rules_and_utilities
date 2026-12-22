@@ -17,6 +17,7 @@ Exit code is 0 even when one machine fails. The failure is in the output.
 
 import argparse
 import calendar
+import collections
 import concurrent.futures
 import datetime
 import glob
@@ -123,21 +124,27 @@ def decode(raw):
 
 def scan_transcript(path):
     """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt,
-    start cwd, last record). The first five are the newest value or None. Last record is the
+    start cwd, last record, last prompts). The first five are the newest value or None. Last record is the
     epoch of the last record time: a session end or /clear appends a cost record without a time,
     so the file time can be minutes or days later than the last real activity. Start cwd is the first cwd: the
     folder the session was opened in. A session can move to a subfolder (for example .claude),
     and the handoff is still in the start folder. First activity is the epoch of the first
     record time or None. After /clear the Desktop app goes on in a new transcript: the panel
     pairs the old one with the new one by this time. Has prompt is True when the user typed at
-    least one prompt: a session without one has nothing to write a handoff about."""
+    least one prompt: a session without one has nothing to write a handoff about. Last prompts
+    is the list of the last PROMPT_KEEP prompts the user typed, oldest first, each cut."""
     custom = ai = cwd = branch = org = first = start = last = None
     prompt = False
+    typed = collections.deque(maxlen=PROMPT_KEEP)
     try:
         with open(path, "rb") as handle:
             for line in handle:
-                if not prompt and b'"user"' in line and b'"tool_result"' not in line:
-                    prompt = is_prompt(line.decode("utf-8", "replace"))
+                if b'"user"' in line and b'"tool_result"' not in line:
+                    record = user_record(line.decode("utf-8", "replace"))
+                    prompt = prompt or is_prompt(record)
+                    text = typed_text(record)
+                    if text:
+                        typed.append(text)
                 if b'"timestamp"' in line:
                     match = TIMESTAMP.search(line)
                     if match:
@@ -170,8 +177,8 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None, None, False, None, None
-    return custom, ai, cwd, branch, org, first, prompt, start, last
+        return None, None, None, None, None, None, False, None, None, []
+    return custom, ai, cwd, branch, org, first, prompt, start, last, list(typed)
 
 
 def is_bot(path):
@@ -195,21 +202,75 @@ def is_bot(path):
 COMMAND_PREFIXES = ("<command-name>", "<command-message>", "<local-command-")
 
 
-def is_prompt(line):
-    """True when a transcript line is a prompt the user typed (not a command, a tool result or meta)."""
+def user_record(line):
+    """The user record of a transcript line, or None (not JSON, another type, meta)."""
     try:
         record = json.loads(line)
     except ValueError:
-        return False
+        return None
     if not isinstance(record, dict) or record.get("type") != "user" or record.get("isMeta"):
-        return False
+        return None
+    return record
+
+
+def text_blocks(record):
+    """The text blocks of a user record: the content itself, or the text parts of its list."""
     content = (record.get("message") or {}).get("content")
     if isinstance(content, list):
-        texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"]
-        content = texts[0] if texts else None
-    if not isinstance(content, str) or not content.strip():
+        content = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+    else:
+        content = [content]
+    return [text for text in content if isinstance(text, str)]
+
+
+def is_prompt(record):
+    """True when a user record (user_record) is a prompt the user typed (not a command, a tool
+    result or meta)."""
+    if record is None:
         return False
-    return not content.lstrip().startswith(COMMAND_PREFIXES)
+    texts = text_blocks(record)
+    if not texts or not texts[0].strip():
+        return False
+    return not texts[0].lstrip().startswith(COMMAND_PREFIXES)
+
+
+# How many of the last prompts a session row carries, and the length each is cut to. The pane
+# compares them with the name of a Remote Control peer that no session title matches, and shows
+# the last one in a candidate line. A prompt can hold a secret: it is cut, it is not in the
+# Markdown of the slash command, and the pane shows it nowhere else.
+PROMPT_KEEP = 3
+PROMPT_CHARS = 200
+REMINDER = re.compile(r"\A\s*<system-reminder>.*?</system-reminder>", re.S)
+
+
+def clip(text, limit):
+    """text on one line, at most limit characters. A cut text ends with an ellipsis."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def typed_text(record):
+    """What the user typed in a user record (user_record), cut, or None. A subagent prompt, a
+    summary after a compaction and a record of another origin (a task note) are not typed. The
+    first text block that is left after the reminders at its start counts. A block that starts
+    with a tag (a command, a task note, pasted content) or an interrupt mark does not count.
+    On 2026-12-22, 150 transcripts had 1,452 user records: 808 plain, 326 with a reminder first,
+    193 task notes, 68 commands, 19 pasted."""
+    if record is None or record.get("isSidechain") or record.get("isCompactSummary"):
+        return None
+    origin = record.get("origin")
+    if isinstance(origin, dict) and origin.get("kind") != "human":
+        return None
+    for text in text_blocks(record):
+        while True:
+            rest = REMINDER.sub("", text, count=1)
+            if rest == text:
+                break
+            text = rest
+        text = text.strip()
+        if text and not text.startswith(("<", "[Request interrupted")):
+            return clip(text, PROMPT_CHARS)
+    return None
 
 
 # ---------------------------------------------------------------- handoffs
@@ -482,7 +543,7 @@ def collect_local(days):
                 bots += 1
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org, first, prompt, start, last = scan_transcript(path)
+            custom, ai, cwd, branch, org, first, prompt, start, last, typed = scan_transcript(path)
             # The window counts the last real activity, not a later cost record.
             if last is not None and last < cutoff:
                 continue
@@ -507,6 +568,8 @@ def collect_local(days):
                     "firstActivity": first,
                     "lastRecord": last,
                     "hasPrompt": prompt,
+                    # The last prompts the user typed, oldest first, each cut (typed_text).
+                    "lastPrompts": typed,
                     "sizeBytes": info.st_size,
                     # The transcript file on this machine: a transfer text names it when the
                     # session has no handoff.

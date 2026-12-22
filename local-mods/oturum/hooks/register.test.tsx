@@ -1423,6 +1423,16 @@ const remotePeers = (...names: string[]) => ({
 const KANBAN = () => sessionOf('sk', 'Kanban işi', WRITTEN + 1100, WRITTEN)
 const remoteDeskRow = (id: string, title: string) => deskRow(id, title, '/w/x', { remoteControlActive: true })
 const titlesOf = async (ui: Parameters<typeof headings>[0]) => (await headings(ui)).map(t => t?.split(' · ')[0])
+// The candidate lines under the peer rows that no session matches, in the order drawn.
+const candidateLines = async (ui: { findAll: (q: { type: 'Text'; text: RegExp }) => Promise<{ text?: string }[]> }) =>
+  (await ui.findAll({ type: 'Text', text: /^(olası )?aday: / })).map(t => t.text)
+// A session with the last prompts the user typed (sessions.py lastPrompts, oldest first).
+const promptSession = (id: string, title: string, last: number, prompts: string[]) => ({
+  ...sessionOf(id, title, last, WRITTEN),
+  lastPrompts: prompts,
+})
+const METRIK = (prompts: string[] = []) => promptSession('sm', 'Metrik işi', WRITTEN + 2000, prompts)
+const TWO_DESK = () => archiveOf([remoteDeskRow('local_kb', 'Kanban işi'), remoteDeskRow('local_m', 'Metrik işi')])
 
 test('a Remote Control peer with another name pairs with the one Desktop session left', async ($, on) => {
   bulkWorld(on, remotePeers('Başka ad'), undefined, outputWith([KANBAN()]), archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
@@ -1433,6 +1443,8 @@ test('a Remote Control peer with another name pairs with the one Desktop session
     await ui.find({ type: 'Text', text: /^mac · .*son hareket 2026-11-23 10:48 · .*boşta.* · Remote Control adı farklı: Başka ad$/ }),
   ).toBeDefined()
   expect(await ui.findAll({ type: 'Text', text: /kaydı bulunamadı/ })).toHaveLength(0)
+  // A pair has no candidate lines.
+  expect(await candidateLines(ui)).toEqual([])
   await ui.unmount()
 })
 
@@ -1455,18 +1467,166 @@ test('two unpaired Remote Control peers are not paired by elimination', async ($
   expect(titles).toContain('Üçüncü ad')
   expect(await ui.findAll({ type: 'Text', text: /^tür Remote Control · ref r[12] · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toHaveLength(2)
   expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  // Each of the two rows lists the one Desktop session left.
+  const line = 'aday: Kanban işi · mac · son hareket 2026-11-23 10:48'
+  expect(await candidateLines(ui)).toEqual([line, line])
   await ui.unmount()
 })
 
 test('two Desktop sessions left are not paired by elimination', async ($, on) => {
   const out = outputWith([KANBAN(), sessionOf('sm', 'Metrik işi', WRITTEN + 2000, WRITTEN)])
-  const desk = [remoteDeskRow('local_kb', 'Kanban işi'), remoteDeskRow('local_m', 'Metrik işi')]
-  bulkWorld(on, remotePeers('Başka ad'), undefined, out, archiveOf(desk))
+  bulkWorld(on, remotePeers('Başka ad'), undefined, out, TWO_DESK())
   const ui = await openBulk($, on)
 
   expect(await titlesOf(ui)).toContain('Başka ad')
   expect(await ui.find({ type: 'Text', text: /^tür Remote Control · ref r1 · kaydı bulunamadı, ad eşleşmedi · boşta$/ })).toBeDefined()
   expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('the Desktop sessions left are listed as candidates under the peer row, newest first', async ($, on) => {
+  const out = outputWith([
+    promptSession('sk', 'Kanban işi', WRITTEN + 1100, ['kanban kartını taşı', 'görseli upload ettin mi?']),
+    METRIK(['cpu alarmı ekle']),
+  ])
+  bulkWorld(on, remotePeers('Başka ad'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  // No name shares a word with a candidate: the order is the last activity, and none is marked.
+  expect(await candidateLines(ui)).toEqual([
+    'aday: Metrik işi · mac · son hareket 2026-11-23 11:03 · son mesaj: cpu alarmı ekle',
+    'aday: Kanban işi · mac · son hareket 2026-11-23 10:48 · son mesaj: görseli upload ettin mi?',
+  ])
+  // The lines are under the caption of the peer row, before the next row.
+  const texts = (await ui.findAll({ type: 'Text', text: /./ })).map(t => t.text)
+  const at = texts.indexOf('tür Remote Control · ref r1 · kaydı bulunamadı, ad eşleşmedi · boşta')
+  expect(texts.slice(at + 1, at + 3)).toEqual(await candidateLines(ui))
+  await ui.unmount()
+})
+
+test('the one candidate whose last prompts share a word with the peer name is first and marked', async ($, on) => {
+  const out = outputWith([
+    // The older session: the word is in a prompt before the last one, with a suffix.
+    promptSession('sk', 'Kanban işi', WRITTEN + 1100, ["codex için premium seat'e geç", 'görseli upload ettin mi?']),
+    METRIK(['cpu alarmı ekle']),
+  ])
+  bulkWorld(on, remotePeers('Codex Premium Seat talebi'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect(await candidateLines(ui)).toEqual([
+    'olası aday: Kanban işi · mac · son hareket 2026-11-23 10:48 · son mesaj: görseli upload ettin mi?',
+    'aday: Metrik işi · mac · son hareket 2026-11-23 11:03 · son mesaj: cpu alarmı ekle',
+  ])
+  // A mark is no pair: the row keeps its own name and no session takes the peer.
+  expect(await titlesOf(ui)).toContain('Codex Premium Seat talebi')
+  expect(await ui.findAll({ type: 'Text', text: /Remote Control adı farklı/ })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a candidate whose title shares a word with the peer name is marked', async ($, on) => {
+  bulkWorld(on, remotePeers('Metriklerin alarmı'), undefined, outputWith([KANBAN(), METRIK()]), TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect(await candidateLines(ui)).toEqual([
+    'olası aday: Metrik işi · mac · son hareket 2026-11-23 11:03',
+    'aday: Kanban işi · mac · son hareket 2026-11-23 10:48',
+  ])
+  await ui.unmount()
+})
+
+test('two candidates that share a word with the peer name are not marked', async ($, on) => {
+  const out = outputWith([
+    promptSession('sk', 'Kanban işi', WRITTEN + 1100, ['premium hesabı aç']),
+    METRIK(['premium limitini ölç']),
+  ])
+  bulkWorld(on, remotePeers('Premium seat talebi'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect((await candidateLines(ui)).map(t => t?.split(' · ')[0])).toEqual(['aday: Metrik işi', 'aday: Kanban işi'])
+  await ui.unmount()
+})
+
+test('a word shorter than four letters does not mark a candidate', async ($, on) => {
+  const out = outputWith([promptSession('sk', 'Kanban işi', WRITTEN + 1100, ['mcp bitti mi']), METRIK(['cpu alarmı ekle'])])
+  bulkWorld(on, remotePeers('MCP ayarı'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect(await ui.findAll({ type: 'Text', text: /^olası aday: / })).toHaveLength(0)
+  expect(await candidateLines(ui)).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('a capital I in the peer name matches a small i in a prompt', async ($, on) => {
+  // Turkish lower case turns "I" into "ı": "Index" and "index" would not match without a fold.
+  const out = outputWith([promptSession('sk', 'Kanban işi', WRITTEN + 1100, ['index rebuild et']), METRIK(['cpu alarmı ekle'])])
+  bulkWorld(on, remotePeers('Index bakımı'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect((await candidateLines(ui)).map(t => t?.split(' · ')[0])).toEqual(['olası aday: Kanban işi', 'aday: Metrik işi'])
+  await ui.unmount()
+})
+
+test('each peer row marks its own candidate', async ($, on) => {
+  const out = outputWith([promptSession('sk', 'Kanban işi', WRITTEN + 1100, ['codex hesabını aç']), METRIK(['cpu alarmı ekle'])])
+  bulkWorld(on, remotePeers('Codex talebi', 'Alarm eşiği'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect((await candidateLines(ui)).map(t => t?.split(' · ')[0])).toEqual([
+    // The peer rows have no last activity, so they keep the ListAgents order.
+    'olası aday: Kanban işi',
+    'aday: Metrik işi',
+    'olası aday: Metrik işi',
+    'aday: Kanban işi',
+  ])
+  await ui.unmount()
+})
+
+test('a long last prompt is cut in the candidate line', async ($, on) => {
+  const long = `${'kart '.repeat(30)}son`
+  bulkWorld(on, remotePeers('Başka ad'), undefined, outputWith([promptSession('sk', 'Kanban işi', WRITTEN + 1100, [long]), METRIK()]), TWO_DESK())
+  const ui = await openBulk($, on)
+
+  const line = (await candidateLines(ui)).find(t => t?.startsWith('aday: Kanban işi'))
+  const prompt = line?.split(' · son mesaj: ')[1] ?? ''
+  expect(prompt).toHaveLength(80)
+  expect(prompt.startsWith('kart kart kart')).toBe(true)
+  expect(prompt.endsWith('…')).toBe(true)
+  await ui.unmount()
+})
+
+test('last prompts that are not a list of texts count as none', async ($, on) => {
+  const out = outputWith([
+    { ...KANBAN(), lastPrompts: 'premium seat' },
+    { ...sessionOf('sm', 'Metrik işi', WRITTEN + 2000, WRITTEN), lastPrompts: [7, null, 'cpu alarmı ekle'] },
+  ])
+  bulkWorld(on, remotePeers('Premium seat talebi'), undefined, out, TWO_DESK())
+  const ui = await openBulk($, on)
+
+  expect(await candidateLines(ui)).toEqual([
+    'aday: Metrik işi · mac · son hareket 2026-11-23 11:03 · son mesaj: cpu alarmı ekle',
+    'aday: Kanban işi · mac · son hareket 2026-11-23 10:48',
+  ])
+  await ui.unmount()
+})
+
+test('a candidate without a transcript shows the Desktop time and no machine', async ($, on) => {
+  // The one Desktop session left has no transcript in the window: nothing to pair the peer with.
+  bulkWorld(on, remotePeers('Başka ad'), undefined, outputWith([METRIK()]), archiveOf([remoteDeskRow('local_kb', 'Kanban işi')]))
+  const ui = await openBulk($, on)
+
+  expect(await titlesOf(ui)).toContain('Başka ad')
+  expect(await candidateLines(ui)).toEqual(['aday: Kanban işi · makine bilinmiyor · son hareket 2026-11-23 11:00'])
+  await ui.unmount()
+})
+
+test('a Desktop session whose transcript another peer took is no candidate', async ($, on) => {
+  // The registry name of the process pairs Kanban işi with the peer "Kayıt adı".
+  const live = { ...KANBAN(), live: { name: 'Kayıt adı', host: 'local_kb', updatedAt: WRITTEN + 1100 } }
+  bulkWorld(on, remotePeers('Kayıt adı', 'Başka ad', 'Üçüncü ad'), undefined, outputWith([live, METRIK()]), TWO_DESK())
+  const ui = await openBulk($, on)
+
+  const line = 'aday: Metrik işi · mac · son hareket 2026-11-23 11:03'
+  expect(await candidateLines(ui)).toEqual([line, line])
   await ui.unmount()
 })
 
