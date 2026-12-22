@@ -1646,6 +1646,11 @@ M=$(msg_of); WD="$P/.claude/worktrees/wt1/.claude"; HF="$P/.claude/${PNAME}-hand
 t_has "worktree request: says so" "$M" "This session runs in a worktree"
 t_has "worktree request: what to do when auto mode denies the write" "$M" "If auto mode denies a Write of a note, do not write the note another way"
 t_has "worktree request: the denied write is made again once" "$M" "make the same Write call once"
+# 2026-12-22: the app asks about a denied call only when auto mode gives a reason for it
+# (Claude Code 2.1.353). The session asks the user itself, and the answer names the action.
+t_has "worktree request: a denied write is asked in the reply" "$M" "Ask the user in this reply"
+t_has "worktree request: the answer names the action" "$M" "Devir notlarını yaz"
+t_no "worktree request: no promise that the app asks" "$M" "The app can then ask the user for permission"
 t_has "worktree request: handoff draft path" "$M" "Write the handoff to ${WD}/${PNAME}-handoff-${SID}.md"
 t_has "worktree request: detail draft path" "$M" "the detail note to ${WD}/${PNAME}-handoff-${SID}.detay.md"
 t_has "worktree request: the real paths" "$M" "A hook copies them to ${HF} and ${DT}"

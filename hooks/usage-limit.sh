@@ -579,7 +579,13 @@ draft_text() {
     d=$(draft_path)
     [ -n "$d" ] || return 0
     dd=$(draft_of "$(detail_path "$handoff")")
-    printf '%s' " This session runs in a worktree: the app refuses Write and Edit of that path. Write the whole handoff to ${d} instead. A hook copies it to ${handoff} and removes the draft. The detail note works the same way: write it to ${dd}; a hook copies it to $(detail_path "$handoff") and removes the draft. If auto mode denies a Write of a note, do not write the note another way: no Bash, no other path, no smaller pieces. Say in one line which note is not written, leave out the CLEAR or COMPACT line and end the reply. The app can then ask the user for permission. When the user allows it, make the same Write call once."
+    printf '%s' " This session runs in a worktree: the app refuses Write and Edit of that path. Write the whole handoff to ${d} instead. A hook copies it to ${handoff} and removes the draft. The detail note works the same way: write it to ${dd}; a hook copies it to $(detail_path "$handoff") and removes the draft. $(denied_write_text)"
+}
+
+# What the model does when auto mode denies the Write of a note. Same text in
+# context-pressure.sh, where the comment gives the reason.
+denied_write_text() {
+    printf '%s' "If auto mode denies a Write of a note, do not write the note another way. Do not use Bash, another path or smaller pieces. Leave out the CLEAR or COMPACT line. The app does not always ask the user about a denied call. Ask the user in this reply: say that auto mode denied the write of the note, and give the path of the note. Tell the user to answer with these words: Devir notlarını yaz. If this session has a next-step box, ask the same question there with one button: Devir notlarını yaz. When the user sends these words or allows the call, make the same Write call once."
 }
 
 # A session without any assistant record started after the stage was reached.

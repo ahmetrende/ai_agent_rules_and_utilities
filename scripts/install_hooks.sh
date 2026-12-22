@@ -76,10 +76,10 @@ MIN_CLAUDE_VERSION="2.1.308"
 MIN_ONFAILURE_VERSION="2.1.295"
 
 # Expected number of passed tests in each run.
-EXPECT_A=798           # tests/run-tests.sh, normal PATH
-EXPECT_A_FALLBACK=735  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
-EXPECT_B=449           # tests/run-ul-tests.sh, normal PATH
-EXPECT_B_FALLBACK=440  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
+EXPECT_A=801           # tests/run-tests.sh, normal PATH
+EXPECT_A_FALLBACK=738  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
+EXPECT_B=452           # tests/run-ul-tests.sh, normal PATH
+EXPECT_B_FALLBACK=443  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=420          # tests/run-sg-tests.py, each python3
 EXPECT_RW=61           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=34          # claude plugin test, usage

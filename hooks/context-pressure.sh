@@ -610,12 +610,20 @@ draft_dir() {
     printf '%s' "$proj/.claude/worktrees/${rest%%/*}/.claude"
 }
 
+# What the model does when auto mode denies the Write of a note. Same text in usage-limit.sh.
+# The app asks the user about a denied call only when auto mode gives a reason for the denial
+# (Claude Code 2.1.353), and most denials of a note give none. A user message that names
+# the action clears the block, so the session asks for one.
+denied_write_text() {
+    printf '%s' "If auto mode denies a Write of a note, do not write the note another way. Do not use Bash, another path or smaller pieces. Leave out the CLEAR or COMPACT line. The app does not always ask the user about a denied call. Ask the user in this reply: say that auto mode denied the write of the note, and give the path of the note. Tell the user to answer with these words: Devir notlarını yaz. If this session has a next-step box, ask the same question there with one button: Devir notlarını yaz. When the user sends these words or allows the call, make the same Write call once."
+}
+
 # The paragraph about the drafts for the texts to the model, or nothing outside a worktree.
 draft_text() { # handoff path, detail path
     local dd
     dd=$(draft_dir)
     [ -n "$dd" ] || return 0
-    printf '%s' "This session runs in a worktree: the app refuses Write and Edit in ${proj}/.claude/. Write the handoff to ${dd}/${1##*/} and the detail note to ${dd}/${2##*/} instead. A hook copies them to ${1} and ${2} and removes the drafts. To change them later, Read the file in ${proj}/.claude/ and Write the whole text to the draft path again. Do not copy them with Bash. If auto mode denies a Write of a note, do not write the note another way: no Bash, no other path, no smaller pieces. Say in one line which note is not written, leave out the CLEAR or COMPACT line and end the reply. The app can then ask the user for permission. When the user allows it, make the same Write call once."
+    printf '%s' "This session runs in a worktree: the app refuses Write and Edit in ${proj}/.claude/. Write the handoff to ${dd}/${1##*/} and the detail note to ${dd}/${2##*/} instead. A hook copies them to ${1} and ${2} and removes the drafts. To change them later, Read the file in ${proj}/.claude/ and Write the whole text to the draft path again. Do not copy them with Bash. $(denied_write_text)"
 }
 
 # Copy the drafts of this session to <proj>/.claude/ (cat, then remove the draft). A draft
