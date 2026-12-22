@@ -45,7 +45,7 @@
 # request and no denials while the mod keeps it fresh. Without the mod nothing changes.
 #
 # Three files per handoff (2026-11-23): the handoff H, a detail note D next to it
-# (<H without .md>.detay.md, written by the model, no size limit, eight required headings)
+# (<H without .md>.detay.md, written by the model, size target 12000 characters, eight required headings)
 # and a transcript dump X ($CFG/handoff-dumps/<H name>.transcript.md) that a hook writes
 # with handoff-dump.py. The next session, possibly on another account or in Codex (which
 # loads no memory), must go on without loss. The model writes D first, then H. A stop
@@ -219,7 +219,7 @@ extras_line() { # handoff path
 
 # The instructions for the detail note. Same text in context-pressure.sh.
 detail_rules_text() { # detail path, dump path, session name
-    printf '%s' "Detail note: write ${1} before the handoff. Its first line is '# ${3} — detay notu'. Then these sections, in this order, each as a line exactly like this: $(detail_headings_text). Write 'Yok.' under a section with nothing to report: never leave a heading out. The note holds everything that a fresh session on another account, or in Codex (which loads no memory), needs to go on without loss: every decision with its reason; the user's requests and corrections quoted in their own words; every open task and its exact state; background jobs and how to check them; what was tried and ruled out, and why; lessons learned; the full text of every memory file this session wrote or changed, and why; the environment (branches, commits, uncommitted files, machines, versions). It has no size limit. Write it in the user's language. Never put passwords, tokens or other secrets in it. Leave nothing out with an excuse. The full transcript dump ${2} is written by a hook: do not write it yourself."
+    printf '%s' "Detail note: write ${1} before the handoff. Its first line is '# ${3} — detay notu'. Then these sections, in this order, each as a line exactly like this: $(detail_headings_text). Write 'Yok.' under a section with nothing to report: never leave a heading out. The note holds everything that a fresh session on another account, or in Codex (which loads no memory), needs to go on without loss: every decision with its reason; the user's requests and corrections quoted in their own words; every open task and its exact state; background jobs and how to check them; what was tried and ruled out, and why; lessons learned; for every memory file this session wrote or changed: its path, why, and the new or changed lines (the full text when the file is new); the environment (branches, commits, uncommitted files, machines, versions). Aim for under 12000 characters: auto mode refuses a longer write of this note more often. Past that size, shorten what is done or ruled out. Never shorten an open task or a user request. Write it in the user's language. Never put passwords, tokens or other secrets in it. Leave nothing out with an excuse. The full transcript dump ${2} is written by a hook: do not write it yourself."
 }
 
 # Run handoff-dump.py. Any failure is logged.
@@ -579,7 +579,7 @@ draft_text() {
     d=$(draft_path)
     [ -n "$d" ] || return 0
     dd=$(draft_of "$(detail_path "$handoff")")
-    printf '%s' " This session runs in a worktree: the app refuses Write and Edit of that path. Write the whole handoff to ${d} instead. A hook copies it to ${handoff} and removes the draft. The detail note works the same way: write it to ${dd}; a hook copies it to $(detail_path "$handoff") and removes the draft."
+    printf '%s' " This session runs in a worktree: the app refuses Write and Edit of that path. Write the whole handoff to ${d} instead. A hook copies it to ${handoff} and removes the draft. The detail note works the same way: write it to ${dd}; a hook copies it to $(detail_path "$handoff") and removes the draft. If auto mode denies a Write of a note, do not write the note another way: no Bash, no other path, no smaller pieces. Say in one line which note is not written, leave out the CLEAR or COMPACT line and end the reply. The app can then ask the user for permission. When the user allows it, make the same Write call once."
 }
 
 # A session without any assistant record started after the stage was reached.
@@ -809,9 +809,10 @@ stamp_handoff() {
 # Once a day, the state of a session whose handoff was written more than
 # HANDOFF_COPY_TTL_DAYS days ago is removed with its prompt file, and prompt files of
 # that age without a state are removed too. The handoff file itself stays: it is the
-# user's file in the project. The index is built again afterwards.
+# user's file in the project. A session state without a handoff is removed after
+# SESSION_STATE_TTL_DAYS days (default 30) without a write. The index is built again afterwards.
 prune_copies() {
-    local ttl stamp t d w h f pf
+    local ttl stamp t d w h f pf sttl n
     ttl=$(( $(conf_num HANDOFF_COPY_TTL_DAYS 7 1 365) * 86400 ))
     stamp="$UL_STATE/prune.stamp"
     t=$(file_mtime "$stamp" 2>/dev/null)
@@ -840,6 +841,21 @@ prune_copies() {
         [[ $t =~ ^[0-9]+$ ]] || continue
         [ "$(( now - t ))" -gt "$ttl" ] && rm -f "$f" 2>/dev/null
     done
+    # A session state without a handoff goes when nothing wrote to it for SESSION_STATE_TTL_DAYS
+    # days. Every state write renames a file in the folder, so the folder's mtime is the last write.
+    sttl=$(( $(conf_num SESSION_STATE_TTL_DAYS 30 1 3650) * 86400 ))
+    n=0
+    while read -r t d; do
+        [[ $t =~ ^[0-9]+$ ]] && [ -d "$d" ] || continue
+        [ "$(( now - t ))" -gt "$sttl" ] || continue
+        [ -e "$d/written" ] && continue
+        [ "${d##*/}" = "$sid" ] && continue
+        for f in "$d"/* "$d"/.[!.]*; do
+            [ -f "$f" ] && rm -f "$f" 2>/dev/null
+        done
+        rmdir "$d" 2>/dev/null && n=$((n + 1))
+    done < <(stat -c '%Y %n' "$UL_STATE"/*/sessions/* 2>/dev/null || stat -f '%m %N' "$UL_STATE"/*/sessions/* 2>/dev/null)
+    [ "$n" -gt 0 ] && log "idle session states removed: $n"
     rebuild_index || log "could not rebuild the limit index"
     return 0
 }
@@ -1103,7 +1119,8 @@ main() {
     eval_stage
 
     # Limit over (window reset or a lower reading): forget this session's limit event.
-    if [ "$stage" -eq 0 ] && { [ -n "$(sget stop1_five)$(sget stop1_week)$(sget stopask_five)$(sget stopask_week)" ] || [ -n "$(sget handoff)" ]; }; then
+    # usage_ts is 0 when no reading could be loaded. That is not a reset: the state stays.
+    if [ "$stage" -eq 0 ] && [ "$usage_ts" -gt 0 ] && { [ -n "$(sget stop1_five)$(sget stop1_week)$(sget stopask_five)$(sget stopask_week)" ] || [ -n "$(sget handoff)" ]; }; then
         sdel stop1_five; sdel stop2_five; sdel stop1_week; sdel stop2_week
         sdel stopask_five; sdel stopask_week
         sdel written; sdel handoff; sdel title; sdel hold

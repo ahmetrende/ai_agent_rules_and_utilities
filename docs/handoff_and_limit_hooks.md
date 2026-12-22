@@ -99,7 +99,7 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
 | Dosya | Yol | Kim yazar |
 |---|---|---|
 | Devir notu | `<proje>/.claude/<oturum-adı>-handoff-<session_id>.md` | Model. En çok 6000 karakter. READ FIRST ile başlar. |
-| Detay notu | Devir notuyla aynı yer, sonu `.detay.md` | Model. Boyut sınırı yok. |
+| Detay notu | Devir notuyla aynı yer, sonu `.detay.md` | Model. Hedef 12.000 karakterin altıdır. Auto mod uzun not yazımını daha sık reddeder. |
 | Tam döküm | `~/.claude/handoff-dumps/<devir notu adı>.transcript.md` | Hook (`handoff-dump.py`). Model yazmaz. |
 
 - Model önce detay notunu, sonra devir notunu yazar.
@@ -112,6 +112,8 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
   - Konuşma: kullanıcı mesajları ve asistan metinleri aynen yazılır. Araç girdileri, araç sonuçları, düşünce blokları, sistem ve agent bildirimleri, compact özetleri ve hook mesajları 4000 karakterde kesilir (`--max-field` varsayılanı). Subagent kayıtları (`isSidechain`) yazılmaz. Tam metin transcript dosyasındadır.
 - Dökümdeki metinler maskelenmez. Hook secret'ları aramaz ve silmez. Kullanıcı mesajı, asistan metni, kesilen alanın ilk 4000 karakteri, memory dosyaları ve git çıktısı içinde bir secret varsa dökümde de görünür.
 - Döküm `$CLAUDE_CONFIG_DIR/handoff-dumps/` altına yazılır (`CLAUDE_CONFIG_DIR` yoksa `~/.claude/handoff-dumps/`). Dosya adı `<devir notu adı>.transcript.md` olur. Dosya 600 izinlidir. Klasörü script yoksa 700 izinle oluşturur. Klasör zaten varsa izni değiştirilmez. `python3` yoksa döküm atlanır, hook çalışmaya devam eder.
+- Döküm maskelenmez. `context-pressure.sh` 30 günden eski dökümleri günde bir kez siler. Süreyi `HANDOFF_DUMP_TTL_DAYS` ortam değişkeni belirler (gün, varsayılan 30). Aynı çalıştırma `~/.claude/hooks/state/` altındaki oturum dosyalarını da siler: adı oturum kimliğiyle başlayan ve aynı süreden eski dosyalar. Silinen döküm geri gelmez.
+- Worktree oturumunda auto mod bir not yazımını reddedebilir. Hook metni bu durumda modele şunu söyler: notu başka yoldan yazma, hangi notun yazılmadığını tek satırla söyle, CLEAR veya COMPACT satırını yazma, yanıtı bitir. Uygulama o zaman kullanıcıdan izin isteyebilir. İzin gelince model aynı Write çağrısını bir kez yapar.
 - Limit prompt'u "devir notunu ve bağlı detay notunu tamamen oku" der. Uzun prompt dosyası (`.prompt.txt`) detay notunun metnini de taşır.
 - `/clear` sonrası yükleyici yeni oturuma detay notunu tamamen okumasını söyler. Açık işleri yazmadan önce git log ve dosyalarla doğrulamasını da söyler.
 - Okuma, arama, görev listesi, not ve memory yazımı iş yapan araç çağrısı sayılmaz. Tanım iki hook'ta `JQ_WORK` değişkenindedir.
@@ -164,6 +166,7 @@ Workspace'ler `CLAUDE_CODE_ORGANIZATION_UUID` + `CLAUDE_CODE_ACCOUNT_UUID` ile a
 | `ONLY_SESSIONS` | boş | Boş = tüm oturumlar. Test için oturum kimlikleri. |
 | `OVERRIDE_WORD` | `#limit-devam` | Bekleyen durağı atlatan sözcük |
 | `HANDOFF_COPY_TTL_DAYS` | 7 | Devir notu kopyalarının silme süresi (gün). `~/.claude/limit-handoffs` altındaki prompt dosyaları ve dizin kayıtları bu süreden sonra silinir. Projedeki devir notu silinmez. Kontrol günde bir kez, kullanıcı mesajında yapılır. |
+| `SESSION_STATE_TTL_DAYS` | 30 | Devir notu olmayan oturum state klasörünün silme süresi (gün). Klasöre bu süre boyunca yazılmadıysa klasör silinir. Kontrol günde bir kez yapılır. |
 
 Her anahtar aynı adlı ortam değişkeniyle de verilebilir. Ortam değişkeni dosyadaki değeri geçersiz kılar.
 

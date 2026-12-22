@@ -40,7 +40,7 @@
 # hook adds TR_OFFSET and needs no zone file.
 #
 # Three files per handoff (2026-11-23): next to the handoff H sits a detail note D
-# (<H without .md>.detay.md, written by the model, no size limit), and a hook writes a
+# (<H without .md>.detay.md, written by the model, size target 12000 characters), and a hook writes a
 # transcript dump X ($CFG/handoff-dumps/<H name>.transcript.md) with handoff-dump.py. A
 # fresh session on another account, or Codex (which loads no memory), must go on without
 # losing anything. D must hold the eight required headings (detail_missing). On a new write
@@ -582,7 +582,7 @@ stop_check() {
 
 # The instructions for the detail note. Same text in usage-limit.sh (handoff_rules).
 detail_rules_text() { # detail path, dump path, session name
-    printf '%s' "Detail note: write ${1} before the handoff. Its first line is '# ${3} — detay notu'. Then these sections, in this order, each as a line exactly like this: $(detail_headings_text). Write 'Yok.' under a section with nothing to report: never leave a heading out. The note holds everything that a fresh session on another account, or in Codex (which loads no memory), needs to go on without loss: every decision with its reason; the user's requests and corrections quoted in their own words; every open task and its exact state; background jobs and how to check them; what was tried and ruled out, and why; lessons learned; the full text of every memory file this session wrote or changed, and why; the environment (branches, commits, uncommitted files, machines, versions). It has no size limit. Write it in the user's language. Never put passwords, tokens or other secrets in it. Leave nothing out with an excuse. The full transcript dump ${2} is written by a hook: do not write it yourself."
+    printf '%s' "Detail note: write ${1} before the handoff. Its first line is '# ${3} — detay notu'. Then these sections, in this order, each as a line exactly like this: $(detail_headings_text). Write 'Yok.' under a section with nothing to report: never leave a heading out. The note holds everything that a fresh session on another account, or in Codex (which loads no memory), needs to go on without loss: every decision with its reason; the user's requests and corrections quoted in their own words; every open task and its exact state; background jobs and how to check them; what was tried and ruled out, and why; lessons learned; for every memory file this session wrote or changed: its path, why, and the new or changed lines (the full text when the file is new); the environment (branches, commits, uncommitted files, machines, versions). Aim for under 12000 characters: auto mode refuses a longer write of this note more often. Past that size, shorten what is done or ruled out. Never shorten an open task or a user request. Write it in the user's language. Never put passwords, tokens or other secrets in it. Leave nothing out with an excuse. The full transcript dump ${2} is written by a hook: do not write it yourself."
 }
 
 # The required headings of D, joined by ", ".
@@ -615,7 +615,7 @@ draft_text() { # handoff path, detail path
     local dd
     dd=$(draft_dir)
     [ -n "$dd" ] || return 0
-    printf '%s' "This session runs in a worktree: the app refuses Write and Edit in ${proj}/.claude/. Write the handoff to ${dd}/${1##*/} and the detail note to ${dd}/${2##*/} instead. A hook copies them to ${1} and ${2} and removes the drafts. To change them later, Read the file in ${proj}/.claude/ and Write the whole text to the draft path again. Do not copy them with Bash."
+    printf '%s' "This session runs in a worktree: the app refuses Write and Edit in ${proj}/.claude/. Write the handoff to ${dd}/${1##*/} and the detail note to ${dd}/${2##*/} instead. A hook copies them to ${1} and ${2} and removes the drafts. To change them later, Read the file in ${proj}/.claude/ and Write the whole text to the draft path again. Do not copy them with Bash. If auto mode denies a Write of a note, do not write the note another way: no Bash, no other path, no smaller pieces. Say in one line which note is not written, leave out the CLEAR or COMPACT line and end the reply. The app can then ask the user for permission. When the user allows it, make the same Write call once."
 }
 
 # Copy the drafts of this session to <proj>/.claude/ (cat, then remove the draft). A draft
@@ -667,11 +667,31 @@ context_window() { # session id
     return 0
 }
 
-# Delete the context files of the mod that are older than 7 days, at most once a day.
+# Print "<mtime> <path>" for each path with one stat call: the GNU form, else the BSD form.
+mtimes() {
+    [ $# -gt 0 ] || return 0
+    stat -c '%Y %n' "$@" 2>/dev/null || stat -f '%m %N' "$@" 2>/dev/null
+}
+
+# Delete the given files that are older than <seconds>. Prints how many files it deleted.
+prune_older() { # seconds, file...
+    local ttl="$1" now t f n=0
+    shift
+    now=$(date +%s)
+    while read -r t f; do
+        [[ $t =~ ^[0-9]+$ ]] && [ -f "$f" ] || continue
+        if [ "$(( now - t ))" -gt "$ttl" ] && rm -f "$f" 2>/dev/null; then n=$((n + 1)); fi
+    done < <(mtimes "$@")
+    printf '%s' "$n"
+}
+
+# At most once a day: delete the context files of the mod that are older than 7 days, and
+# the transcript dumps and the session state files (<session id> and <session id>.*) that
+# are older than HANDOFF_DUMP_TTL_DAYS days (default 30). A dump is a copy of a transcript
+# and is not masked, so it does not stay for ever. Other files of the state folder stay.
 # file_mtime keeps it portable (no find -mtime).
 prune_context_files() {
-    local stamp="$STATE_DIR/context-prune.stamp" now t f
-    [ -d "$CFG/usage-feed" ] || return 0
+    local stamp="$STATE_DIR/context-prune.stamp" now t f days dumps states
     now=$(date +%s)
     t=$(file_mtime "$stamp")
     [ "$(( now - t ))" -lt 86400 ] && return 0
@@ -680,6 +700,14 @@ prune_context_files() {
         t=$(file_mtime "$f")
         [ "$t" -gt 0 ] && [ "$(( now - t ))" -gt 604800 ] && rm -f "$f" 2>/dev/null
     done
+    days="${HANDOFF_DUMP_TTL_DAYS:-30}"
+    if ! [[ $days =~ ^[0-9]{1,4}$ ]] || [ "$(( 10#$days ))" -lt 1 ]; then
+        days=30
+    fi
+    days=$(( 10#$days ))
+    dumps=$(prune_older $(( days * 86400 )) "$CFG/handoff-dumps"/*.transcript.md)
+    states=$(prune_older $(( days * 86400 )) "$STATE_DIR"/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-*)
+    [ "$dumps$states" = "00" ] || log "pruned $dumps transcript dumps and $states session state files older than $days days"
     mkdir -p "$STATE_DIR" 2>/dev/null && touch "$stamp" 2>/dev/null
     return 0
 }

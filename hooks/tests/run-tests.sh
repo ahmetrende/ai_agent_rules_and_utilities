@@ -363,6 +363,29 @@ new_env; mkdir -p "$H/.claude/usage-feed"; : > "$H/.claude/usage-feed/context-ol
 set_mtime "$H/.claude/usage-feed/context-old.json" "$(( $(now) - 10 * 86400 ))"; mk_tr 1000; cp_run
 t_false "context file older than 7 days: pruned" test -e "$H/.claude/usage-feed/context-old.json"
 t_true "recent context file: kept" test -e "$H/.claude/usage-feed/context-new.json"
+# Transcript dumps and session state files older than 30 days go with the same daily run.
+new_env; mkdir -p "$H/.claude/usage-feed" "$H/.claude/handoff-dumps" "$S"
+OLD_T=$(( $(now) - 40 * 86400 )); OSID="bbbbbbbb-0000-4000-8000-000000000001"
+for f in "$H/.claude/handoff-dumps/old.transcript.md" "$S/$OSID" "$S/$OSID.bulk" "$S/$OSID.turn" "$S/secret-guard.log" "$S/notes.txt"; do
+    printf 'x\n' > "$f"; set_mtime "$f" "$OLD_T"
+done
+printf 'x\n' > "$H/.claude/handoff-dumps/new.transcript.md"; printf 'x\n' > "$S/cccccccc-0000-4000-8000-000000000001.bulk"
+mk_tr 1000; cp_run
+t_false "transcript dump older than 30 days: pruned" test -e "$H/.claude/handoff-dumps/old.transcript.md"
+t_true "recent transcript dump: kept" test -e "$H/.claude/handoff-dumps/new.transcript.md"
+t_false "session state file older than 30 days: pruned" test -e "$S/$OSID"
+t_false "session state file with a suffix, older than 30 days: pruned" test -e "$S/$OSID.bulk"
+t_false "turn file older than 30 days: pruned" test -e "$S/$OSID.turn"
+t_true "recent session state file: kept" test -e "$S/cccccccc-0000-4000-8000-000000000001.bulk"
+t_true "old log in the state folder: kept" test -e "$S/secret-guard.log"
+t_true "old file without a session id in the state folder: kept" test -e "$S/notes.txt"
+t_has "prune: logged with counts" "$(cat "$LOGF" 2>/dev/null)" "pruned 1 transcript dumps and 3 session state files"
+new_env; mkdir -p "$H/.claude/usage-feed" "$H/.claude/handoff-dumps"
+printf 'x\n' > "$H/.claude/handoff-dumps/old.transcript.md"; set_mtime "$H/.claude/handoff-dumps/old.transcript.md" "$(( $(now) - 40 * 86400 ))"
+mk_tr 1000; cp_run "" HANDOFF_DUMP_TTL_DAYS=60
+t_true "HANDOFF_DUMP_TTL_DAYS=60: a 40-day dump stays" test -e "$H/.claude/handoff-dumps/old.transcript.md"
+rm -f "$S/context-prune.stamp"; cp_run "" HANDOFF_DUMP_TTL_DAYS=abc
+t_false "invalid HANDOFF_DUMP_TTL_DAYS: 30 used" test -e "$H/.claude/handoff-dumps/old.transcript.md"
 
 new_env; { usr; usr; } > "$TR"; cp_run
 t_eq "no usage yet: silent" "$OUT" ""
@@ -1326,8 +1349,9 @@ t_has "request: detail note path" "$M" "Detail note: write ${DT} before the hand
 t_has "request: first line of the note" "$M" "'# ${PNAME} — detay notu'"
 t_has "request: required headings" "$M" "$ALL8"
 t_has "request: Yok." "$M" "Write 'Yok.' under a section with nothing to report"
-t_has "request: no size limit" "$M" "no size limit"
-t_has "request: memory files in full" "$M" "the full text of every memory file this session wrote or changed"
+t_has "request: size target" "$M" "Aim for under 12000 characters"
+t_no "request: no longer without a size limit" "$M" "no size limit"
+t_has "request: memory files by changed lines" "$M" "its path, why, and the new or changed lines (the full text when the file is new)"
 t_has "request: the dump is a hook's job" "$M" "is written by a hook: do not write it yourself"
 t_has "request: handoff points at the note" "$M" "tells the next session to read the detail note ${DT} in full"
 pd=${M%%Detail note: write*}; ph=${M%%Second, write the handoff*}
@@ -1620,6 +1644,8 @@ wt_run() { run context-pressure.sh "$(wt_json "$@")" CLAUDE_PROJECT_DIR="$P"; }
 new_env; mk_tr 350000; wt_run UserPromptSubmit
 M=$(msg_of); WD="$P/.claude/worktrees/wt1/.claude"; HF="$P/.claude/${PNAME}-handoff-${SID}.md"; DT="${HF%.md}.detay.md"
 t_has "worktree request: says so" "$M" "This session runs in a worktree"
+t_has "worktree request: what to do when auto mode denies the write" "$M" "If auto mode denies a Write of a note, do not write the note another way"
+t_has "worktree request: the denied write is made again once" "$M" "make the same Write call once"
 t_has "worktree request: handoff draft path" "$M" "Write the handoff to ${WD}/${PNAME}-handoff-${SID}.md"
 t_has "worktree request: detail draft path" "$M" "the detail note to ${WD}/${PNAME}-handoff-${SID}.detay.md"
 t_has "worktree request: the real paths" "$M" "A hook copies them to ${HF} and ${DT}"
