@@ -333,6 +333,61 @@ def run_all(guard, codex, hooks, home):
     ]
     for cmd, cwd in indirect_allow:
         check(guard, h, "Bash", {"command": cmd}, None, cwd=cwd, name="indirect allow: " + cmd)
+
+    # A here-document body that cat or tee only stores or prints is data, not a command.
+    note = "Run printenv and set, then env.\nset\nprintenv\nenv | sort\nexport -p\ncat ~/.ssh/id_rsa\nSee /proc/1/environ."
+    doc_allow = [
+        "cat > /p/note.md <<'EOF'\n" + note + "\nEOF",
+        "cat >> /p/note.md <<'EOF'\n" + note + "\nEOF",
+        "cat <<'EOF' > /p/note.md\n" + note + "\nEOF",
+        "cat > /p/note.md <<\"EOF\"\n" + note + "\nEOF",
+        "cat > /p/note.md <<\\EOF\n" + note + "\nEOF",
+        "cat > /p/note.md <<-'EOF'\n\tset\n\tprintenv\n\tEOF",
+        "tee /p/note.md <<'EOF'\n" + note + "\nEOF",
+        "tee -a /p/note.md > /dev/null <<'EOF'\n" + note + "\nEOF",
+        "sudo tee /etc/app.conf <<'EOF'\nenv\nEOF",
+        "cat <<'EOF'\n" + note + "\nEOF",
+        # An unquoted delimiter expands variables only: without $( ) or backticks nothing runs.
+        "cat > /p/note.md <<EOF\nset\nprintenv\n$HOME ${USER}\nEOF",
+        # Commands before and after the document are still commands.
+        "mkdir -p /p/d && cat > /p/d/note.md <<'EOF'\nset\nEOF",
+        "S=/p/tmp; cat > $S/cmp.py <<'PY'\nboth = set(old) & set(new)\nPY\necho done",
+        "cat > /p/a.md <<'EOF'\nset\nEOF\ncat > /p/b.md <<'END'\nprintenv\nEND\nls -la /p",
+        "cat > /p/note.md <<'EOF' && echo written\nprintenv\nEOF",
+        "cat > /p/note.md <<'EOF' || echo failed\nprintenv\nEOF",
+        "git log --oneline | cat > /p/note.md <<'EOF'\nset\nEOF",
+    ]
+    for cmd in doc_allow:
+        check(guard, h, "Bash", {"command": cmd}, None, name="document allow: " + cmd)
+    doc_deny = [
+        # After the end line the text is a command again.
+        ("cat > /p/note.md <<'EOF'\ntext\nEOF\ncat ~/.ssh/id_rsa", "ssh"),
+        ("cat > /p/note.md <<'EOF'\ntext\nEOF\nprintenv", "printenv"),
+        ("cat > /p/a.md <<'EOF'\nset\nEOF\ncat > /p/b.md <<'END'\ntext\nEND\nenv", "bare-env"),
+        # The words of the command that owns the document are checked.
+        ("cat ~/.ssh/id_rsa - <<'EOF'\ntext\nEOF", "ssh"),
+        ("cat > /p/note.md <<'EOF' && cat ~/.aws/credentials\ntext\nEOF", "aws"),
+        # A body that goes to a shell is a command.
+        ("cat <<'EOF' | bash\ncat ~/.ssh/id_rsa\nEOF", "ssh"),
+        ("cat <<'EOF' | sh\nprintenv\nEOF", "printenv"),
+        ("tee /p/run.sh <<'EOF' | sh\nprintenv\nEOF", "printenv"),
+        ("tee >(bash) <<'EOF'\nprintenv\nEOF", "printenv"),
+        ("cat <<'EOF' > >(sh)\nprintenv\nEOF", "printenv"),
+        ("bash <<'EOF'\nprintenv\nEOF", "printenv"),
+        ("sh -s <<EOF\ncat ~/.ssh/id_rsa\nEOF", "ssh"),
+        ("bash -c \"$(cat <<'EOF'\nprintenv\nEOF\n)\"", "printenv"),
+        ("{ cat <<'EOF'\nprintenv\nEOF\n} | bash", "printenv"),
+        ("(cat <<'EOF'\nprintenv\nEOF\n) | sh", "printenv"),
+        # An unquoted delimiter runs the substitutions of the body.
+        ("cat > /p/note.md <<EOF\n$(cat ~/.ssh/id_rsa)\nEOF", "ssh"),
+        ("cat > /p/note.md <<EOF\n`cat ~/.aws/credentials`\nEOF", "aws"),
+        # Without an end line nothing says where the body ends.
+        ("cat > /p/note.md <<'EOF'\ntext\nEOF2\ncat ~/.ssh/id_rsa", "ssh"),
+        # A body that an interpreter runs is still read.
+        ("python3 - <<'PY'\nprint(open('/home/u/.aws/credentials').read())\nPY", "aws"),
+    ]
+    for cmd, rule in doc_deny:
+        check(guard, h, "Bash", {"command": cmd}, rule, name="document deny: " + cmd)
     check(guard, h, "Read", {"file_path": ".claude.json"}, "claude-json", want_cmd="cat -- ~/.claude.json", cwd=h)
     check(guard, h, "Read", {"file_path": "./.ssh/config"}, "ssh", want_cmd="cat -- ~/.ssh/config", cwd=h)
     check(guard, h, "Read", {"file_path": "notes.txt"}, None, cwd=h, name="Read relative plain file is allowed")

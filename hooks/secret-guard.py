@@ -148,6 +148,11 @@ NAME_READERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "while"}
 XARGS_VALUE_FLAGS = {"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J", "-R", "-S"}
 ASSIGN_RX = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
 HEREDOC_RX = re.compile(r"(?<!<)<<(?!<)-?\s*\\?['\"]?[A-Za-z_]")
+# A here-document operator with its delimiter: "-", a backslash, the quote and the word.
+DOC_OPEN_RX = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\3")
+# Commands that only store or print the here-document they get.
+DOC_WRITERS = {"cat", "tee"}
+GROUP_OPENERS = ("$(", "<(", ">(", "(", "{")
 HOME_DIR_RX = re.compile(r"^(/root|/(home|Users)/[^/]+)$")
 GLOB_CHARS_RX = re.compile(r"[*?\[{]")
 
@@ -222,6 +227,72 @@ def env_dump(ws, i):
     if verb in ("docker", "kubectl", "podman") and "exec" in rest and rest and rest[-1] in ("env", "printenv"):
         return "container-env"
     return None
+
+
+def in_group(text):
+    """True when text ends inside a substitution, a subshell, a group or backticks."""
+    depth, tick = 0, False
+    for d in SPLIT_RX.findall(text.replace("{}", BRACES)):
+        if d in GROUP_OPENERS:
+            depth += 1
+        elif d in (")", "}"):
+            depth = max(0, depth - 1)
+        elif d == "`":
+            tick = not tick
+    return depth > 0 or tick
+
+
+def stores_document(before, tail):
+    """True when the command that owns a here-document only stores or prints the body.
+
+    before is the command text up to the operator, tail the rest of the operator line. The owner
+    is cat or tee, outside any group or substitution, and its output does not go into a pipe or a
+    process substitution. A body that reaches a shell that way is a command.
+    """
+    if in_group(before):
+        return False
+    ws = words(SPLIT_RX.split(before.replace("{}", BRACES))[-1])
+    i = strip_prefix(ws, strip_env=True)[0]
+    if i >= len(ws) or os.path.basename(ws[i]) not in DOC_WRITERS:
+        return False
+    delims = SPLIT_RX.findall(tail.replace("{}", BRACES))
+    return not delims or delims[0] not in ("|", "`") + GROUP_OPENERS
+
+
+def drop_document_data(text):
+    """Return text without the here-document bodies that are data.
+
+    A note that cat or tee writes can name commands and secret paths: "set", "printenv",
+    "cat ~/.ssh/id_rsa". Read as commands, these lines blocked the write (most false alarms in the
+    30 days before 2026-12-22). A body is data when stores_document() is true, the end line is
+    there, and the delimiter is quoted or the body has no "$(" and no backtick: an unquoted
+    delimiter runs these. Every other body stays and is read as commands, as before: the body of
+    bash, sh or python3, and a body that goes into a pipe. The operator line always stays.
+    Limit: a script written this way and run by a later command is not read, the same as a script
+    written with the Write tool.
+    """
+    out, pos = [], 0
+    while True:
+        m = DOC_OPEN_RX.search(text, pos)
+        if not m:
+            break
+        line_end = text.find("\n", m.end())
+        if line_end < 0:
+            break
+        dash, slash, quote, word = m.groups()
+        end_rx = re.compile(r"^{}{}[ \t]*$".format(r"\t*" if dash else "", re.escape(word)), re.M)
+        end = end_rx.search(text, line_end + 1)
+        if not end:
+            break
+        body = text[line_end + 1:end.start()]
+        expands = not (slash or quote) and ("$(" in body or "`" in body)
+        if not expands and stores_document("".join(out) + text[pos:m.start()], text[m.end():line_end]):
+            # The body and its end line go. The operator line stays.
+            out.append(text[pos:line_end + 1])
+        else:
+            out.append(text[pos:end.end()])
+        pos = end.end()
+    return "".join(out) + text[pos:]
 
 
 def split_segments(text):
@@ -308,7 +379,7 @@ def bash_hit(cmd, cwd=None):
     prints: $(...) or backticks inside a command that is not quiet, or a pipe into xargs, a shell
     or a while loop.
     """
-    text = normalize(cmd)
+    text = drop_document_data(normalize(cmd))
     if "/proc/" in text and "environ" in text:
         return "proc-environ", [], 0, cwd, []
     cwd = cwd or None
