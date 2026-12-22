@@ -26,6 +26,15 @@ Gizli yollar (repo'daki genel liste):
 - `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`
 - Her `.env` ve `.env.<ad>` dosyası. `.env.example`, `.env.sample`, `.env.template` ve `.env.dist` serbesttir.
 
+Dolaylı okuma da engellenir (2026-12-22):
+
+- Göreli yol. Hook, göreli sözcüğü çalışma klasörünün altında bir yol olarak da dener. `cd` ve `pushd` izlenir. Örnek: ev klasöründe `cat .claude.json`, `cd ~/.claude && cat .credentials.json`.
+- Eşleşme çalışma klasörünün içinde başlamalıdır. Çalışma klasörü bir ev klasörü veya `/` ise eşleşme klasörden hemen sonra da başlayabilir. Proje klasöründeki `.config/gh` veya `docs/etc/app/env` gibi göreli sözcükler bu yüzden engellenmez.
+- Read, Grep ve Glob için aynı kural geçerlidir. Grep'te `glob`, `path` altında denenir.
+- Gizli yolu yalnız listeleyen bir komutun çıktısını başka bir komut okuyorsa komut engellenir. Örnek: `find ~/.aws -type f | xargs cat`, `cat $(ls ~/.ssh/id_rsa)`, `ls ... | while read f; do cat "$f"; done`.
+- Listeleme şu durumlarda serbest kalır: `ls ~/.ssh | grep id_`, `echo "$(ls ~/.ssh)"`, `n=$(ls ~/.ssh | wc -l)`, `find ... | xargs ls -la`.
+- Parantezli `find ... \( ... \) -exec` içindeki `-exec` görülür.
+
 ## Makineye özel gizli yollar
 
 Şirket servislerinin veya kişisel araçların gizli yolları repo'ya yazılmaz. Bu yollar her makinede `~/.claude/hooks/secret-guard.local.json` dosyasına yazılır. Hook bu dosyayı kendi klasöründen okur. install.sh bu dosyaya dokunmaz.
@@ -132,6 +141,10 @@ Engellenen her çağrı `~/.claude/hooks/state/secret-guard.log` dosyasına bir 
 - Hook yalnız kalıp listesine bakar. Gizli dosyayı kendi içinde açan bir script yakalanmaz. Örnek: `python3 read_config.py`.
 - Liste dışındaki bir yol korunmaz. Yeni bir gizli yol için `SECRET_PATHS` listesine ekle. Test'ini aynı commit'e koy.
 - `~/.claude/settings.json` içindeki `permissions.deny` listesine `Read(...)` kuralları da eklenebilir. install.sh bu listeye dokunmaz.
+
+- Backtick, here-document operatöründen sonra metin sayılır. Komutta Markdown fence (art arda iki backtick) veya tek sayıda backtick varsa backtick'ler de metin sayılır. Bu durumlarda backtick'li komut ikamesi denetlenmez.
+- Değişken üzerinden okuma görülmez. Örnek: `f=$(ls ...)` ve sonra `cat $f`.
+- Değişiklikten önce son 30 günün araç çağrıları eski ve yeni sürümden geçirildi. Mac'te 96.822 çağrıda yeni engel çıkmadı.
 
 ## Test
 

@@ -46,11 +46,11 @@ def main():
     cmd = command_of(inp) if isinstance(inp, dict) else ""
     cwd = str(data.get("cwd") or "") or None
     if cmd:
-        rule = sg.check_bash(cmd)
+        rule = sg.check_bash(cmd, cwd)
         user_cmd = sg.safe_user_command("Bash", {"command": cmd}, cwd)
     else:
         path_inp = inp if isinstance(inp, dict) else {}
-        rule = sg.check_path_tool("Read", path_inp)
+        rule = sg.check_path_tool("Read", path_inp, cwd)
         user_cmd = sg.safe_user_command("Read", path_inp, cwd)
     if not rule:
         return 0

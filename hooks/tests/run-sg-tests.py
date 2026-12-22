@@ -294,6 +294,62 @@ def run_all(guard, codex, hooks, home):
     check(guard, h, "Read", {"file_path": "~/my dir/.env"}, "dotenv", want_cmd="cat -- ~/'my dir/.env'")
     check(guard, h, "Glob", {"pattern": "~/.ssh/*"}, "ssh", want_cmd="ls -la -- ~/.ssh")
     check(guard, h, "Read", {"file_path": "/p/.env"}, "dotenv", want_cmd="cat -- /p/.env")
+
+    # Indirect reads: a relative path, a read after cd, and a secret listing that another command reads.
+    indirect_deny = [
+        ("cat .claude.json", h, "claude-json", "cat -- ~/.claude.json"),
+        ("cat ./.ssh/config", h, "ssh", "cat -- ~/.ssh/config"),
+        ("cat --number .aws/credentials", h, "aws", "cat -- ~/.aws/credentials"),
+        ("cd ~/.claude && cat .credentials.json", "/p", "agent-credentials", "cat -- ~/.claude/.credentials.json"),
+        ("cd ~ && cat .aws/credentials", "/p", "aws", "cat -- ~/.aws/credentials"),
+        ("pushd ~/.codex && cat auth.json", "/p", "codex-auth", "cat -- ~/.codex/auth.json"),
+        ("find ~/.aws -type f | xargs cat", "/p", "aws", None),
+        ("find ~/.aws -type f -print0 | sort -z | xargs -0 -n 1 cat", "/p", "aws", None),
+        ("ls ~/.ssh/id_rsa | xargs -I {} cp {} /tmp/x", "/p", "ssh", None),
+        ("cat $(ls ~/.ssh/id_rsa)", "/p", "ssh", None),
+        ("cat `ls ~/.ssh/id_rsa`", "/p", "ssh", None),
+        ("for f in $(find ~/.aws -type f); do cat $f; done", "/p", "aws", None),
+        ("ls ~/.ssh/id_rsa | while read f; do cat \"$f\"; done", "/p", "ssh", None),
+        ("find ~/.ssh \\( -name 'id_*' \\) -exec cat {} +", "/p", "ssh", None),
+    ]
+    for cmd, cwd, rule, want in indirect_deny:
+        check(guard, h, "Bash", {"command": cmd}, rule, want_cmd=want, cwd=cwd, name="indirect deny: " + cmd)
+    indirect_allow = [
+        ("cat notes.txt", h), ("git status", h), ("cat credentials", "/p"), ("cd /p && cat README.md", h),
+        ("ls ~/.ssh | grep id_", "/p"), ("ls ~/.ssh | wc -l", "/p"), ("echo \"$(ls ~/.ssh)\"", "/p"),
+        ("find ~/.ssh -name '*.pub' | xargs ls -la", "/p"), ("find ~/.ssh -type f | xargs", "/p"),
+        ("ssh-keygen -lf $(ls ~/.ssh/id_ed25519.pub)", "/p"), ("n=$(ls ~/.ssh | wc -l)", "/p"),
+        ("find ~/.ssh -type f; find . -name x -exec grep y {} +", "/p"),
+        ("find . \\( -name a -o -name b \\) -exec grep y {} +", "/p"),
+        ("ls ~/.aws && cat README.md | xargs echo", "/p"),
+        # A relative word in a project folder is not a home path or a system path.
+        ("for p in .config/gh .aws .ssh; do test -e $p; done", "/p"), ("cat docs/x.md .aws/notes", "/w/proj"),
+        ("grep -rn token .config/gh", "/w/proj"),
+        # Backticks in a here-document are text (a note in Markdown), not a substitution.
+        ("cat > /p/note.md <<'EOF'\nRun `ls ~/.ssh` and tell the user.\nEOF", "/p"),
+        ("python3 - <<'PY'\ntext = 'see `ls ~/.aws` for the list'\nPY", "/p"),
+        # A Markdown fence or an odd backtick is text too.
+        ("grep -E '```|code' a.md | head; ls -la ~/.ssh", "/p"), ("echo 'a ` b'; ls ~/.aws; cat x", "/p"),
+    ]
+    for cmd, cwd in indirect_allow:
+        check(guard, h, "Bash", {"command": cmd}, None, cwd=cwd, name="indirect allow: " + cmd)
+    check(guard, h, "Read", {"file_path": ".claude.json"}, "claude-json", want_cmd="cat -- ~/.claude.json", cwd=h)
+    check(guard, h, "Read", {"file_path": "./.ssh/config"}, "ssh", want_cmd="cat -- ~/.ssh/config", cwd=h)
+    check(guard, h, "Read", {"file_path": "notes.txt"}, None, cwd=h, name="Read relative plain file is allowed")
+    check(guard, h, "Read", {"file_path": ".claude.json"}, None, cwd="", name="Read relative secret name, no cwd")
+    check(guard, h, "Grep", {"pattern": "x", "path": h, "glob": ".claude.json"}, "claude-json", name="Grep path + glob")
+    check(guard, h, "Grep", {"pattern": "x", "glob": ".aws/*"}, "aws", cwd=h, name="Grep glob below cwd")
+    check(guard, h, "Grep", {"pattern": "x", "path": ".ssh"}, "ssh", cwd=h, name="Grep relative path")
+    check(guard, h, "Grep", {"pattern": "x", "path": h, "glob": "*.md"}, None, name="Grep plain glob in home is allowed")
+    check(guard, h, "Read", {"file_path": ".config/gh/hosts.yml"}, None, cwd="/w/proj", name="Read relative name in a project")
+    check(guard, h, "Read", {"file_path": "id_rsa"}, "ssh", cwd=os.path.join(h, ".ssh"), name="Read below a secret cwd")
+    check(guard, h, "Bash", {"command": "cd /home/other && cat .aws/credentials"}, "aws", name="relative below another home")
+    check(guard, h, "Glob", {"pattern": ".ssh/*"}, "ssh", cwd=h, name="Glob relative pattern")
+    check(guard, h, "Glob", {"pattern": "*", "path": ".aws"}, "aws", cwd=h, name="Glob relative path")
+    rc, out, err = run(codex, {"tool_name": "shell", "tool_input": {"command": ["bash", "-lc", "cat .claude.json"]}, "cwd": h}, h)
+    report(rc == 2 and decision(out)[0] == "deny", "codex relative path is blocked", "rc {} {}".format(rc, err.strip()[:80]))
+    rc, out, err = run(codex, {"tool_name": "read_file", "tool_input": {"path": ".claude.json"}, "cwd": h}, h)
+    report(rc == 2 and decision(out)[0] == "deny", "codex relative read is blocked", "rc {} {}".format(rc, err.strip()[:80]))
     check(guard, h, "Read", {"file_path": "/p/my dir/.env.local"}, "dotenv", want_cmd="cat -- '/p/my dir/.env.local'")
     check(guard, h, "Read", {"file_path": "/home/u/.claude.json"}, "claude-json", want_cmd="cat -- /home/u/.claude.json")
     check(guard, h, "Read", {"file_path": "/proc/1/environ"}, "proc-environ", want_cmd="cat -- /proc/1/environ")

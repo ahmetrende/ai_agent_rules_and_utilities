@@ -135,8 +135,20 @@ SSH_FILE_FLAGS = {"-i", "-F", "-o"}
 # Env assignments that point a tool at a secret file without printing it.
 SAFE_PATH_VARS = {"PGPASSFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "GIT_SSH_COMMAND"}
 
-SPLIT_RX = re.compile(r"\|\||&&|[;&|\n`]|\$\(|<\(|>\(|[(){}]")
+SPLIT_RX = re.compile(r"(\|\||&&|[;&|\n`]|\$\(|<\(|>\(|[(){}])")
+# "{}" in a command is a placeholder (find -exec, xargs -I), not a group. This word stands in for it.
+BRACES = "@@"
+FIND_ACTIONS = ("-exec", "-execdir", "-ok", "-okdir")
+# Words before the verb of a command that tests or repeats.
+SHELL_KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!"}
+# Commands that only print, test or store the names that a substitution gives them.
+QUIET_VERBS = SAFE_VERBS | {"echo", "printf", "=", "local", "export", "declare", "readonly"}
+# Commands that read the files, or run the lines, that a pipe gives them.
+NAME_READERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "while"}
+XARGS_VALUE_FLAGS = {"-n", "-I", "-L", "-P", "-s", "-d", "-E", "-a", "-J", "-R", "-S"}
 ASSIGN_RX = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=")
+HEREDOC_RX = re.compile(r"(?<!<)<<(?!<)-?\s*\\?['\"]?[A-Za-z_]")
+HOME_DIR_RX = re.compile(r"^(/root|/(home|Users)/[^/]+)$")
 GLOB_CHARS_RX = re.compile(r"[*?\[{]")
 
 
@@ -212,6 +224,77 @@ def env_dump(ws, i):
     return None
 
 
+def split_segments(text):
+    """Return the command segments and the delimiters between them. "{}" stays inside its segment."""
+    parts = SPLIT_RX.split(text.replace("{}", BRACES))
+    return parts[0::2], parts[1::2]
+
+
+def rule_below(path, root):
+    """The first rule that a relative path matches when it is taken below root, else None.
+
+    The match must start inside root, or right after root when root is a home directory or "/".
+    So a relative word in a project folder (docs/etc/app/env, .config/gh) is not read as a system
+    path or a home path.
+    """
+    if not path or not root or not os.path.isabs(root) or path[0] in "-/~$" or "://" in path:
+        return None
+    root = os.path.normpath(root)
+    full = os.path.normpath(os.path.join(root, path))
+    base = os.path.commonpath([root, full])
+    edge = 0 if base == "/" else len(base)
+    at_home = base in ("/", HOME) or bool(HOME_DIR_RX.match(base))
+    for n, rx in SECRET_RX:
+        m = rx.search(full)
+        if m and (m.start() < edge or (m.start() == edge and at_home)):
+            return n
+    return None
+
+
+def path_word(w):
+    """The path part of a command word: without KEY=, --option=, @, < and quotes."""
+    if "=" in w and (w.startswith("-") or ASSIGN_RX.match(w)):
+        w = w.split("=", 1)[1]
+    return w.lstrip("@<>").strip("\"'")
+
+
+def secret_names(kept, cwd):
+    """The rules that the words match as written, else the rules that they match as paths below cwd."""
+    text = " ".join(kept)
+    names = [n for n, rx in SECRET_RX if rx.search(text)]
+    if not names and cwd:
+        names = [n for n in (rule_below(path_word(w), cwd) for w in kept) if n]
+    return names
+
+
+def plain_verb(ws, i):
+    while i < len(ws) and ws[i] in SHELL_KEYWORDS:
+        i += 1
+    return os.path.basename(ws[i]) if i < len(ws) else ""
+
+
+def reads_names(ws, i):
+    """True when the segment reads the files, or runs the lines, that a pipe gives it."""
+    verb = os.path.basename(ws[i]) if i < len(ws) else ""
+    if verb in NAME_READERS:
+        return True
+    if verb not in ("xargs", "parallel"):
+        return False
+    j = i + 1
+    while j < len(ws) and ws[j].startswith("-"):
+        j += 2 if ws[j] in XARGS_VALUE_FLAGS else 1
+    return j < len(ws) and os.path.basename(ws[j]) not in QUIET_VERBS
+
+
+def find_action_ahead(segs, delims, k):
+    """True when a find action follows the segment across "(" and ")", as in find DIR \\( ... \\) -exec."""
+    while k < len(delims) and delims[k] in ("(", ")"):
+        k += 1
+        if any(w in FIND_ACTIONS for w in words(segs[k])):
+            return True
+    return False
+
+
 def bash_hit(cmd, cwd=None):
     """Return (rule, kept words, verb index, cwd, all words) of the first blocked segment, or None.
 
@@ -219,37 +302,76 @@ def bash_hit(cmd, cwd=None):
     at a file (KEY=path assignments, ssh -i/-F/-o values). Both word lists are empty for
     proc-environ. cwd follows plain `cd DIR` segments before the blocked one. It becomes None
     (unknown) after any other directory change, or when the command has a subshell.
+
+    A relative word is also checked as a path below cwd. A segment that only lists a secret path
+    (a safe verb, or find without an action) is blocked when another command reads the names it
+    prints: $(...) or backticks inside a command that is not quiet, or a pipe into xargs, a shell
+    or a while loop.
     """
     text = normalize(cmd)
     if "/proc/" in text and "environ" in text:
         return "proc-environ", [], 0, cwd, []
     cwd = cwd or None
     subshell = "(" in text or "`" in text
-    for seg in SPLIT_RX.split(text):
-        if not seg.strip():
-            continue
-        ws = words(seg)
-        i0 = strip_prefix(ws, strip_env=False)[0]
-        hit = env_dump(ws, i0)
-        if hit:
-            return hit, ws, i0, cwd, ws
-        i, safe_assign = strip_prefix(ws, strip_env=True)
-        verb = os.path.basename(ws[i]) if i < len(ws) else ""
-        kept = [w for w in ws if w not in safe_assign]
-        if verb in ("ssh", "scp", "sftp"):
-            # A key or config path is used, not printed. A remote command naming a secret path is not safe.
-            kept = [w for j, w in enumerate(kept) if not (j and kept[j - 1] in SSH_FILE_FLAGS)
-                    and not re.match(r"^-[iFo].", w)]
-        names = [n for n, rx in SECRET_RX if rx.search(" ".join(kept))]
-        blocked = bool(names)
-        if verb in SAFE_VERBS and verb not in ("ssh", "scp", "sftp"):
-            blocked = False
-        if verb == "find" and not any(w in ("-exec", "-execdir", "-ok", "-okdir") for w in ws):
-            blocked = False
-        if blocked:
-            return names[0], kept, i, cwd, ws
-        if verb in ("cd", "pushd", "popd"):
-            cwd = next_cwd(ws[i + 1:], cwd) if verb == "cd" and not subshell else None
+    segs, delims = split_segments(text)
+    # Backticks are text, not a substitution, after a here-document operator (Markdown in a note),
+    # and everywhere when the command has a Markdown fence or an odd number of them.
+    m = HEREDOC_RX.search(text)
+    doc_at, pos = (m.start() if m else len(text) + 1), 0
+    if "``" in text or text.count("`") % 2:
+        doc_at = -1
+    # stack: one (kind, the outer command is quiet) pair for each open group.
+    # verbs: the verb of the current command at each nesting level.
+    stack, verbs, listing = [], [""], None
+    for k, seg in enumerate(segs):
+        if k and delims[k - 1] != "|":
+            listing = None
+        if seg.strip():
+            ws = words(seg)
+            i0 = strip_prefix(ws, strip_env=False)[0]
+            hit = env_dump(ws, i0)
+            if hit:
+                return hit, ws, i0, cwd, ws
+            i, safe_assign = strip_prefix(ws, strip_env=True)
+            verb = os.path.basename(ws[i]) if i < len(ws) else ""
+            kept = [w for w in ws if w not in safe_assign]
+            if verb in ("ssh", "scp", "sftp"):
+                # A key or config path is used, not printed. A remote command naming a secret path is not safe.
+                kept = [w for j, w in enumerate(kept) if not (j and kept[j - 1] in SSH_FILE_FLAGS)
+                        and not re.match(r"^-[iFo].", w)]
+            names = secret_names(kept, cwd)
+            blocked = bool(names)
+            if verb in SAFE_VERBS and verb not in ("ssh", "scp", "sftp"):
+                blocked = False
+            if verb == "find" and not any(w in FIND_ACTIONS for w in ws) and not find_action_ahead(segs, delims, k):
+                blocked = False
+            if blocked:
+                return names[0], kept, i, cwd, ws
+            if names:
+                hit = names[0], kept, i, cwd, ws
+                if any(kind in ("$(", "`") and not quiet for kind, quiet in stack):
+                    return hit
+                listing = listing or hit
+            elif listing and reads_names(ws, i):
+                return listing
+            if verb in ("cd", "pushd", "popd"):
+                cwd = next_cwd(ws[i + 1:], cwd) if verb in ("cd", "pushd") and not subshell else None
+            if not verbs[-1]:
+                verbs[-1] = plain_verb(ws, i) or "="
+        d = delims[k] if k < len(delims) else ""
+        pos += len(seg) + len(d)
+        if d == "`" and pos > doc_at:
+            d = ";"
+        if d in ("$(", "<(", ">(", "(", "{") or (d == "`" and not (stack and stack[-1][0] == "`")):
+            stack.append((d, verbs[-1] in QUIET_VERBS))
+            verbs.append("")
+        elif d in (")", "}", "`"):
+            if stack:
+                stack.pop()
+            if len(verbs) > 1:
+                verbs.pop()
+        elif d:
+            verbs[-1] = ""
     return None
 
 
@@ -264,17 +386,33 @@ def next_cwd(args, cwd):
     return os.path.join(cwd, args[0]) if cwd else None
 
 
-def check_bash(cmd):
-    hit = bash_hit(cmd)
+def check_bash(cmd, cwd=None):
+    hit = bash_hit(cmd, cwd)
     return hit[0] if hit else None
 
 
-def check_path_tool(tool, inp):
+def below(path, root):
+    """The path in absolute form. A relative path is taken below root. "" when it is not known."""
+    if path == "~":
+        return HOME
+    if os.path.isabs(path):
+        return path
+    return os.path.normpath(os.path.join(root, path)) if path and root and os.path.isabs(root) else ""
+
+
+def check_path_tool(tool, inp, cwd=None):
     # Grep's `pattern` is the content regex, not a path, so it is not checked.
     keys = ("path", "glob") if tool == "Grep" else ("file_path", "path", "pattern", "notebook_path")
-    text = normalize(" ".join(str(inp.get(k, "")) for k in keys))
+    vals = [(k, normalize(str(inp.get(k) or ""))) for k in keys]
+    # A relative path is below cwd. A relative glob is below the search path.
+    base = below(dict(vals).get("path", ""), cwd) or cwd
+    text = " ".join(v for _, v in vals)
     for n, rx in SECRET_RX:
         if rx.search(text):
+            return n
+    for k, v in vals:
+        n = rule_below(v, base if k in ("glob", "pattern") else cwd)
+        if n:
             return n
     if "/proc/" in text and "environ" in text:
         return "proc-environ"
@@ -315,6 +453,8 @@ def local_path(path, cwd):
         return home_form(path)
     if not cwd:
         return None
+    while path.startswith("./"):
+        path = path[2:]
     return home_form(cwd if path in ("", ".") else os.path.join(cwd, path))
 
 
@@ -330,7 +470,7 @@ def glob_base(pattern, path):
     return os.path.join(path, static) if path else static
 
 
-def secret_word(ws, rule):
+def secret_word(ws, rule, cwd=None):
     """Return the first word that names the secret path of the rule, without a prefix like KEY= or @.
 
     An option word with an attached value (-Ffile) is skipped: its path cannot be cut out safely.
@@ -348,6 +488,9 @@ def secret_word(ws, rule):
         cand = cand.lstrip("@<>").strip("\"'")
         if cand and rx.search(cand):
             return trim_trailing(cand, rx)
+        full = below(cand, cwd) if cand and cand[0] not in "/~$" else ""
+        if full and rx.search(full):
+            return trim_trailing(full, rx)
     return None
 
 
@@ -484,7 +627,7 @@ def bash_user_command(cmd, cwd=None):
         m = re.match(r"^([^:/\s]+):(/(?!/).*)$", w)
         if rx and m and rx.search(m.group(2)):
             return remote_read_command(m.group(1), m.group(2), False)
-    path = secret_word(kept, rule)
+    path = secret_word(kept, rule, cwd)
     path = local_path(path, cwd) if path else None
     if not path:
         return ""
@@ -565,16 +708,17 @@ def main():
         return check_local(sys.argv[2:])
     data = json.load(sys.stdin)
     tool, inp = data.get("tool_name", ""), data.get("tool_input") or {}
+    cwd = str(data.get("cwd") or "") or None
     if tool == "Bash":
-        rule = check_bash(inp.get("command", ""))
+        rule = check_bash(inp.get("command", ""), cwd)
     elif tool in ("Read", "Grep", "Glob", "NotebookRead"):
-        rule = check_path_tool(tool, inp)
+        rule = check_path_tool(tool, inp, cwd)
     else:
         rule = None
     if not rule:
         return
     log(tool, rule)
-    command = safe_user_command(tool, inp, str(data.get("cwd") or "") or None)
+    command = safe_user_command(tool, inp, cwd)
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                              "permissionDecision": "deny",
                                              "permissionDecisionReason": deny_reason(rule, command)}}))
