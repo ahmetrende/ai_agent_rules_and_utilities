@@ -1892,6 +1892,124 @@ cp_run
 t_true "rename: the detail note follows the handoff" test -f "$P/.claude/Yeni-Ad-handoff-${SID}.detay.md"
 t_false "rename: the old detail note is gone" test -e "${HF%.md}.detay.md"
 
+# =====================================================================
+# Long tasks (2026-12-24): a pentest that the user started with "bitene kadar durma" took the
+# 300K note for a reason to finish after 20 minutes. A long task gets no note before 550K,
+# keeps its work list in a file, and the Stop hook sends an early end back.
+CUR="long-task"
+LONGP="tüm maddeleri yap. hiç durmadan bitir."
+long_file() { printf '%s' "$S/$SID.long"; }
+list_path() { printf '%s' "$P/.claude/${PNAME}-uzun-gorev-${SID}.md"; }
+mk_list() { # open items, done items
+    local i
+    { printf '# list\n'
+      for ((i = 0; i < $1; i++)); do printf -- '- [ ] open %s\n' "$i"; done
+      for ((i = 0; i < $2; i++)); do printf -- '- [x] done %s\n' "$i"; done; } > "$(list_path)"
+}
+lp_run() { run context-pressure.sh "$(cp_prompt_json "$1")" "${@:2}"; }
+
+# The normal note says that it is no reason to finish.
+new_env; mk_tr 350000; cp_run
+t_has "normal note: no reason to end or shorten" "$(msg_of)" "This note is no reason to end the task, to shorten it or to lower its depth."
+
+# Which prompts start a long task.
+for p in "#durma şu işi yap" "analiz bitene kadar durma" "hiç durmadan hepsini bitir" "hic durma, sırayla yap" \
+         "işler bitmeden durma" "loop kur ve durmadan bitir işi" "do not stop until it is done"; do
+    new_env; mk_tr 100000; lp_run "$p"
+    t_true "starts a long task: $p" test -f "$(long_file)"
+    t_has "rules are given: $p" "$(msg_of)" "$(list_path)"
+done
+for p in "durmadan gitmesini söyledim, neden durdu?" "bitene kadar devam mı edecek?" "servisi durdurma" "#durmak" \
+         "hiç durmadı mı?" "devam" "[oturum:x] hiç durmadan yap" "<task-notification>hiç durmadan bitir</task-notification>"; do
+    new_env; mk_tr 100000; lp_run "$p"
+    t_false "no long task: $p" test -e "$(long_file)"
+done
+new_env; mk_tr 100000; lp_run "$(printf 'x%.0s' {1..3100}) hiç durmadan yap"
+t_false "no long task: the phrase in a long paste" test -e "$(long_file)"
+new_env; mk_tr 100000; lp_run "$(printf 'x%.0s' {1..3100}) #durma"
+t_true "the marker works in a long prompt" test -f "$(long_file)"
+
+# The first prompt of a session comes before its transcript exists.
+new_env; rm -f "$TR"; lp_run "$LONGP"
+t_true "first prompt without a transcript: long task" test -f "$(long_file)"
+t_has "first prompt without a transcript: rules" "$(msg_of)" "DURAKLADI:"
+
+# No note at 300K, the pause note at 550K.
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_tr 350000; run context-pressure.sh "$(cp_batch_json)"
+t_eq "long task: silent at 350K" "$OUT" ""
+t_false "long task: no handoff marker at 350K" test -e "$(marker_path)"
+mk_tr 560000; run context-pressure.sh "$(cp_batch_json)"; M=$(msg_of)
+t_has "long task: note at 560K names the threshold" "$M" "threshold 550000"
+t_has "long task: it is a pause" "$M" "This is a pause of a long task, not its end."
+t_has "long task: the pause note names the list" "$M" "$(list_path)"
+t_has "long task: the pause note asks for the handoff" "$M" "Second, write the handoff"
+t_no "long task: no natural stopping point" "$M" "natural stopping point"
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_tr 450000; run context-pressure.sh "$(cp_batch_json)" CTX_PRESSURE_LONG_THRESHOLD=400000
+t_has "long threshold from the environment" "$(msg_of)" "threshold 400000"
+new_env; mk_tr 100000; mkdir -p "$H/.claude/usage-feed"; printf '{"window":200000}' > "$H/.claude/usage-feed/context-$SID.json"
+lp_run "$LONGP"; mk_tr 165000; run context-pressure.sh "$(cp_batch_json)"
+t_has "long task in a 200K window: 80 percent" "$(msg_of)" "threshold 160000"
+
+# Stop: open items send the reply back while the list gets shorter.
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 3 1; stop_run "Rapor hazır."
+t_eq "stop with open items: sent back" "$(dec_of)" "block"
+t_has "stop with open items: count" "$(reason_of)" "3 open item(s)"
+t_has "stop with open items: list" "$(reason_of)" "$(list_path)"
+stop_run "Rapor hazır." true
+t_eq "no progress since the last block: let go" "$OUT" ""
+mk_list 2 2; stop_run "Rapor hazır." true
+t_eq "progress since the last block: sent back again" "$(dec_of)" "block"
+mk_list 0 4; stop_run "Bitti." true
+t_eq "list done: the turn ends" "$OUT" ""
+t_false "list done: no long task any more" test -e "$(long_file)"
+t_true "list done: the list stays" test -f "$(list_path)"
+
+new_env; mk_tr 100000; lp_run "$LONGP"; stop_run "Bitti."
+t_eq "no list file: sent back" "$(dec_of)" "block"
+t_has "no list file: says so" "$(reason_of)" "has no work list"
+stop_run "Bitti." true
+t_eq "no list file, second stop: let go" "$OUT" ""
+
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 3 1; stop_run "Karar gerekiyor.
+**DURAKLADI:** şifre gerekiyor, 3 madde açık"
+t_eq "a pause line ends the turn" "$OUT" ""
+t_true "a pause keeps the long task" test -f "$(long_file)"
+run context-pressure.sh "$(stop_json "Ajanlar çalışıyor." | jq -c '.background_tasks = [{id:"a1"}]')"
+t_eq "background work: the turn may end" "$OUT" ""
+run context-pressure.sh "$(stop_json "Bitti." | jq -c '.background_tasks = []')"
+t_eq "no background work: sent back" "$(dec_of)" "block"
+
+# A question of the user in the middle is answered without the check. "devam" turns it on.
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 3 1; lp_run "ne durumdayız?"; stop_run "3 madde açık."
+t_eq "another prompt: no check in that turn" "$OUT" ""
+lp_run "<task-notification>x</task-notification>"; stop_run "Bitti."
+t_eq "an event does not turn the check on" "$OUT" ""
+lp_run "devam et"; stop_run "Bitti."
+t_eq "devam: the check is on again" "$(dec_of)" "block"
+lp_run "evet, ikisi de"; stop_run "Bitti."
+t_eq "an answer of the user keeps the check on" "$(dec_of)" "block"
+lp_run "dur, bekle"; stop_run "Durdum."
+t_eq "the user stops it: no check" "$OUT" ""
+lp_run "devam"; mk_list 0 1; printf -- '- [-] dropped by the user\n' >> "$(list_path)"; stop_run "Bitti."
+t_eq "an item that the user dropped is not open" "$OUT" ""
+new_env; mk_tr 100000; lp_run "$LONGP"; stop_run "Bitti."; mk_list 2 0; stop_run "Bitti." true
+t_eq "the list was written after the first block: sent back again" "$(dec_of)" "block"
+new_env; mk_tr 100000; stop_run "Bitti."
+t_eq "a normal session is never sent back" "$OUT" ""
+
+# The next session goes on with the same list.
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 3 1; OLD="$SID"; OLDLIST="$(list_path)"
+mk_handoff "$OLD" 60 >/dev/null; mk_ended "$OLD" 30; ld_run startup "$ID_A"; C=$(ctx_of)
+t_has "next session: told to go on" "$C" "This session goes on with a long task: 3 open item(s) in ${OLDLIST}"
+t_false "next session: the old flag is gone" test -e "$S/$OLD.long"
+t_eq "next session: the flag names the same list" "$(head -n 1 "$S/$ID_A.long")" "$OLDLIST"
+SID="$ID_A"; lp_run "devam"; stop_run "Bitti."
+t_has "next session: the check uses the same list" "$(reason_of)" "$OLDLIST"
+new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 0 2; OLD="$SID"
+mk_handoff "$OLD" 60 >/dev/null; mk_ended "$OLD" 30; ld_run startup "$ID_A"
+t_no "next session: a done list is no long task" "$(ctx_of)" "long task"
+t_false "next session: no flag for a done list" test -e "$S/$ID_A.long"
+
 printf '%s: %s pass, %s fail\n' "$LABEL" "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then printf '%s\n' "$FAILS" | head -n 60; exit 1; fi
 exit 0

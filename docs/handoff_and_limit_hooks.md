@@ -49,6 +49,29 @@ Testler: `hooks/tests/run-tests.sh` (Grup A) ve `hooks/tests/run-ul-tests.sh` (G
 
 Grup A eşiği: `context-pressure.sh` 300000 token'da uyarır. Mod oturumun pencere boyutunu bildirirse ve `CTX_PRESSURE_WINDOW_PCT` (varsayılan 60) yüzdesi daha düşükse o eşik geçerlidir (200K pencerede 120000). `CTX_PRESSURE_THRESHOLD` ayarlıysa o kazanır. Mod yoksa 200K pencereli oturum 300K'ya hiç ulaşmaz, bu yüzden uyarı almaz.
 
+### Uzun görev (2026-12-24)
+
+Kullanıcı "bitene kadar durma" dediği bir güvenlik testini başlattı. 300K notu 302K'da geldi. Oturum notu bitirme nedeni saydı ve test 20 dakikada bitti. İki değişiklik yapıldı:
+
+1. 300K notu artık açıkça şunu söyler: bu not işi bitirme, kısaltma veya derinliği azaltma nedeni değildir.
+2. Uzun görev kuralı eklendi. Compact yoktur, kullanıcı böyle istedi.
+
+Uzun görev nasıl başlar: mesajda `#durma` sözcüğü veya "hiç durmadan yap", "bitene kadar durma", "bitmeden durma" gibi bir cümle varsa. Cümleler yalnız 3000 karaktere kadar olan mesajda sayılır. Kalıplar 30 günün 5895 mesajında ölçüldü: 24 eşleşme, hepsi gerçekten bu istekti.
+
+Uzun görevde ne değişir:
+
+- Not 300K yerine 550K'da gelir (`CTX_PRESSURE_LONG_THRESHOLD`). Pencere biliniyorsa eşik pencerenin %80'ini geçmez.
+- Oturum iş listesini `<proje>/.claude/<oturum-adı>-uzun-gorev-<session_id>.md` dosyasında tutar. `- [ ]` açık, `- [x]` biten, `- [-]` kullanıcının vazgeçtiği iştir.
+- Geniş okumalar ve bağımsız işler subagent'lara verilir. Böylece ana bağlam yavaş büyür.
+- 550K notu işi bitirmeyi değil, duraklamayı ister. Yanıtta `DURAKLADI: ...` satırı ve açık iş sayısı olur. Nihai rapor yazılmaz.
+- `/clear` sonrası yeni oturum aynı listeyi alır. "devam" yazınca onay sormadan ilk açık işten sürer. Açık onay isteyen adımlar yine onay ister.
+- Listede açık iş varken biten tur geri gönderilir. Liste kısaldıkça bu tekrarlanır. İlerleme yoksa tur biter, böylece hook oturumu döngüde tutmaz.
+
+Tur şu durumlarda geri gönderilmez: `DURAKLADI:` satırı var, arka planda iş sürüyor, kullanıcının mesajı soru işareti içeriyor veya "dur", "bekle", "iptal" ile başlıyor. Listede açık iş kalmayınca uzun görev kendiliğinden kapanır.
+
+Bayrak dosyası: `<state>/<session_id>.long`. Satırları: liste yolu, kontrol açık mı (`on` veya `off`), son geri göndermedeki açık iş sayısı.
+
+
 Hook kayıtları `~/.claude/settings.json` içindedir. Her kayıt `type: command`, `timeout: 5` taşır. `SessionStart` kaydının matcher'ı `startup|resume|clear|compact` olur ve `fork` yoktur. Grup B'nin `PostToolUse` matcher'ı `Write|Edit|MultiEdit|mcp__ccd_session_mgmt__get_usage` olur. Hook değişikliği çalışan oturumlarda sonraki araç grubunda geçerli olur, yeniden başlatma gerekmez.
 
 ---

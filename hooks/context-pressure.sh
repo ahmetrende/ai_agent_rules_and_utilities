@@ -78,6 +78,18 @@
 # (RDS-Inventory-handoff-20261217.md), and the /oturum pane, which finds a note only by the
 # session id in its name, showed the session as closed with no note.
 #
+# Long tasks (2026-12-24): a pentest that the user started with "bitene kadar durma" took the
+# 300K note for a reason to finish after 20 minutes. A prompt with #durma, or with a phrase of
+# LONG_RE, makes the session a long task: <state>/<session>.long holds the path of its work
+# list, "on" or "off" for the Stop check, and the open items at the last block. Then
+#   - the note comes at 550000 tokens (CTX_PRESSURE_LONG_THRESHOLD), at most 80 percent of the
+#     window, and asks for a pause, not for an end,
+#   - on Stop, a reply that leaves open items ("- [ ]") in the list is sent back, again and
+#     again while the list gets shorter. It passes with a line "DURAKLADI: ...", with running
+#     background work, or when the user's prompt was a question or a stop,
+#   - handoff-load.sh hands the flag and the list to the session after /clear.
+# The flag goes away when the list has no open item. No compaction: the user chose that.
+#
 # Worktree drafts (2026-12-03): in a Desktop worktree session (cwd under
 # <project>/.claude/worktrees/<wt>) the app refuses Write and Edit in <project>/.claude/. The
 # requests and the Stop reason then name draft paths in <project>/.claude/worktrees/<wt>/.claude
@@ -101,6 +113,14 @@ TR_OFFSET=10800
 BULK_MARKER='[oturum:toplu-devir]'
 NOTE_CURRENT_PREFIX='[oturum:not-guncel '
 HNOTE=""
+LNOTE=""
+# Phrases that ask for work without a stop. Measured on 5895 prompts of 30 days: 24 matches,
+# all of them such a request. (ç|c) in place of a bracket: a bracket is one byte in the C locale.
+LONG_RE="hi(ç|c) durma(dan)?([^[:alnum:]]|\$)"
+LONG_RE="$LONG_RE|(bitmeden|(bitene|bitirene|bitinceye|bitirinceye|tamamlanana) kadar) (hi(ç|c) |sakın |asla )?durma([^[:alnum:]]|\$)"
+LONG_RE="$LONG_RE|durmadan .{0,30}(bitir|yap|devam et|çalış|başla|ilerle|hallet)"
+LONG_RE="$LONG_RE|(don't|do not|never) stop (until|till)|keep (going|working) (until|till)"
+OPEN_ITEM_RE='^[[:space:]]*[-*] \[ \]'
 case "$0" in */*) HOOK_DIR="${0%/*}" ;; *) HOOK_DIR="." ;; esac
 DUMP_PY="$HOOK_DIR/handoff-dump.py"
 DETAIL_HEADINGS='## Decisions and reasons
@@ -338,6 +358,11 @@ resolve_handoff() { # project dir, name part, session id
 # added to the note, so one run gives one JSON object.
 emit() {
     local msg="$2"
+    if [ -n "$LNOTE" ]; then
+        msg="${LNOTE}${msg:+
+$msg}"
+        LNOTE=""
+    fi
     if [ -n "$HNOTE" ]; then
         msg="${msg:+$msg
 }$HNOTE"
@@ -495,15 +520,9 @@ stale_notes_text() { # handoff path, handoff mtime
     detail_age_text "$1" "$2"
 }
 
-# Stop: send the reply back once when it ends the turn with the CLEAR or COMPACT
-# line but the handoff was not written in this turn. Uses the globals of main.
-stop_check() {
-    local active msg p p_tr h hf title name want what reason hm said ds dt st
-
-    [ -e "$pending" ] || return 0
-    active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
-    [ "$active" = "true" ] && return 0
-
+# The text of the reply that ends the turn. Uses the globals of main.
+last_reply() {
+    local msg
     msg=$(jq -r '.last_assistant_message // empty | strings' <<<"$input" 2>/dev/null)
     if [ -z "$msg" ]; then
         # Versions without last_assistant_message: the newest assistant text record.
@@ -513,6 +532,104 @@ stop_check() {
                   | [(.message.content // [])[]? | select(type == "object" and .type == "text") | (.text // "") | strings]
                   | select(length > 0) | join("\n")) // empty' 2>/dev/null)
     fi
+    printf '%s' "$msg"
+}
+
+# True when the prompt asks for work without a stop. The phrases count only in a prompt of at
+# most 3000 characters (a long paste can quote them), the marker #durma in any prompt.
+long_ask() { # prompt
+    grep -q -E '(^|[[:space:]])#durma([^[:alnum:]_-]|$)' <<<"$1" && return 0
+    [ "${#1}" -le 3000 ] || return 1
+    grep -q -i -E "$LONG_RE" <<<"$1"
+}
+
+long_save() { # list path, on or off, open items at the last block
+    mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
+    printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "$STATE_DIR/$session.long" 2>/dev/null \
+        || log "could not write the long-task flag of $(clean "$session" 60)"
+}
+
+# UserPromptSubmit: start a long task (LNOTE gets its rules), or turn the Stop check of a
+# running one on or off. Events leave it as it is. Uses the globals of main.
+long_prompt() {
+    local prompt list dd on
+    prompt=$(jget prompt)
+    case "$prompt" in ''|'<'*|'[oturum:'*|'[AUTOMATIC CHECK'*|'[OTOMATİK KONTROL'*) return 0 ;; esac
+    list=$(head -n 1 "$STATE_DIR/$session.long" 2>/dev/null)
+    if long_ask "$prompt"; then
+        if [ -z "$list" ]; then
+            dd=$(draft_dir)
+            list="${dd:-$proj/.claude}/$(name_part "$(session_title "$transcript")" "$proj")-uzun-gorev-$session.md"
+            log "long task: $(clean "$session" 60)"
+        fi
+        long_save "$list" on ""
+        IFS= read -r -d '' LNOTE <<EOF
+Long task: the user asked for work without a stop until everything is done. If the prompt does not ask for that, ignore this note.
+1. Before the work starts, write the work list to ${list}: one line per item, '- [ ]' for open, '- [x]' for done, '- [-]' for dropped by the user. List every item that the request needs at full depth. Write findings and results under their item as soon as you have them. Never commit this file.
+2. Do not finish early, leave out items or lower the depth to save context. The context note of this hook comes later than usual in this session.
+3. Give broad reading and independent items to subagents, within the user's subagent rules. Each one writes its result to a file and returns a short summary, so that the main context stays small.
+4. End the turn only when the list has no '- [ ]' line. A pause is allowed for a decision that only the user can make, for a usage limit, for the context note, or when the user stops you: then end with a line that starts with 'DURAKLADI:' and gives the reason and the number of open items. A pause is never a final report.
+A Stop hook reads the list and sends an early end back.
+EOF
+        return 0
+    fi
+    [ -n "$list" ] || return 0
+    on=on
+    if [[ "$prompt" == *"?"* ]] || grep -q -i -E '^[[:space:]]*(dur|bekle|stop|iptal|vazgeç|bırak)([^[:alnum:]]|$)' <<<"$prompt"; then
+        on=off
+    fi
+    long_save "$list" "$on" ""
+}
+
+# Stop: send a reply back that ends a long task with open items. True when it was sent back.
+# Uses the globals of main.
+long_check() {
+    local list on last open active what
+    [ -f "$STATE_DIR/$session.long" ] || return 1
+    { IFS= read -r list; IFS= read -r on; IFS= read -r last; } < "$STATE_DIR/$session.long"
+    open=-1
+    [ -f "$list" ] && open=$(grep -c -E "$OPEN_ITEM_RE" "$list" 2>/dev/null)
+    if [ "$open" -eq 0 ]; then
+        rm -f "$STATE_DIR/$session.long"
+        log "long task done: $(clean "$session" 60)"
+        return 1
+    fi
+    [ "$on" = "on" ] || return 1
+    # Work in the background wakes the session again: this is no end.
+    [ "$(jq -r '(.background_tasks // []) | length' <<<"$input" 2>/dev/null)" = "0" ] || return 1
+    last_reply | sed -e 's/^[[:space:]>*_`#-]*//' | grep -q '^DURAKLADI' && return 1
+    active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
+    if [ "$active" = "true" ] && [ -n "$last" ]; then
+        # Sent back in this turn already: go on only while the list gets shorter (or was
+        # written at last), so that the hook never holds a session in a loop.
+        if [ "$open" -ge "$last" ] && [ "$last" -ne -1 -o "$open" -eq -1 ]; then
+            log "long task: no progress in $(clean "$session" 60), turn ends with $open open item(s)"
+            return 1
+        fi
+    fi
+    long_save "$list" on "$open"
+    if [ "$open" -eq -1 ]; then
+        what="this long task has no work list yet. Write ${list} with every item that the request needs at full depth ('- [ ]' open, '- [x]' done), then do the open items."
+    else
+        what="${open} open item(s) are left in ${list}. Go on with the first open item, at the same depth."
+    fi
+    jq -n -c --arg r "Long task check (context-pressure hook): the user asked for work without a stop, and ${what} Do not shorten items to close them. Mark an item done only when its work is done. If you must pause (a decision only the user can make, a usage limit, the context note, or the user stopped you or asked for something else), end the reply with a line that starts with 'DURAKLADI:' and gives the reason and the number of open items." \
+        '{decision: "block", reason: $r}' \
+        || { log "could not build output JSON"; return 1; }
+    log "long task: $open open item(s) in $(clean "$session" 60), reply sent back"
+    return 0
+}
+
+# Stop: send the reply back once when it ends the turn with the CLEAR or COMPACT
+# line but the handoff was not written in this turn. Uses the globals of main.
+stop_check() {
+    local active msg p p_tr h hf title name want what reason hm said ds dt st
+
+    [ -e "$pending" ] || return 0
+    active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
+    [ "$active" = "true" ] && return 0
+
+    msg=$(last_reply)
     has_clear_line "$msg" || return 0
 
     # Turn start: the time stored by UserPromptSubmit, or the newest prompt or event
@@ -722,9 +839,19 @@ prune_context_files() {
 
 # The threshold in tokens. CTX_PRESSURE_THRESHOLD wins when it is set. Otherwise 300000,
 # or CTX_PRESSURE_WINDOW_PCT (default 60) percent of the session's context window when
-# that is lower: a 200K window warns at 120000, a 1M window at 300000.
+# that is lower: a 200K window warns at 120000, a 1M window at 300000. A long task has
+# CTX_PRESSURE_LONG_THRESHOLD (default 550000), or 80 percent of the window when that is lower.
 pick_threshold() { # session id
     local t pct w
+    if [ -f "$STATE_DIR/$1.long" ]; then
+        t="${CTX_PRESSURE_LONG_THRESHOLD:-}"
+        { [[ $t =~ $re_num ]] && [ "${#t}" -le 9 ]; } || t=550000
+        t=$(( 10#$t ))
+        w=$(context_window "$1")
+        [ -n "$w" ] && [ "$(( w * 80 / 100 ))" -lt "$t" ] && t=$(( w * 80 / 100 ))
+        printf '%s' "$t"
+        return 0
+    fi
     t="${CTX_PRESSURE_THRESHOLD:-}"
     if [ -n "$t" ]; then
         if ! [[ $t =~ $re_num ]] || [ "${#t}" -gt 9 ]; then
@@ -863,7 +990,7 @@ turn_request() {
 main() {
     local transcript session cwd proj phash pending threshold ctx bucket last state
     local title name handoff msg re_sid re_num ev agent gitnote step shown ctxk
-    local detail detail_rules prompt sizetxt touchtxt dd draftpending f
+    local detail detail_rules prompt sizetxt touchtxt dd draftpending f lead
 
     re_sid='^[A-Za-z0-9_-]{1,128}$'
     re_num='^[0-9]+$'
@@ -907,6 +1034,7 @@ main() {
         log "payload has no transcript_path"
         return
     fi
+    [ "$ev" = "UserPromptSubmit" ] && long_prompt
     # The first prompt of a session can arrive before the transcript file exists.
     [ -e "$transcript" ] || return
     if [ ! -r "$transcript" ]; then
@@ -927,7 +1055,7 @@ main() {
     if [ "$ev" = "Stop" ]; then
         # Worktree drafts first: the check must see the copied files.
         promote_drafts
-        stop_check
+        long_check || stop_check
         return
     fi
     # Drafts are copied without a request too: a compaction removes the request marker, and
@@ -1045,9 +1173,21 @@ EOF
     gitnote=$(git_note "$proj" "$handoff")
     handoff_body "$handoff" "$name" "$title" "$detail" "$detail_rules"
 
+    if [ -f "$STATE_DIR/$session.long" ]; then
+        f=$(head -n 1 "$STATE_DIR/$session.long")
+        IFS= read -r -d '' lead <<EOF
+This is a pause of a long task, not its end. Finish the item you are on at full depth. Do not write a final report, do not drop or shorten open items and do not lower the depth. Bring the work list ${f} up to date: open items, findings so far, next step. Say in READ FIRST of the handoff that the long task goes on from the first open item of that list, at the same depth. Then end your reply with a line 'DURAKLADI: ...' that gives the number of open items and tells the user to type /clear and then 'devam'. After it comes
+EOF
+    else
+        IFS= read -r -d '' lead <<EOF
+Keep working on the current request as usual. This note is no reason to end the task, to shorten it or to lower its depth. If the user asked to go on until the work is done, go on: write the notes below and keep working. Only at a natural stopping point (a verified unit of work is done, not the middle of a task) end your reply with
+EOF
+    fi
+    lead="${lead%$'\n'}"
+
     IFS= read -r -d '' msg <<EOF
 Context pressure: the main thread is at about ${ctx} tokens (threshold ${threshold}).
-Keep working on the current request as usual. Only at a natural stopping point (a verified unit of work is done, not the middle of a task) end your reply with ONE final line: CLEAR or COMPACT, the context size as ~${ctxk} tokens (a later 'Context size' note of this hook gives a newer number: use the newest one), a one-line reason, the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; after each write of the handoff this hook sends a 'Handoff time' note with it), and the handoff path. If a usage-limit hook also asks for a warning line and a prompt block at the end of the reply, put the CLEAR or COMPACT line right before that block: the block stays last.
+${lead} ONE final line: CLEAR or COMPACT, the context size as ~${ctxk} tokens (a later 'Context size' note of this hook gives a newer number: use the newest one), a one-line reason, the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; after each write of the handoff this hook sends a 'Handoff time' note with it), and the handoff path. If a usage-limit hook also asks for a warning line and a prompt block at the end of the reply, put the CLEAR or COMPACT line right before that block: the block stays last.
 Default to CLEAR. Choose COMPACT only when live reasoning or unsaved material exists that cannot be written down. Passwords, tokens and other secrets count: never put them in the handoff.
 EOF
     msg="${msg}${BODY}${gitnote}"
@@ -1059,4 +1199,6 @@ trim_log
 main 2>>"$LOG"
 # A handoff time note that no other note carried goes out alone (PostToolBatch only).
 [ -n "$HNOTE" ] && emit PostToolBatch "" 2>>"$LOG"
+# So do the rules of a long task (UserPromptSubmit only).
+[ -n "$LNOTE" ] && emit UserPromptSubmit "" 2>>"$LOG"
 exit 0

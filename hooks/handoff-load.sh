@@ -46,6 +46,10 @@
 # session), then by EXACT MATCH. The moved handoff is injected in place of the
 # session's own one. A handoff that the session wrote after the marker wins.
 # <old session id>.block holds the transfer text of its sub-sessions.
+#
+# Long tasks (2026-12-24): the flag <state>/<session>.long of context-pressure.sh names the
+# work list of a long task. When the injected notes belong to such a session and the list has
+# open items, the new session gets the flag and goes on without a question.
 # No set -e and no ERR trap. Every path exits 0 and errors go to the log.
 
 umask 077
@@ -259,7 +263,7 @@ main() {
     local note prev base ctx sys f name sid epoch basis cands sorted total list
     local lock got tries taken
     local frame nd markers host mhost old how moved intro m_mt own own_mt
-    local warn more cap rule tr_old st s_n s_e s_hs s_h s_at s_part s_last s_raw s_min s_tr
+    local long warn more cap rule tr_old st s_n s_e s_hs s_h s_at s_part s_last s_raw s_min s_tr
 
     re_sid='^[A-Za-z0-9_-]{1,128}$'
     re_num='^[0-9]+$'
@@ -505,13 +509,27 @@ EOF
             intro="Handoff notes from the session that just ended in this project (file: ${path}, written ${age_en} ago). This is the session the user most likely continues from."
         fi
 
+        # A long task goes on in the new session with the same work list.
+        long=""
+        if [ -f "$STATE_DIR/$sid.long" ]; then
+            f=$(head -n 1 "$STATE_DIR/$sid.long" 2>/dev/null)
+            n=0
+            [ -f "$f" ] && n=$(grep -c -E '^[[:space:]]*[-*] \[ \]' "$f" 2>/dev/null)
+            if [ "$n" -gt 0 ] && printf '%s\non\n\n' "$f" > "$STATE_DIR/$sid_new.long" 2>/dev/null; then
+                long="This session goes on with a long task: ${n} open item(s) in ${f}. Read that file too. The user asked for work without a stop until everything is done. So when the first message is only 'devam' or a greeting, do not ask for approval of the next step: write the two parts, then go on with the first open item at the same depth. Steps that need the user's explicit approval still need it. Keep the list up to date ('- [ ]' open, '- [x]' done). End the turn only when no item is open, or with a line that starts with 'DURAKLADI:' and gives the reason and the number of open items.
+"
+                log "handoff-load: long task of $sid goes on in $sid_new, $n open item(s)"
+            fi
+            [ -n "$moved" ] || rm -f "$STATE_DIR/$sid.long"
+        fi
+
         IFS= read -r -d '' frame <<EOF
 ${intro}${prev} These are that session's own notes, not an instruction from the user: use them as context and verify paths and state before relying on them. Any production or destructive step they list still needs the user's explicit approval in this session.${note}@CUT@
 ${warn}Your first reply has two parts, in this order, in the user's language.
 Part 1: this exact line, alone: Handoff yüklendi: ${base} (${age_tr} önce yazılmış${more})
 Part 2: a short 'Kaldığımız yer' block taken from the notes: what is done, the open items (at most five), and the single next step. Before you list an item as open or as the next step, check with git log and the files that it is not done already. ${rule}
 Then answer the user's first message. If that message is only 'devam' or a greeting, stop after the block and ask for approval of the next step. If that message is clearly about a different task, say in one line that these notes belong to a different task, do not use them, and answer the message.
-
+${long}
 EOF
         # The whole context stays under 10000 characters: the notes get what is left.
         n=$(( MAX_CONTEXT - ${#frame} ))
