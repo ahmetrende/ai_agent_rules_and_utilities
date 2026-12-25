@@ -367,7 +367,7 @@ test('an older lower reading with the same resetsAt does not lower the percent',
   const old = seedFeed(
     [
       { kind: 'five_hour', percentUsed: 97, resetsAt: WINDOWS[0]!.resetsAt },
-      { kind: 'seven_day', percentUsed: 80, resetsAt: WINDOWS[1]!.resetsAt },
+      { kind: 'seven_day', percentUsed: 90, resetsAt: WINDOWS[1]!.resetsAt },
       { kind: 'seven_day_opus', percentUsed: 12, resetsAt: WINDOWS[1]!.resetsAt },
     ],
     NOW_S + 300,
@@ -377,7 +377,7 @@ test('an older lower reading with the same resetsAt does not lower the percent',
   const r = feedOf(w)
   expect(r.five.pct).toBe(97)
   expect(r.windows[0].percentUsed).toBe(97)
-  // The incoming seven_day is higher than the old one: it wins.
+  // The incoming seven_day is one point higher than the old one: the higher one wins.
   expect(r.week.pct).toBe(91)
   // A kind that only the old reading has is kept.
   expect(r.windows.map((x: { kind: string }) => x.kind)).toEqual(['five_hour', 'seven_day', 'seven_day_opus'])
@@ -387,12 +387,60 @@ test('an older lower reading with the same resetsAt does not lower the percent',
 })
 
 test('a reset time that differs by milliseconds is the same window', async ($, on) => {
-  const old = seedFeed([{ kind: 'five_hour', percentUsed: 97, resetsAt: '2026-10-27T10:40:00.521Z' }], NOW_S - 100)
+  const old = seedFeed([{ kind: 'five_hour', percentUsed: 97, resetsAt: '2026-10-27T10:40:00.521Z' }], NOW_S + 10)
   const w = world(on, ENV, undefined, { [FEED]: old })
   await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
   const r = feedOf(w)
   // WINDOWS[0] resets at 10:40:00.061Z with 22.5 %: the old 97 % stays.
   expect(r.five.pct).toBe(97)
+})
+
+// 2026-12-25: the weekly count went from 61 % to 4 % in the middle of a window (same
+// resetsAt). The old rule "a percent never goes down" kept 61 % in the file.
+const week = (percentUsed: number) => ({ ...WINDOWS[1]!, percentUsed })
+
+test('new figures far below the old ones lower the percent of the same window', async ($, on) => {
+  const w = world(on, ENV, undefined, { [FEED]: seedFeed([week(61)], NOW_S - 60) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!, week(4)], changed: ['rateLimits'] })
+  expect(feedOf(w).week.pct).toBe(4)
+  expect(feedOf(w).mts).toBe(NOW_S)
+})
+
+test('new figures up to 2 points below the old ones keep the old percent', async ($, on) => {
+  const w = world(on, ENV, undefined, { [FEED]: seedFeed([week(61)], NOW_S - 60) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!, week(59)], changed: ['rateLimits'] })
+  expect(feedOf(w).week.pct).toBe(61)
+})
+
+test('a measurement without new figures does not bring a percent back up', async ($, on) => {
+  const w = world(on, ENV)
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!, week(61)], changed: ['rateLimits'] })
+  // Another session wrote the figures after the drop.
+  w.disk.set(FEED, seedFeed([WINDOWS[0]!, week(4)], NOW_S + 30))
+  await w.clock.advance(40_000)
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!, week(61)], changed: ['promptCache'] })
+  expect(feedOf(w).week.pct).toBe(4)
+  expect(feedOf(w).mts).toBe(NOW_S + 30)
+})
+
+test('a tick with old figures does not bring a percent back up', async ($, on) => {
+  const w = world(on, ENV)
+  await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
+  w.disk.set(FEED, seedFeed([WINDOWS[0]!, week(4)], NOW_S + 30))
+  await w.clock.advance(61_000)
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  const r = feedOf(w)
+  expect(r.event).toBe('tick')
+  expect(r.week.pct).toBe(4)
+})
+
+test('a measurement without new figures does not claim a newer measure time', async ($, on) => {
+  const w = world(on, ENV)
+  await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
+  await w.clock.advance(40_000)
+  await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['context'] })
+  expect(feedOf(w).ts).toBe(NOW_S + 40)
+  expect(feedOf(w).mts).toBe(NOW_S)
 })
 
 test('a higher new reading wins although its reset time is a few milliseconds earlier', async ($, on) => {

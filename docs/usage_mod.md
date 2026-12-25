@@ -120,13 +120,16 @@ Sorun: uzun araç döngüsündeki oturum eski değerini (ör. five_hour %90) yen
 
 Çözüm: mod `feed` dosyasını yazmadan önce `$.fs.read` ile okur. Dosya yoksa, okunamıyorsa veya JSON geçersizse "dosya yok" sayılır. Birleştirme pencere türü (`kind`) başına yapılır:
 
-- Aynı `resetsAt` ve eski okumada daha yüksek `percentUsed`: eski yüzde korunur.
+- Aynı `resetsAt` ve fark en çok 2 puan: yüksek olan kalır.
+- Aynı `resetsAt` ve fark 2 puandan büyük: `mts` değeri daha yeni olan kazanır (2026-12-25, bkz. aşağısı).
 - Eski okumada daha geç `resetsAt`: eski pencere korunur (gelen okuma eski pencereden).
 - Gelen okumada daha geç `resetsAt`: gelen pencere kazanır.
 - Yalnız eski okumada olan tür: korunur.
 - `five` ve `week` birleşmiş pencerelerden türetilir.
 
-Alanlar: `ts` yazma anı olarak kalır (heartbeat, `usage-limit.sh` tazelik için okur). Yeni `mts` değerlerin ölçüldüğü andır. `session.measure` için şimdi, heartbeat için bu modülün son `session.measure` zamanı. Birleştirmede eski okumadan bir değer geldiyse `mts = max(kendi mts, eski mts)`. Eski dosyada `mts` yoksa 0 sayılır.
+Alanlar: `ts` yazma anı olarak kalır (heartbeat, `usage-limit.sh` tazelik için okur). Yeni `mts` değerlerin ölçüldüğü andır. Bu, modülün `changed` listesinde `rateLimits` olan son `session.measure` zamanıdır. Yalnız context veya cache değişince gelen `session.measure` yeni değer getirmez. Birleştirmede `mts = max(kendi mts, eski mts)`. Eski dosyada `mts` yoksa 0 sayılır.
+
+2026-12-25'e kadar aynı pencerede yüzde hiç düşmüyordu. O gün haftalık sayaç aynı `resetsAt` ile %61'den %4'e indi. Dosyada %61 kaldı ve `usage-limit.sh` bu değeri okudu. Kural bu yüzden değişti. Açık oturumlar eski modülü kullanmayı sürdürür. Eski modül eski yüzdeyi geri yazarsa yeni modülün ilk yeni okuması onu düzeltir.
 
 Sınır: okuma ile yazma arasında atomiklik yoktur. İki oturum aynı anda yazarsa yarış kalır.
 

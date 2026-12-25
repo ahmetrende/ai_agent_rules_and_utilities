@@ -9,10 +9,16 @@ import type { EngineInterface, Register, Timer } from 'claude-code'
 // a window moved. It changes no hook, no setting and no tool call.
 //
 // Two sessions of one account write the same feed file. Before it writes, the mod reads the
-// file and merges per window kind: inside the same window a percent never goes down, and a
-// later resetsAt wins. "ts" is the time of the write (the heartbeat); "mts" is the time the
-// figures were measured. The history file is read back from disk, so it keeps the readings
-// of all sessions.
+// file and merges per window kind: a later resetsAt wins. Inside the same window the newer
+// figures win when the two are more than DROP_POINTS apart, else the higher ones. "ts" is the
+// time of the write (the heartbeat); "mts" is the time the figures were measured. The history
+// file is read back from disk, so it keeps the readings of all sessions.
+//
+// Until 2026-12-25 a percent never went down inside a window. That day the weekly count was
+// set back from 61 % to 4 % with the same resetsAt: the file kept 61 %, and usage-limit.sh
+// would have stopped sessions for a limit that was not near. A session.measure is no proof of
+// new figures (it also comes when only the context or the prompt cache changed), so the time
+// of the figures is the last session.measure whose "changed" names rateLimits.
 //
 // B16: each write also puts <config>/usage-feed/context-<session id>.json with the context
 // window size of the session, which only the engine knows (for hooks/context-pressure.sh).
@@ -57,8 +63,8 @@ const REFRESH_MS = 60_000
 
 // Time of the last write; a reload starts it over, which only means one early write.
 let lastWrite = 0
-// Time of this module's last session.measure: the mts of a heartbeat reading.
-let lastMeasure = 0
+// Time of this module's last session.measure with new figures; 0 before the first one.
+let lastFigures = 0
 // True once a session.measure came in the current main turn; a reload starts it false.
 let isFresh = false
 // The windows of the last reading this module showed, and the status text it drew last.
@@ -84,6 +90,8 @@ type Reading = {
 
 // Two reset times this close belong to the same window.
 const SAME_WINDOW_S = 300
+// Readings of two sessions seconds apart can differ by a point or two: the higher one stays.
+const DROP_POINTS = 2
 
 const epoch = (iso?: string): number => {
   if (typeof iso !== 'string') return 0
@@ -184,11 +192,11 @@ const readOld = async ($: EngineInterface, path: string) => {
   }
 }
 
-// A stale reading must not overwrite a newer one. Per kind: inside the same window the
-// percent never goes down; a later resetsAt wins; a kind only the old reading has is kept.
-// `fromOld` is true when any figure of the result came from the old reading.
-const merge = (old: readonly Window[], incoming: readonly Window[]) => {
-  let fromOld = false
+// A stale reading must not overwrite a newer one. Per kind: a later resetsAt wins; inside the
+// same window the newer figures win when they are more than DROP_POINTS apart, else the higher
+// ones; a kind only the old reading has is kept. `isNewer`: the incoming figures were measured
+// after the old ones.
+const merge = (old: readonly Window[], incoming: readonly Window[], isNewer: boolean) => {
   const out: Window[] = incoming.map(w => {
     const o = old.find(x => x.kind === w.kind)
     if (!o) return w
@@ -197,25 +205,23 @@ const merge = (old: readonly Window[], incoming: readonly Window[]) => {
     // One window: its reset time can differ by a few milliseconds between readings
     // (seen 2026-11-23: .521Z, then .476Z for the same 5-hour window).
     if (Math.abs(oldEnd - newEnd) <= SAME_WINDOW_S) {
-      if (o.percentUsed > w.percentUsed) {
-        fromOld = true
+      const isFar = Math.abs(o.percentUsed - w.percentUsed) > DROP_POINTS
+      if (isFar ? !isNewer : o.percentUsed > w.percentUsed) {
         return { ...w, percentUsed: o.percentUsed }
       }
       return w
     }
     if (oldEnd > newEnd) {
-      fromOld = true
       return o
     }
     return w
   })
   for (const o of old) {
     if (!incoming.some(w => w.kind === o.kind)) {
-      fromOld = true
       out.push(o)
     }
   }
-  return { windows: out, fromOld }
+  return out
 }
 
 // The history on disk, one JSON object per line; bad lines are skipped.
@@ -256,9 +262,9 @@ const record = async (
   if (windows.length === 0) return
   const { dir, acct } = await place($)
   const ts = Math.floor((await $.clock.now()) / 1000)
-  // mts: when the figures were measured. A tick shows the figures of the last measure.
-  let mts = event === 'measure' ? ts : lastMeasure || ts
-  if (event === 'measure') lastMeasure = ts
+  // mts: when the figures were measured. Only a measure that names rateLimits has new ones.
+  if (event === 'measure' && changed.includes('rateLimits')) lastFigures = ts
+  let mts = lastFigures || ts
   const sid = await $.session.id()
   const feedPath = `${dir}/feed-${acct}.json`
   const canWrite = Boolean(dir && acct)
@@ -267,9 +273,8 @@ const record = async (
     // Another session of this account may have written newer figures since.
     const old = await readOld($, feedPath)
     if (old) {
-      const m = merge(old.windows, windows)
-      merged = m.windows
-      if (m.fromOld) mts = Math.max(mts, old.mts)
+      merged = merge(old.windows, windows, lastFigures >= old.mts)
+      mts = Math.max(lastFigures, old.mts) || ts
     }
   }
   const reading: Reading = {
