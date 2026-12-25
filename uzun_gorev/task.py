@@ -1,0 +1,335 @@
+"""The folder of a long task: settings, state, list, requests, and the queue of all tasks.
+
+Everything about a task is in its folder, so the runner and the CLI share no memory and
+the runner can start again at any moment. Files: gorev.md (front matter + the request of
+the user), liste.md, durum.json, olaylar.log, istekler/, bulgular/, notlar/, rapor.md.
+"""
+import contextlib
+import fcntl
+import json
+import os
+import re
+import time
+import unicodedata
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+
+from uzun_gorev import worklist
+
+TR_OFFSET = 3 * 3600  # Turkey keeps UTC+3 all year
+STATES = ("kuyrukta", "calisiyor", "limit-bekliyor", "haftalik-limit", "karar-bekliyor",
+          "duraklatildi", "durdu", "iptal", "bitti")
+CLOSED_STATES = ("iptal", "bitti")
+RUNNING_STATES = ("calisiyor", "limit-bekliyor")  # the runner owns the task
+SECTION_KINDS = ("dur", "dur-2", "dur-limit", "not-haftalik")  # written by the runner for one section
+KILL_KINDS = ("duraklat-hemen", "iptal")  # for the runner, never given to the section
+USER_STOP_KINDS = ("iptal", "duraklat-hemen", "duraklat")  # strongest first
+KINDS = ("mesaj", "duraklat") + SECTION_KINDS + KILL_KINDS
+APPROVAL_HEADINGS = ("## Önceden onaylananlar", "## Kararlar")
+MAX_WEEKLY_CAP = 95
+DEFAULTS: Dict[str, Any] = {"worktree": False, "mcp": False, "model": "", "haftalik-tavan": 80, "izinler": []}
+
+
+class TaskError(Exception):
+    """A problem that the user can fix. The text is shown to the user."""
+
+
+def root() -> str:
+    return os.path.realpath(os.path.expanduser(os.environ.get("UZUN_GOREV_HOME") or "~/uzun-gorev"))
+
+
+def slug(name: str) -> str:
+    text = name.translate(str.maketrans("ıİIŞşĞğÜüÖöÇç", "iiissgguuoocc")).lower()
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", text)[:40].strip("-") or "gorev"
+
+
+def stamp(epoch: float, form: str = "%Y-%m-%d %H:%M:%S") -> str:
+    return time.strftime(form, time.gmtime(epoch + TR_OFFSET))
+
+
+def read_text(path: str) -> str:
+    # surrogateescape and newline="" keep the bytes that a section or an editor wrote.
+    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as handle:
+        return handle.read()
+
+
+def write_text(path: str, text: str) -> None:
+    temp = "%s.%d.tmp" % (path, os.getpid())
+    with open(temp, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+        handle.write(text)
+    os.replace(temp, path)
+
+
+def _front_matter(text: str) -> Dict[str, str]:
+    match = re.match(r"---\r?\n(.*?)\r?\n---(?:\r?\n|$)", text, re.S)
+    if not match:
+        raise TaskError("gorev.md dosyasının başında ayar bölümü (---) yok.")
+    pairs = (line.split(":", 1) for line in match.group(1).splitlines() if ":" in line)
+    return {key.strip(): value.strip() for key, value in pairs}
+
+
+def _yes_no(key: str, value: str) -> bool:
+    if value.lower() in ("evet", "hayir", "hayır", ""):
+        return value.lower() == "evet"
+    raise TaskError("%s ayarı evet veya hayir olmalı: %s" % (key, value))
+
+
+def weekly_cap(value: str) -> int:
+    match = re.match(r"%?(\d{1,3})\s*(?:#.*)?$", value)
+    if not match or not 1 <= int(match.group(1)) <= MAX_WEEKLY_CAP:
+        raise TaskError("haftalik-tavan 1 ile %d arasında bir sayı olmalı: %s" % (MAX_WEEKLY_CAP, value))
+    return int(match.group(1))
+
+
+def parse_settings(text: str) -> Dict[str, Any]:
+    raw = _front_matter(text)
+    settings = dict(DEFAULTS)
+    for key in ("ad", "klasor", "organizasyon"):
+        settings[key] = raw.get(key, "")
+        if not settings[key]:
+            raise TaskError("gorev.md içinde %s ayarı boş." % key)
+    settings["klasor"] = os.path.expanduser(settings["klasor"])
+    for key in ("worktree", "mcp"):
+        settings[key] = _yes_no(key, raw.get(key, ""))
+    settings["model"] = raw.get("model", "")
+    if raw.get("haftalik-tavan"):
+        settings["haftalik-tavan"] = weekly_cap(raw["haftalik-tavan"])
+    # Commas inside parentheses belong to the pattern: "Bash(git push origin a, b)".
+    rules = re.split(r",(?![^()]*\))", raw.get("izinler", ""))
+    settings["izinler"] = [rule.strip() for rule in rules if rule.strip()]
+    return settings
+
+
+class Task:
+    def __init__(self, folder: str) -> None:
+        self.folder = os.path.realpath(folder)
+        self.name = os.path.basename(self.folder)
+
+    def path(self, *parts: str) -> str:
+        return os.path.join(self.folder, *parts)
+
+    # ------------------------------------------------------------ files
+
+    @property
+    def settings(self) -> Dict[str, Any]:
+        return parse_settings(self._text("gorev.md"))
+
+    def _text(self, name: str) -> str:
+        try:
+            return read_text(self.path(name))
+        except OSError as exc:
+            raise TaskError("%s okunamadı: %s" % (self.path(name), exc.strerror))
+
+    def set_setting(self, key: str, value: str) -> None:
+        head, body = re.match(r"(---\r?\n.*?\r?\n)(---.*)$", self._text("gorev.md"), re.S).groups()
+        line = "%s: %s\n" % (key, value)
+        head, changed = re.subn(r"(?m)^%s:.*\n" % re.escape(key), lambda _: line, head)
+        write_text(self.path("gorev.md"), head + ("" if changed else line) + body)
+
+    def list_text(self) -> str:
+        try:
+            return read_text(self.path("liste.md"))
+        except FileNotFoundError:
+            return ""
+
+    def write_list(self, text: str) -> None:
+        write_text(self.path("liste.md"), text)
+
+    def approvals(self) -> str:
+        """The approval and decision sections of gorev.md, whole. Empty when both are empty."""
+        found = []
+        for block in re.split(r"(?m)^(?=##? )", self._text("gorev.md")):
+            heading, _, body = block.partition("\n")
+            if heading.strip() in APPROVAL_HEADINGS and body.strip():
+                found.append(heading.strip() + "\n" + body.strip("\r\n"))
+        return "\n\n".join(found)
+
+    def add_decision(self, line: str) -> None:
+        text = self._text("gorev.md")
+        if not text.endswith("\n"):
+            text += "\n"
+        heading = APPROVAL_HEADINGS[1]
+        match = re.search(r"(?m)^%s[ \t]*\r?\n" % re.escape(heading), text)
+        if not match:
+            text += "\n%s\n%s\n" % (heading, line)
+        else:
+            after = re.search(r"(?m)^##? ", text[match.end():])
+            end = match.end() + after.start() if after else len(text)
+            text = "%s\n%s\n%s%s" % (text[:end].rstrip(), line, "\n" if after else "", text[end:])
+        write_text(self.path("gorev.md"), text)
+
+    def log(self, message: str) -> None:
+        with open(self.path("olaylar.log"), "a", encoding="utf-8", errors="replace") as handle:
+            handle.write("%s %s\n" % (stamp(time.time()), " ".join(message.split())))
+
+    # ------------------------------------------------------------ state
+
+    @contextlib.contextmanager
+    def _locked(self) -> Iterator[None]:
+        with open(self.path(".durum.kilit"), "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield
+
+    def state(self) -> Dict[str, Any]:
+        path = self.path("durum.json")
+        try:
+            state = json.loads(read_text(path))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            raise TaskError("durum dosyası okunamadı: %s (%s)" % (path, exc))
+        if not isinstance(state, dict):
+            raise TaskError("durum dosyası bozuk: %s" % path)
+        return state
+
+    def _save(self, state: Dict[str, Any]) -> Dict[str, Any]:
+        write_text(self.path("durum.json"), json.dumps(state, ensure_ascii=False, indent=1) + "\n")
+        return state
+
+    def update(self, **fields: Any) -> Dict[str, Any]:
+        with self._locked():
+            return self._save(dict(self.state(), **fields))
+
+    def change(self, allowed: Sequence[str], **fields: Any) -> bool:
+        """update(), but only when the task is in one of the allowed states."""
+        with self._locked():
+            state = self.state()
+            if state.get("durum") not in allowed:
+                return False
+            self._save(dict(state, **fields))
+            return True
+
+    # ------------------------------------------------------------ requests
+
+    def _requests(self, suffixes: Sequence[str]) -> List[Tuple[str, str]]:
+        """(file name, kind) of the requests, oldest first."""
+        try:
+            names = sorted(os.listdir(self.path("istekler")))
+        except FileNotFoundError:
+            return []
+        found = []
+        for name in names:
+            match = re.match(r"\d+-([a-z0-9-]+)\.(\w+)$", name)
+            if match and match.group(2) in suffixes:
+                found.append((name, match.group(1)))
+        return found
+
+    def _move_request(self, name: str, suffix: str) -> Optional[str]:
+        target = self.path("istekler", name.rsplit(".", 1)[0] + "." + suffix)
+        try:
+            os.rename(self.path("istekler", name), target)
+        except FileNotFoundError:  # another process took it
+            return None
+        return target
+
+    def add_request(self, kind: str, text: str) -> str:
+        if kind not in KINDS:
+            raise ValueError(kind)
+        os.makedirs(self.path("istekler"), exist_ok=True)
+        path = self.path("istekler", "%d-%s.txt" % (time.time_ns(), kind))
+        write_text(path, text)
+        return path
+
+    def pending_requests(self) -> List[Tuple[str, str]]:
+        return [(kind, read_text(self.path("istekler", name))) for name, kind in self._requests(("txt",))]
+
+    def take_requests(self) -> List[Tuple[str, str]]:
+        """The pending requests for the section, each one only once."""
+        taken = []
+        for name, kind in self._requests(("txt",)):
+            path = self._move_request(name, "iletildi") if kind not in KILL_KINDS else None
+            if path:
+                taken.append((kind, read_text(path)))
+        return taken
+
+    def drop_section_requests(self) -> None:
+        """A stop request belongs to one section. The next section must not get it."""
+        for name, kind in self._requests(("txt",)):
+            if kind in SECTION_KINDS:
+                self._move_request(name, "kapandi")
+
+    def user_stop(self) -> Optional[str]:
+        """The strongest pause or cancel request that the runner has not closed yet.
+
+        A delivered request counts too: the section got it, but the state did not change yet.
+        """
+        kinds = {kind for _, kind in self._requests(("txt", "iletildi"))}
+        return next((kind for kind in USER_STOP_KINDS if kind in kinds), None)
+
+    def close_user_stop(self) -> None:
+        for name, kind in self._requests(("txt", "iletildi")):
+            if kind in USER_STOP_KINDS:
+                self._move_request(name, "kapandi")
+
+
+# ---------------------------------------------------------------- queue
+
+
+def submit(folder: str) -> Task:
+    """Check a folder that the skill wrote and put it into the queue."""
+    task = Task(folder)
+    if os.path.dirname(task.folder) != root():
+        raise TaskError("Görev klasörü %s altında olmalı: %s" % (root(), task.folder))
+    if os.path.exists(task.path("durum.json")):
+        raise TaskError("Bu görev zaten başlatıldı: %s" % task.name)
+    settings = task.settings
+    if not os.path.isdir(settings["klasor"]):
+        raise TaskError("Çalışma klasörü bulunamadı: %s" % settings["klasor"])
+    if not os.path.isfile(task.path("liste.md")):
+        raise TaskError("Görev klasöründe liste.md yok: %s" % task.folder)
+    text = worklist.number_rows(task.list_text())
+    if not worklist.counts(text)[worklist.OPEN]:
+        raise TaskError("liste.md içinde açık iş yok. Satır biçimi: - [ ] 1. <iş> → bulgular/01-<ad>.md")
+    os.chmod(root(), 0o700)
+    os.chmod(task.folder, 0o700)
+    for name in ("bulgular", "notlar", "istekler"):
+        os.makedirs(task.path(name), exist_ok=True)
+    task.write_list(text)
+    task.update(durum="kuyrukta", queued_at=time.time(), bolum=0, bolumler=[])
+    task.log("görev kuyruğa girdi")
+    return task
+
+
+def all_tasks() -> List[Task]:
+    """Every submitted task with a readable state, by folder name."""
+    try:
+        names = sorted(os.listdir(root()))
+    except FileNotFoundError:
+        return []
+    tasks = []
+    for name in names:
+        task = Task(os.path.join(root(), name))
+        try:
+            if task.state().get("durum") in STATES:
+                tasks.append(task)
+        except (TaskError, OSError):
+            continue
+    return tasks
+
+
+def _matches(task: Task, name: str) -> bool:
+    if name == task.name:
+        return True
+    try:
+        return slug(task.settings["ad"]) == slug(name)
+    except TaskError:
+        return False
+
+
+def find(name: Optional[str]) -> Task:
+    tasks = all_tasks()
+    if not tasks:
+        raise TaskError("Kayıtlı görev yok.")
+    if name:
+        tasks = [task for task in tasks if _matches(task, name)]
+        if not tasks:
+            raise TaskError("Bu adda görev yok: %s" % name)
+    active = [task for task in tasks if task.state()["durum"] not in CLOSED_STATES]
+    if len(active) > 1:
+        raise TaskError("Birden çok görev var. Adını yaz:\n" + "\n".join("  " + task.name for task in active))
+    return active[0] if active else max(tasks, key=lambda task: task.state().get("queued_at", 0))
+
+
+def next_queued() -> Optional[Task]:
+    queued = [task for task in all_tasks() if task.state()["durum"] == "kuyrukta"]
+    return min(queued, key=lambda task: task.state().get("queued_at", 0), default=None)
