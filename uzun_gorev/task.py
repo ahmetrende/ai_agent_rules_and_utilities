@@ -327,6 +327,19 @@ def all_tasks() -> List[Task]:
     return tasks
 
 
+def broken_states() -> List[str]:
+    """The state files that all_tasks() leaves out because they cannot be read."""
+    found = []
+    for name in sorted(os.listdir(root())) if os.path.isdir(root()) else []:
+        if not os.path.isdir(os.path.join(root(), name)):
+            continue
+        try:
+            Task(os.path.join(root(), name)).state()
+        except TaskError as exc:
+            found.append(str(exc))
+    return found
+
+
 def _matches(task: Task, name: str) -> bool:
     if name == task.name:
         return True
