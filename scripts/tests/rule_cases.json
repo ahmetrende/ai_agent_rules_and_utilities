@@ -259,6 +259,62 @@
       "prompt": "(Çizgiden sonra bir komutla başlayan detaylı yanıt.)",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n```bash\nls\n```\n\n## Açıklama\nKomut dosyaları listeler.\n\nSenden: bir şey beklenmiyor.\n",
       "bad": []
+    },
+    {
+      "name": "context-line",
+      "kind": "short",
+      "prompt": "(Bağlam eşiği geçtikten sonraki yanıt. context-pressure.sh son satırda CLEAR veya COMPACT satırı ister.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nKurulum bitti.\n\nSenden: bir şey beklenmiyor.\n\nCLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n",
+      "bad": [
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nKurulum bitti.\n\nSenden: bir şey beklenmiyor.\n\nCLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n\nBir not daha var.\n"
+        },
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nKurulum bitti.\n\nSenden: bir şey beklenmiyor.\n\nCLEAR yazıp yeni oturum aç.\n"
+        }
+      ]
+    },
+    {
+      "name": "context-line-bold",
+      "kind": "short",
+      "prompt": "(Aynı satır, kalın yazılmış ve COMPACT.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nKurulum bitti.\n\nSenden: bir şey beklenmiyor.\n\n**COMPACT ~420K tokens: açık hesap var, handoff 14:32**\n",
+      "bad": []
+    },
+    {
+      "name": "interim-context-line",
+      "kind": "interim",
+      "prompt": "(Bağlam eşiği geçtikten sonra, arka planda iş sürerken biten turun yanıtı.)",
+      "good": "Kurulum testi çalışıyor.\n\n```\n⏳ Arka planda devam ediyor.\n```\n\nCLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n",
+      "bad": []
+    },
+    {
+      "name": "context-line-alone",
+      "kind": "short",
+      "prompt": "(Stop hook'u yanıtı geri gönderdi ve satırı tek başına yeniden istedi.)",
+      "good": "CLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n",
+      "bad": [
+        {
+          "problem": "the first line is not the rule line",
+          "answer": "CLEAR yazıp yeni oturum aç.\n"
+        }
+      ]
+    },
+    {
+      "name": "context-line-at-limit-marked",
+      "kind": "detailed",
+      "prompt": "(Yanıt 10 satır, CLEAR satırıyla 11 satır. 🎯 işareti iki durumda da serbesttir.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Kurulum bitti.\n\n## Ölçüm\nBir.\nİki.\n\n## Neden\nÜç.\nDört.\nBeş.\n\nSenden: bir şey beklenmiyor.\n\nCLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n",
+      "bad": []
+    },
+    {
+      "name": "context-line-at-limit-plain",
+      "kind": "detailed",
+      "prompt": "(Yanıt 10 satır, CLEAR satırıyla 11 satır. 🎯 işareti iki durumda da serbesttir.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nKurulum bitti.\n\n## Ölçüm\nBir.\nİki.\n\n## Neden\nÜç.\nDört.\nBeş.\n\nSenden: bir şey beklenmiyor.\n\nCLEAR · ~350K token · iş bitti · handoff 14:32 · ~/proje/.claude/not.md\n",
+      "bad": []
     }
   ]
 }

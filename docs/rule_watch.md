@@ -47,7 +47,7 @@ Stop'ta hook son yanıtı (`last_assistant_message`) alır. Türünü kendisi se
 - Code block dışındaki bir satır `## ` ile başlıyorsa `detailed`.
 - Diğer durumlarda `short`.
 
-Sonra `rule_check.py` içindeki `check()` fonksiyonunu çağırır. `state/reply-format.jsonl` dosyasına bir satır yazar: zaman, oturum, tür, dolu satır sayısı ve sorunlar. Yanıtın metni yazılmaz. Bazı sorun metinleri yanıttan en çok 60 karakter alıntılar.
+Sonra `rule_check.py` içindeki `check()` fonksiyonunu çağırır. `state/reply-format.jsonl` dosyasına bir satır yazar: zaman, oturum, tür, dolu satır sayısı ve sorunlar. Yanıtın son satırı `context-pressure.sh` hook'unun istediği CLEAR veya COMPACT satırıysa denetim bu satırı saymaz. Yanıtın metni yazılmaz. Bazı sorun metinleri yanıttan en çok 60 karakter alıntılar.
 
 Hook şimdilik yalnız kaydeder. Yanıtı geri göndermez. Karar (2026-12-21): bir hafta kaydet, oranlara bak, sonra düzeltmeye geçip geçmemeye karar ver.
 

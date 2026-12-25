@@ -49,6 +49,9 @@ FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 BOLD_LABEL = re.compile(r"^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*]+\*\*")
 CLOSERS = ("umarım yardımcı olur", "başka bir şey lazım olursa", "harika soru", "sormaktan çekinme",
            "açıklamamı istersen buradayım")
+# The last line that context-pressure.sh asks for (has_clear_line there), for example
+# "CLEAR · ~350K token · ... · handoff 14:32 · <path>". It is not part of the answer.
+CONTEXT_LINE = re.compile(r"^[\s>*_`#-]*(?:CLEAR|COMPACT)(?:[^A-Za-z].*)?~ ?[0-9]+K")
 LIVE_TIMEOUT = 300    # Seconds for one "claude -p" answer.
 ERROR_WORDS = re.compile(r"\b(hata\w*|fail\w*|başarısız\w*|error\w*)", re.I)
 
@@ -80,6 +83,12 @@ def lines_outside_code(text):
 def prose_lines(text):
     """Return (index, line) for the lines outside code blocks, with inline code removed."""
     return [(index, re.sub(r"`[^`]*`", "", line)) for index, line in lines_outside_code(text)]
+
+
+def without_context_line(text):
+    """Return the text without a CLEAR or COMPACT line at its end."""
+    head, _, last = text.rstrip().rpartition("\n")
+    return head if CONTEXT_LINE.match(last) else text
 
 
 def common_problems(text):
@@ -117,6 +126,11 @@ def senden_problems(lines, start):
 
 def check(kind, text):
     """Return the problems of one answer. An empty list means it passes."""
+    answer = without_context_line(text)
+    if text.strip() and not answer.strip():
+        return []  # The Stop hook asked for the CLEAR or COMPACT line again, alone.
+    context_line = answer != text
+    text = answer
     lines = text.rstrip("\n").split("\n")
     nonempty = [line for line in lines if line.strip()]
     problems = common_problems(text)
@@ -161,7 +175,8 @@ def check(kind, text):
         problems.append("a tl;dr label: the result line starts with %r instead" % MARK)
     if body and counted > MARK_OVER_LINES and not has_mark:
         problems.append("%d lines, the result line does not start with %r" % (counted, MARK))
-    if counted <= MARK_OVER_LINES and has_mark:
+    # At the limit the writer may count the CLEAR line or not. Both are right.
+    if counted + context_line <= MARK_OVER_LINES and has_mark:
         problems.append("%r in an answer of %d lines, only over %d" % (MARK, counted, MARK_OVER_LINES))
     if kind in ("short", "tool-error"):
         for line in result:
