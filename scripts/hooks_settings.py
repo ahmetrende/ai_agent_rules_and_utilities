@@ -18,9 +18,9 @@ when its command is exactly one of these strings. An entry of another tool
 with the same file name is never touched.
 
 The shell runs the command. A path with a space or another special character
-is written in single quotes. The "~/..." form is never quoted, because the
-shell must expand the "~". For an absolute directory both the plain and the
-quoted string are ours.
+is written in single quotes. In the "~/..." form only the part after "~/" is
+quoted, because the shell must expand the "~". Both the plain and the quoted
+string are ours.
 
 Rules:
   - Each script appears exactly one time in each of its events.
@@ -38,7 +38,9 @@ script does not change such an entry. The last line is "result unchanged" or
 "result changed". It compares the parsed settings, not the text, so a number
 like 1.10 or 1e3 in another key never counts as a change.
 
-Exit codes: 0 = merged, 2 = the input is not usable (nothing is written).
+Exit codes: 0 = merged, 2 = the input is not usable (nothing is written). Not
+usable: a file that cannot be read, text that is not UTF-8 or not JSON, a wrong
+structure, or a value that JSON text cannot hold (1e400, half of a surrogate pair).
 
 --compare-plugins compares two settings files as parsed JSON. It ignores
 enabledPlugins."usage@local-mods", enabledPlugins."oturum@local-mods",
@@ -87,7 +89,7 @@ SCRIPTS = sorted({script for _, script, _ in REGISTRATIONS})
 
 
 class InputError(Exception):
-    """The settings file does not have the expected structure."""
+    """The settings file is not usable."""
 
 
 # Characters that the shell reads as plain text, without quotes.
@@ -111,27 +113,34 @@ def shell_quote(text):
     return "'" + text.replace("'", "'\\''") + "'"
 
 
+def quoted_path(directory, script):
+    """Return the path in single quotes. A "~/" at the start stays outside the quotes."""
+    path = plain_path(directory, script)
+    if is_tilde_form(directory):
+        return "~/" + shell_quote(path[2:])
+    return shell_quote(path)
+
+
 def command_for(directory, script):
     """Return the command string to write for this directory."""
     path = plain_path(directory, script)
-    if is_tilde_form(directory) or SAFE_PATH.match(path):
+    if SAFE_PATH.match(path[2:] if is_tilde_form(directory) else path):
         return path
-    return shell_quote(path)
+    return quoted_path(directory, script)
 
 
 def our_commands(directories, script):
     """Return every command string that counts as ours for this script."""
     commands = set()
     for directory in directories:
-        path = plain_path(directory, script)
-        commands.add(path)
-        if not is_tilde_form(directory):
-            commands.add(shell_quote(path))
+        commands.add(plain_path(directory, script))
+        commands.add(quoted_path(directory, script))
     return commands
 
 
 def is_ours(handler, commands):
-    return isinstance(handler, dict) and handler.get("command") in commands
+    command = handler.get("command") if isinstance(handler, dict) else None
+    return isinstance(command, str) and command in commands
 
 
 def canonical_group(command, matcher, script):
@@ -246,6 +255,35 @@ def load_or_empty(path):
             return json.load(handle)
     except FileNotFoundError:
         return {}
+    except OSError as error:
+        raise InputError("cannot read the file: {}".format(error.strerror))
+    except UnicodeDecodeError:
+        raise InputError("the file is not UTF-8 text")
+    except ValueError as error:
+        raise InputError("not valid JSON: {}".format(error))
+
+
+def to_json(settings):
+    """Return the settings as UTF-8 JSON text. The format is that of scripts/install_hook.py."""
+    try:
+        text = json.dumps(settings, indent=2, ensure_ascii=False, allow_nan=False)
+    except ValueError:
+        raise InputError("a number is too big for JSON, or is NaN")
+    try:
+        return (text + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        raise InputError("a string holds half of a surrogate pair")
+
+
+def same_json(one, two):
+    """Compare parsed JSON. Python takes 1 and true as equal, JSON does not. 1 and 1.0 are equal."""
+    if isinstance(one, bool) or isinstance(two, bool):
+        return one is two
+    if isinstance(one, dict) and isinstance(two, dict):
+        return one.keys() == two.keys() and all(same_json(one[key], two[key]) for key in one)
+    if isinstance(one, list) and isinstance(two, list):
+        return len(one) == len(two) and all(same_json(a, b) for a, b in zip(one, two))
+    return one == two
 
 
 def without_plugin_keys(settings):
@@ -263,16 +301,17 @@ def without_plugin_keys(settings):
 
 
 def compare_plugins(before_path, after_path):
-    try:
-        before = load_or_empty(before_path)
-        after = load_or_empty(after_path)
-    except ValueError as error:
-        print("hooks_settings.py: not valid JSON: {}".format(error), file=sys.stderr)
-        return 2
-    if not isinstance(before, dict) or not isinstance(after, dict):
-        print("hooks_settings.py: the top level is not a JSON object", file=sys.stderr)
-        return 2
-    return 0 if without_plugin_keys(before) == without_plugin_keys(after) else 1
+    parsed = []
+    for path in (before_path, after_path):
+        try:
+            settings = load_or_empty(path)
+            if not isinstance(settings, dict):
+                raise InputError("the top level is not a JSON object")
+        except InputError as error:
+            print("hooks_settings.py: {}: {}".format(path, error), file=sys.stderr)
+            return 2
+        parsed.append(without_plugin_keys(settings))
+    return 0 if same_json(parsed[0], parsed[1]) else 1
 
 
 def main():
@@ -291,20 +330,10 @@ def main():
     label = args.label or args.input
 
     try:
-        with open(args.input, encoding="utf-8") as handle:
-            text = handle.read()
-    except FileNotFoundError:
-        settings = {}
-    else:
-        try:
-            settings = json.loads(text)
-        except ValueError as error:
-            print("hooks_settings.py: {} is not valid JSON: {}".format(label, error), file=sys.stderr)
-            return 2
-
-    original = copy.deepcopy(settings)
-    try:
+        settings = load_or_empty(args.input)
+        original = copy.deepcopy(settings)
         report = merge(settings, args.current_dir, args.known_dir)
+        data = to_json(settings)
     except InputError as error:
         print("hooks_settings.py: {}: {}".format(label, error), file=sys.stderr)
         return 2
@@ -317,9 +346,8 @@ def main():
         return 2
     report.append("result unchanged" if settings == original else "result changed")
 
-    # Same format as scripts/install_hook.py, so the two scripts agree on the bytes.
-    with open(args.output, "w", encoding="utf-8") as handle:
-        handle.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
+    with open(args.output, "wb") as handle:
+        handle.write(data)
     for line in report:
         print(line)
     return 0
