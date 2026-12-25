@@ -32,7 +32,7 @@ _RULES = """Kurallar:
 8. Derinliği düşürme. İşi kısaltma. Kalan bağlamı düşünme. Bağlamı yürütücü izliyor.
 9. Geniş okumayı alt agent'lara ver. Alt agent sonucu dosyaya yazsın. Sana kısa özet dönsün.
 10. Denemediğin bir şüpheyi bulgu gibi yazma. Yarım işte şüpheyi "doğrulanmadı" diye işaretle.
-11. İş bitince satırını hemen güncelle. Sonra sıradaki işe geç. Durma isteği gelene veya açık iş kalmayana kadar sür.
+11. İş bitince satırını hemen güncelle. Satırdaki eski soruyu ve durum notunu sil. İşin adı, bulgu dosyasının yolu ve `Karar:` metni kalır. Sonra sıradaki işe geç. Durma isteği gelene veya açık iş kalmayana kadar sür.
 
 Liste kuralları:
 - İşaretler: `[ ]` açık, `[x]` bitti, `[?]` karar gerekiyor, `[!]` yapılamadı, `[-]` kullanıcı vazgeçti.
@@ -54,7 +54,7 @@ Oku:
 
 Sonra asıl raporu {report} dosyasına yaz. Kısa raporun üstüne yaz. Rapor Türkçedir. Bölümlerin sırası:
 1. Durum: tek cümle. Örnek: "14 işin 11'i bitti, 2'si karar bekliyor, 1'i yapılamadı."
-2. Kararını bekleyenler: listedeki `[?]` satırları. Her kararı satır numarasıyla yaz. Konuyu tek cümleyle anlat. Seçenekleri ve önerini yaz. Kullanıcı başka dosya açmadan karar verebilmeli.
+2. Kararını bekleyenler: yalnız listedeki `[?]` satırları. `[x]` satırında kalan eski soru karar beklemez. Her kararı satır numarasıyla yaz. Konuyu tek cümleyle anlat. Seçenekleri ve önerini yaz. Kullanıcı başka dosya açmadan karar verebilmeli.
 3. Bulgular: önem sırasıyla. Her bulgudan kendi dosyasına link ver.
 4. Yüzeysel kalan işler: bulgusu isteğe göre zayıf kalan işleri numarası ve adıyla yaz. Neyin eksik olduğunu söyle. Böyle bir iş yoksa bunu yaz.
 5. Yapılamayanlar: `[!]` satırları, reddedilen çağrılar ve nedenleri. Kullanıcının vazgeçtiği `[-]` satırlarını da ayrıca yaz.
