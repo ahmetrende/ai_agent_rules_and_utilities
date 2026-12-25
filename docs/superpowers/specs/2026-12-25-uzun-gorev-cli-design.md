@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı akışı onayladı, belge onayı bekleniyor. Ürün kodu yok.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Sırada üç bölümlük deneme var. Ürün kodu yok.
 
 ## Amaç
 
@@ -37,10 +37,12 @@ Başarısızlık sayılan durumlar:
 | Haftalık limit | Kapsamlı devir notu yazılır, görev durur | 2026-12-25 |
 | İzleme | Varsayılan sabah raporu, canlı izleme isteğe bağlı | 2026-12-25 |
 | Akış diyagramı | Onaylandı | 2026-12-25 |
+| Sabah raporu | Her sabah 08:30 TR'de Desktop'ta raporu gösteren bir oturum | 2026-12-25 |
+| Haftalık tavan | Varsayılan %80. Görev başlarken değiştirilebilir | 2026-12-25 |
 
 Üç kural diyagramla birlikte anlatıldı ve kullanıcı itiraz etmedi:
 
-- 5 saatlik limitte %95, haftalık limitte %90 ve %95 eşikleri.
+- 5 saatlik limitte %95 eşiği.
 - Onay isteyen işin atlanması ve sabah sorulması.
 - Üst üste iki bölümde ilerleme yoksa görevin durması.
 
@@ -199,9 +201,9 @@ Limit bekledikten sonra da yeni bölüm açılır, eski oturum sürdürülmez. B
 - Okuma: yürütücü bölüm başlamadan ve bölüm sürerken `claude -p "/usage"` çalıştırır. Aralık 10 dakikadır. Yüzde 75'i geçince 2 dakikaya iner.
 - `/usage` metni okunamazsa yürütücü son `rate_limit_event` değerini kullanır ve bunu log'a yazar.
 - 5 saatlik %95: durma isteği gönderilir. Limit açılınca yeni bölüm başlar.
-- Haftalık %90: kapsamlı devir notu istenir. Bölüm notu yazar ve çalışmayı sürdürür.
-- Haftalık tavan (varsayılan %95): bölüm notları günceller ve durur. Limit açılınca görev kendisi başlamaz. Kullanıcı `surdur` der.
-- Kullanıcı başlangıçta daha düşük bir haftalık tavan verebilir. O zaman kapsamlı not tavandan 5 puan önce istenir.
+- Haftalık tavandan 5 puan önce (varsayılan %75): kapsamlı devir notu istenir. Bölüm notu yazar ve çalışmayı sürdürür.
+- Haftalık tavan (varsayılan %80): bölüm notları günceller ve durur. Limit açılınca görev kendisi başlamaz. Kullanıcı `surdur` der.
+- Kullanıcı görev başlarken başka bir haftalık tavan verebilir. En yüksek tavan %95'tir.
 - Limit, notlar yazılmadan dolarsa iş kaybolmaz. Liste, bulgular ve döküm disktedir.
 - Ücretli ek kullanım bölüm sürerken görülürse (`isUsingOverage`) yürütücü süreci hemen keser. Notların yazılmasını beklemez.
 
@@ -252,7 +254,9 @@ Raporun sırası:
 5. Yapılamayanlar ve nedenleri.
 6. Süre, bölüm sayısı ve limitlerdeki artış.
 
-Raporun kullanıcıya nasıl geleceği açık sorudur (bkz. "Kullanıcıya sorulacaklar").
+Rapor kullanıcıya Desktop'ta gelir. Skill görevi başlatınca her sabah 08:30 TR için zamanlanmış bir Desktop görevi kurar. O oturum `uzun-gorev rapor` çıktısını gösterir ve açık kararları sorar. Mac kapalıysa oturum uygulamanın ilk açılışında gelir. Görev kapanınca ve rapor bir kez gösterilince zamanlanmış görev kaldırılır.
+
+Zamanlanmış görev yalnız Mac'teki Desktop oturumunda kurulabiliyorsa, server oturumundaki skill bunu söyler. Kullanıcı kurulumu Mac oturumunda bir kez onaylar. Hangi oturumda kurulabildiği denemede bakılacak.
 
 ### 10. Runbook
 
@@ -326,6 +330,7 @@ Belge onaylanınca üç bölümlük bir deneme hedef server'da geçici bir scrip
 6. Service kullanıcının Claude girişini ve PATH'ini görüyor mu? SSH kapanınca sürüyor mu?
 7. `/usage` çağrısı hook çalıştırmadan yapılabiliyor mu? Ek kullanımı gösteriyor mu?
 8. Bir bölüm 5 saatlik limitin yüzde kaçını harcıyor?
+9. Server'daki Desktop oturumu zamanlanmış görev kurabiliyor mu?
 
 Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazılır.
 
@@ -342,8 +347,3 @@ Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazıl�
 - Komut çıktılarının görünümü. Türkçe ve kısa olmalı.
 - `/usage` metninin nasıl ayrıştırılacağı.
 - Service'in kullanıcı ortamını nasıl yükleyeceği.
-
-## Kullanıcıya sorulacaklar
-
-1. Sabah raporu nereden gelsin? Öneri: Desktop'ta her sabah 08:30 TR'de açılan bir oturum. Mac kapalıysa ilk açılışta gelir.
-2. Görev haftalık limitin ne kadarını kullanabilsin? Bugünkü varsayılan %95. Gece görevi haftanın kalanına çok az limit bırakabilir.
