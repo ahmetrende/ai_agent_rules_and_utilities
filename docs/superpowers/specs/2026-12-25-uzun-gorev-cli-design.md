@@ -48,7 +48,7 @@ Başarısızlık sayılan durumlar:
 
 | Yol | Artısı | Eksisi |
 |---|---|---|
-| 1. Server'da CLI (seçilen) | Mac kapalıyken sürer. Bağlam ve limit programın elinde | İzleme ekranı sade |
+| 1. Server'da CLI (seçilen) | Mac kapalıyken sürer. Bağlam ve limit yürütücünün elinde | İzleme ekranı sade |
 | 2. `claude --bg` oturum zinciri | `claude attach` ile tam ekran izleme | Deneme aşamasında bir özellik. Reboot'ta durur, limitte kendisi beklemez |
 | 3. Desktop'ta nöbetçi oturum | Bölümler kenar çubuğunda görünür | Mac bütün gece açık kalmalı |
 | 4. macOS uygulaması | En iyi ekran | Yalnız ekrandır, motor olarak yine 1 veya 2 gerekir |
@@ -59,19 +59,20 @@ MCP server ilk sürümde yok. Skill, CLI'ı Bash ile çağırır ve bu yeterlidi
 
 Ölçümler 2026-12-25'te hedef server'da, Claude Code 2.1.354 ile yapıldı.
 
-- `claude -p --output-format stream-json --verbose` her model cevabında `usage` verir. Bağlam boyu üç alanın toplamıdır: `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`. Alt agent olaylarında `parent_tool_use_id` doludur.
+- `claude -p --output-format stream-json --verbose` her model cevabında `usage` verir. Bağlam boyu üç alanın toplamıdır: `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`.
 - `rate_limit_event` iki pencereyi birlikte verir: `unifiedWindows.five_hour` ve `unifiedWindows.seven_day`. Her birinde `utilization` (0-1) ve `resetsAt` (Unix saniye) var. `isUsingOverage` ücretli ek kullanımı gösterir.
 - Bu olay altı model çağrılı bir oturumda yalnız bir kez geldi. Uzun bir bölümde tek başına yeterli değildir.
 - `claude -p "/usage"` model çağrısı yapmadan güncel yüzdeleri metin olarak verir. Token harcamadı.
 - Boş bir klasörde başlangıç bağlamı 53K token. `--strict-mcp-config` ile 46K. Araç sayısı 172'den 27'ye indi. Proje kuralları olan bir oturumda başlangıç 99K ölçüldü.
 - `--permission-mode auto --permission-prompts none` birlikte çalışıyor. Basit komutlarda ret olmadı.
-- `usage-limit.sh` hook'u `claude -p` oturumunda kendini kapatıyor, çünkü ortamda organizasyon kimliği yok. `usage` modu da bu oturumlarda dosya yazmıyor. Limiti program izlemek zorunda.
+- `usage-limit.sh` hook'u `claude -p` oturumunda kendini kapatıyor, çünkü ortamda organizasyon kimliği yok. `usage` modu da bu oturumlarda dosya yazmıyor. Limiti yürütücü izlemek zorunda.
 - `/oturum` paneli `claude -p` oturumlarını bot sayar ve gizler.
 - Server'da systemd-oomd bellek baskısında `user.slice` altındaki grupları öldürüyor. `system.slice` izlenen listede yok. Kullanıcının `linger` ayarı kapalı.
 - Desktop'ın zamanlanmış görevi, uygulama kapalıysa bir sonraki açılışta çalışır.
 
 Claude Code dokümanından alınan, denenmeyen bilgiler:
 
+- Alt agent olaylarında `parent_tool_use_id` doludur. Ana oturumda boştur.
 - API hatası bölümü `is_error: true` ile bitirir. `subtype` yine `success` olur.
 - Auto modda reddedilen araç çağrısı oturumu sonlandırmaz.
 - Tur bitince `claude -p` arka plan işlerini en çok 10 dakika bekler. `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` bu süreyi değiştirir.
@@ -85,10 +86,10 @@ Claude Code dokümanından alınan, denenmeyen bilgiler:
 | Skill | `skills/uzun-gorev/` | Kullanıcının cümlesini göreve çevirir, soruları sorar, CLI'ı çağırır |
 | CLI | `uzun-gorev` komutu | Görev klasörünü yazar ve okur. Kendisi Claude başlatmaz |
 | Yürütücü | `uzun-gorev.service` | Kuyruktaki görevi alır, bölümleri sırayla çalıştırır |
-| Bölüm hook'u | Yürütücü `--settings` ile verir | Mesajı ve durma isteğini çalışan bölüme iletir |
+| Bölüm hook'u | Yürütücü `--settings` ile verir | Mesajı ve durma isteğini bölüme iletir, erken bitişi geri gönderir |
 | Runbook | `runbooks/` ve `local/runbooks/` | Sık görevlerin hazır soru ve iş listesi |
 
-CLI ve yürütücü Python 3 ile yazılır ve yalnız standart kütüphaneyi kullanır.
+CLI, yürütücü ve bölüm hook'u Python 3 ile yazılır. Yalnız standart kütüphaneyi kullanırlar.
 
 Yürütücü bir system service'tir ve kullanıcının hesabıyla çalışır (`User=`). Gerekçeler:
 
@@ -98,7 +99,7 @@ Yürütücü bir system service'tir ve kullanıcının hesabıyla çalışır (`
 
 Service ayarları: `Restart=always`, `MemoryMax=40%`, `OOMPolicy=continue`. Böylece görev server'ın belleğini bitiremez.
 
-Bir server'da aynı anda tek görev çalışır. Yeni görev kuyruğa girer.
+İlk sürümde yürütücü tek server'a kurulur ve aynı anda tek görev çalıştırır. Yeni görev kuyruğa girer. İki server aynı limitten yiyeceği için ikinci kurulum kapsam dışıdır. Server'ın adresi `local/` altında durur.
 
 ### 2. Görev klasörü
 
@@ -109,24 +110,25 @@ Yer: `~/uzun-gorev/<tarih>-<kısa ad>/`. Klasör izni 0700. `.claude` altında d
 | `gorev.md` | Kullanıcının isteği kendi sözleriyle, cevapları, sınırlar, önceden onaylananlar, çalışma klasörü | Skill |
 | `liste.md` | İş listesi | Skill, sonra bölümler |
 | `bulgular/` | Her işin ayrıntılı sonucu | Bölümler |
+| `notlar/` | Her bölümün devir notu, detay notu ve transcript dökümü | Bölümler, dökümü yürütücü |
 | `durum.json` | Durum, bölüm sayısı, oturum kimlikleri, limit okumaları | Yürütücü |
 | `istekler/` | Bekleyen mesaj ve durma istekleri | CLI ve yürütücü |
 | `olaylar.log` | Saat, araç adı, kısa metin. Komut çıktısı yazılmaz | Yürütücü |
 | `rapor.md` | Sabah raporu | Yürütücü ve rapor bölümü |
 
-İş listesinin biçimi `context-pressure.sh` hook'unun bugünkü biçimidir. Bir işaret eklenir:
+İş listesinin biçimi `#durma` kuralının bugünkü biçimidir. İki işaret eklenir:
 
 ```
 - [ ] açık
-- [x] bitti
+- [x] bitti → bulgular/03-kimlik.md
 - [-] kullanıcı vazgeçti
 - [?] karar gerekiyor: <soru ve seçenekler>
-- [!] yapılamadı: <neden>
+- [!] yapılamadı: <neden> → bulgular/07-yedek.md
 ```
 
-Hook yalnız `- [ ]` satırını açık sayar. `[?]` ve `[!]` satırları bölümün bitmesini engellemez.
-
 Bir iş yarım bölüme sığacak boyda olmalıdır. Daha büyük işi skill baştan böler. Bölüm de çalışırken işi alt satırlara bölebilir ve yeni iş ekleyebilir. Bölüm hiçbir satırı silemez.
+
+Kapanan her işin (`[x]` ve `[!]`) bir bulgu dosyası olmalıdır. Dosya yoksa veya boşsa yürütücü satırı yeniden açar ve nedenini sonraki bölüme yazar.
 
 ### 3. Görevi başlatma
 
@@ -137,20 +139,18 @@ Bir iş yarım bölüme sığacak boyda olmalıdır. Daha büyük işi skill ba�
 5. Skill tek ekranda özet gösterir. Özette işler, sınırlar, önceden onaylananlar, model, organizasyon, limitler ve limit tavanı vardır.
 6. Kullanıcı onaylar. Skill `uzun-gorev baslat` çalıştırır.
 
-Mac'teki oturumda skill aynı komutu SSH ile çalıştırır. Server adresi `local/machines.md` dosyasından gelir. Proje klasörü server'da yoksa skill başlatmaz ve bunu söyler.
+Mac'teki oturumda skill aynı komutu SSH ile çalıştırır. Başlatmadan önce iki şeyi kontrol eder:
 
-Görev bir git repo'sunda kod değiştirecekse program ayrı bir worktree ve `uzun-gorev/<ad>` branch'i açar. Böylece kullanıcının açık oturumlarıyla çakışmaz. Bölüm bu branch'e commit eder. Push yalnız başta onaylandıysa yapılır.
+- Proje klasörü server'da yoksa skill başlatmaz ve bunu söyler.
+- Server'daki clone Mac'tekinden farklı bir commit'teyse veya Mac'te commit edilmemiş değişiklik varsa skill farkı gösterir ve sorar. Kendisi push veya pull etmez.
+
+Görev bir git repo'sunda kod değiştirecekse yürütücü ayrı bir worktree ve `uzun-gorev/<ad>` branch'i açar. Branch, server'daki clone'un o anki commit'inden çıkar. Commit onay özetinde görünür. Böylece görev kullanıcının açık oturumlarıyla çakışmaz. Bölüm bu branch'e commit eder. Push yalnız başta onaylandıysa yapılır.
 
 ### 4. Bölüm
 
-Her bölüm yeni bir `claude -p` oturumudur:
+Her bölüm yeni bir `claude -p` oturumudur. Yürütücü oturum kimliğini kendisi seçer (`--session-id`). MCP varsayılan olarak kapalıdır (`--strict-mcp-config`). Görev isterse hepsi açılır. Tek tek seçim ilk sürümde yok.
 
-- Oturum kimliğini program seçer (`--session-id`). Hook'un uzun görev kaydını (`<state>/<oturum>.long`) `liste.md` yoluyla önceden yazar.
-- `CTX_PRESSURE_LONG_THRESHOLD=300000` verilir. 300K'da hook bugünkü notu gönderir: elindeki işi bitir, listeyi güncelle, devir notunu ve detay notunu yaz, `DURAKLADI:` ile dur.
-- İlk mesaj `#durma` içerir. Mesaj `gorev.md`, `liste.md` ve önceki bölümün iki notunun yolunu verir.
-- MCP varsayılan olarak kapalıdır (`--strict-mcp-config`). Görev isterse hepsi açılır. Tek tek seçim ilk sürümde yok.
-
-Bölümün kuralları ilk mesajda yazar:
+İlk mesaj önceden onaylananların ve verilen kararların tam metnini taşır. `gorev.md`, `liste.md` ve önceki bölümün iki notunun yolu da mesajdadır. Mesajdaki kurallar:
 
 1. İlk açık işten başla. İş yarım kalmış olabilir. Önce ne kadarının yapıldığına bak.
 2. Bulguyu bulduğun anda `bulgular/` altına yaz. Sonraki bölüm yalnız dosyaları görür.
@@ -158,54 +158,65 @@ Bölümün kuralları ilk mesajda yazar:
 4. Derinliği düşürme. İşi kısaltarak kapatma.
 5. Geniş okumayı alt agent'lara ver. Alt agent sonucu dosyaya yazar ve kısa özet döner.
 
-Program her olaydan ana oturumun bağlamını hesaplar. Bölüm 300K notuna uymazsa iki sınır var:
+Bölümü tek kanal yönetir: `istekler/` klasörü. Bölüm hook'u iki olayda çalışır:
 
-- 400K: program bölüm hook'uyla durma isteği gönderir.
-- 450K: program süreci keser (SIGINT). Sonraki bölüm listeden sürer.
+- `PostToolBatch`: bekleyen isteği ana oturumun bağlamına ekler ve iletildi olarak işaretler. Alt agent'ın olaylarını atlar (`agent_id` dolu).
+- `Stop`: açık iş varken ve durma isteği yokken biten cevabı geri gönderir. Durma isteği varsa iki notun yazıldığına ve sekiz başlığın tam olduğuna bakar. Eksikse cevabı bir kez geri gönderir.
 
-Model penceresi 1M token değilse eşikler pencerenin %60, %75 ve %85'i olur.
+Durma isteği şunu söyler: işi bitir, listeyi güncelle, devir notunu ve detay notunu verilen yollara yaz, dur. Limit yüzünden gelen istek işi bitirmeyi beklemez. O istekte bölüm yarım işin durumunu yazar ve durur.
+
+Yürütücü her olaydan ana oturumun bağlamını hesaplar:
+
+| Bağlam | Yapılan |
+|---|---|
+| 300K | Durma isteği gönderilir |
+| 400K | İkinci istek gönderilir: işi yarım bırak, notları şimdi yaz |
+| 450K | Süreç kesilir (SIGINT). Sonraki bölüm listeden sürer |
+
+Model penceresi 1M token değilse sınırlar pencerenin %60, %75 ve %85'i olur.
 
 ### 5. Bölüm bitince
 
-Program sırayla kontrol eder. İlk uyan satır geçerlidir.
+Yürütücü transcript dökümünü `handoff-dump.py` ile yazar. Bölüm nasıl biterse bitsin döküm vardır. Sonra sırayla kontrol eder. İlk uyan satır geçerlidir.
 
 | Durum | Yapılan |
 |---|---|
-| Kullanıcı duraklattı | `duraklatildi`. `surdur` komutunu bekler |
-| Ücretli ek kullanım başladı | `durdu`. Rapora yazılır |
-| Haftalık limit %95 veya üstü | `haftalik-limit`. Rapora açılış saati yazılır |
+| Kullanıcı duraklattı veya iptal etti | `duraklatildi` veya `iptal` |
+| Ücretli ek kullanım görüldü | `durdu` |
+| Bölüm hatayla bitti | Bekler ve yeniden dener (bkz. "Hata durumları") |
+| Açık iş yok | Rapor bölümü. Sonra `[?]` varsa `karar-bekliyor`, yoksa `bitti` |
+| Haftalık limit tavanda | `haftalik-limit`. Rapora açılış saati yazılır |
 | 5 saatlik limit %95 veya üstü | `limit-bekliyor`. Açılıştan 2 dakika sonra yeni bölüm |
-| Açık iş yok, `[?]` var | Rapor bölümü, sonra `karar-bekliyor` |
-| Açık iş yok | Rapor bölümü, sonra `bitti` |
-| Üst üste iki bölümde hiçbir iş kapanmadı | `durdu`. Rapora yazılır |
-| Üst üste üç bölüm hatayla bitti | `durdu`. Aralarda 1, 5 ve 15 dakika beklenir |
+| Üst üste iki bölümde hiçbir iş kapanmadı | `durdu`. Rapora nedeni yazılır |
 | Hiçbiri | Hemen yeni bölüm |
 
-"İş kapandı", bir satırın `[ ]` durumundan başka bir işarete geçmesidir. Alt satırlar da sayılır.
+"İş kapandı", bir satırın `[ ]` durumundan başka bir işarete geçmesidir. Alt satırlar da sayılır. İlerleme sayımına yalnız 300K'ya ulaşan veya kendisi biten bölümler girer. Limit, hata, reboot veya kullanıcı yüzünden kesilen bölüm sayılmaz.
 
-Limit bekledikten sonra da yeni bölüm açılır, eski oturum sürdürülmez. Beş saat sonra cache geçersizdir. Eski oturumu sürdürmek 300K token'ı yeniden okutur, temiz bölüm 100K'dan az okur.
+Limit bekledikten sonra da yeni bölüm açılır, eski oturum sürdürülmez. Beş saat sonra cache geçersizdir. Eski oturumu sürdürmek 300K token'ı yeniden okutur. Temiz bölüm, ölçülen başlangıçlara göre 100K civarında veya altında okur.
 
 ### 6. Limitler
 
-- Okuma: program bölüm başlamadan ve bölüm sürerken `claude -p "/usage"` çalıştırır. Aralık 10 dakikadır. Yüzde 75'i geçince 2 dakikaya iner.
-- `/usage` metni okunamazsa program son `rate_limit_event` değerini kullanır ve bunu log'a yazar.
-- 5 saatlik %95: program durma isteği gönderir. Bölüm liste ve notları yazar, sonra durur.
-- Haftalık %90: program kapsamlı devir notu ister. Bölüm notu yazar ve çalışmayı sürdürür.
-- Haftalık %95: bölüm notları günceller ve durur. Limit açılınca görev kendisi başlamaz. Kullanıcı `surdur` der.
-- Kullanıcı başlangıçta daha düşük bir haftalık tavan verebilir. Örnek: "haftalığın en çok %60'ına kadar git".
-- Limit, notlar yazılmadan dolarsa iş kaybolmaz. Liste ve bulgular disktedir.
+- Okuma: yürütücü bölüm başlamadan ve bölüm sürerken `claude -p "/usage"` çalıştırır. Aralık 10 dakikadır. Yüzde 75'i geçince 2 dakikaya iner.
+- `/usage` metni okunamazsa yürütücü son `rate_limit_event` değerini kullanır ve bunu log'a yazar.
+- 5 saatlik %95: durma isteği gönderilir. Limit açılınca yeni bölüm başlar.
+- Haftalık %90: kapsamlı devir notu istenir. Bölüm notu yazar ve çalışmayı sürdürür.
+- Haftalık tavan (varsayılan %95): bölüm notları günceller ve durur. Limit açılınca görev kendisi başlamaz. Kullanıcı `surdur` der.
+- Kullanıcı başlangıçta daha düşük bir haftalık tavan verebilir. O zaman kapsamlı not tavandan 5 puan önce istenir.
+- Limit, notlar yazılmadan dolarsa iş kaybolmaz. Liste, bulgular ve döküm disktedir.
+- Ücretli ek kullanım bölüm sürerken görülürse (`isUsingOverage`) yürütücü süreci hemen keser. Notların yazılmasını beklemez.
 
-Görev, server'daki CLI girişinin organizasyonundan harcar. Kullanıcı aynı organizasyonla Desktop'ta da çalışıyorsa limit ortaktır. Program login değiştirmez.
+Görev, server'daki CLI girişinin organizasyonundan harcar. Kullanıcı aynı organizasyonla Desktop'ta da çalışıyorsa limit ortaktır. Yürütücü her bölümden önce organizasyona bakar (`claude auth status`). Organizasyon onaylanandan farklıysa görev `durdu` olur.
 
 `usage` modunun dosyası kaynak olarak kullanılmaz. Mod `claude -p` oturumunda yazmıyor ve bir pencere içinde yüzdeyi hiç düşürmüyor. 2026-12-25'te uygulama haftalık %4 gösterirken bu dosyada %61 yazıyordu.
 
 ### 7. İzinler
 
-- Bölümler auto modda çalışır. Onay isteyecek çağrı otomatik reddedilir.
-- `bypassPermissions` kullanılmaz.
+- Bölümler auto modda çalışır. Onay isteyecek çağrı otomatik reddedilir. `bypassPermissions` kullanılmaz.
 - Kullanıcının `deny` kuralları ve `secret-guard` hook'u bölümlerde de geçerlidir.
-- Başta onaylanan işler `gorev.md` içinde yazar. Gerekirse komut kalıpları `--allowedTools` ile verilir. Kullanıcı bu kalıpları onay ekranında görür.
-- Production'a yazan, silen veya geri alınamayan iş başta onaylanmadıysa `[?]` olur.
+- Onay iki yolla verilir: `baslat` öncesi özet ve `cevap` komutu. Skill onayı yalnız kullanıcının sohbette yazdığı cümleden kaydeder.
+- Onay her bölümün ilk mesajında tam metniyle yazar. Gerekirse komut kalıbı `--allowedTools` ile verilir. Kullanıcı bu kalıbı onaydan önce görür.
+- `mesaj` komutu onay taşımaz. Çalışan bölüme bilgi veya yeni iş iletir.
+- Production'a yazan, silen veya geri alınamayan iş onaylanmadıysa `[?]` olur.
 - Reddedilen her çağrı raporda "yapılamayanlar" altında yazar (`permission_denials`).
 
 ### 8. Komutlar
@@ -216,7 +227,7 @@ Görev, server'daki CLI girişinin organizasyonundan harcar. Kullanıcı aynı o
 | `uzun-gorev durum [ad]` | Durum, bölüm, biten ve açık iş sayısı, bağlam, limitler |
 | `uzun-gorev izle [ad]` | Olayları canlı akıtır. `--son 30dk` ile geçmişi basar ve çıkar |
 | `uzun-gorev mesaj [ad] "<metin>"` | Metni çalışan bölüme iletir. Bölüm yoksa sonraki bölüm okur |
-| `uzun-gorev cevap [ad] <no> "<karar>"` | `[?]` satırına kararı yazar ve işi yeniden açar |
+| `uzun-gorev cevap [ad] <no> "<karar>"` | `[?]` satırına kararı yazar ve işi yeniden açar. Sonraki bölüm uygular |
 | `uzun-gorev duraklat [ad]` | Notlar yazılınca durur. `--hemen` süreci keser |
 | `uzun-gorev surdur [ad]` | Duran görevi kuyruğa geri koyar |
 | `uzun-gorev iptal [ad]` | Görevi kapatır. Dosyalar kalır |
@@ -226,21 +237,20 @@ Tek görev varsa ad gerekmez. Kullanıcı bu komutları ezberlemez. Desktop'ta "
 
 Desktop'taki bir oturum sürekli akış gösteremez. Kullanıcı canlı izlemek isterse skill Terminal paneli için `uzun-gorev izle` komutunu verir.
 
-Mesaj iletimi: bölüm hook'u her araç çağrısı grubundan sonra `istekler/` klasörüne bakar (`PostToolBatch`). Mesajı bağlama ekler ve isteği iletildi olarak işaretler.
-
 ### 9. Sabah raporu
 
-Program her bölümden sonra listeden kısa bir rapor üretir. Bu yüzden rapor gecenin her anında günceldir ve model kullanmaz.
+Yürütücü her bölümden sonra listeden kısa bir rapor üretir. Bu yüzden rapor gecenin her anında günceldir ve model kullanmaz.
 
-Açık iş kalmayınca program ayrı bir rapor bölümü açar. Bu bölüm bütün bulguları temiz bağlamla okur ve asıl raporu yazar. Son çalışma bölümü önceki bölümlerin ayrıntısını bilmediği için raporu o yazmaz. Limit izin vermezse kısa rapor geçerli kalır.
+Açık iş kalmayınca ayrı bir rapor bölümü açılır. Bu bölüm bütün bulguları temiz bağlamla okur ve asıl raporu yazar. Son çalışma bölümü önceki bölümlerin ayrıntısını bilmediği için raporu o yazmaz. 5 saatlik limit doluysa rapor bölümü açılışı bekler. Haftalık limit tavandaysa kısa rapor geçerli kalır ve asıl rapor `surdur` ile yazılır.
 
 Raporun sırası:
 
 1. Durum tek cümleyle. Örnek: "14 işin 11'i bitti, 2'si karar bekliyor, 1'i yapılamadı."
 2. Kararını bekleyenler. Her biri tek başına anlaşılır, seçenekli ve numaralıdır.
 3. Bulgular, önem sırasıyla. Her biri kendi dosyasına link verir.
-4. Yapılamayanlar ve nedenleri.
-5. Süre, bölüm sayısı ve limitlerdeki artış.
+4. Yüzeysel kalan işler. Rapor bölümü bulgusu isteğe göre zayıf kalan işleri burada adıyla yazar.
+5. Yapılamayanlar ve nedenleri.
+6. Süre, bölüm sayısı ve limitlerdeki artış.
 
 Raporun kullanıcıya nasıl geleceği açık sorudur (bkz. "Kullanıcıya sorulacaklar").
 
@@ -268,12 +278,15 @@ mcp: hayir
 
 ### 11. Mevcut hook'larda değişiklik
 
-Yürütücü her bölüme `UZUN_GOREV=1` ortam değişkenini verir. İki hook buna bakar:
+Yürütücü her bölüme `UZUN_GOREV=1` ortam değişkenini verir. Üç hook bu değişkeni görünce hiçbir şey yapmadan çıkar:
 
-- `session-end-mark.sh`: bu oturumu "biten oturum" olarak kaydetmez. Aksi hâlde kullanıcının aynı projede açtığı yeni oturum, bölümün notunu kendi notu sanabilir.
-- `handoff-load.sh`: bu oturuma not yüklemez. Aksi hâlde bölüm, kullanıcının temizlediği oturumun notunu tüketebilir.
+| Hook | Çıkmazsa ne olur |
+|---|---|
+| `context-pressure.sh` | Bölüm iki farklı kaynaktan talimat alır. 300K'da duran bölümü yeniden işe gönderebilir, notları `.claude/` altına ister |
+| `handoff-load.sh` | Bölüm, kullanıcının temizlediği oturumun notunu tüketebilir |
+| `session-end-mark.sh` | Kullanıcının aynı projede açtığı yeni oturum, bölümün notunu kendi notu sanabilir |
 
-Yürütücü, bölüm bitince `pending.d` altındaki işaretini siler. `context-pressure.sh` değişmez.
+`#durma` kuralı Desktop oturumlarında aynen kalır.
 
 ### 12. Kurulum
 
@@ -285,32 +298,33 @@ Güncelleme sırasında görev çalışıyorsa service bölüm bitene kadar yeni
 
 | Durum | Davranış |
 |---|---|
+| API veya ağ hatası | 1, 5 ve 15 dakika, sonra 30 dakikada bir yeniden dener. 6 saat aralıksız hatada `durdu` |
 | Server reboot olur veya yürütücü çöker | Service açılır, `durum.json` okunur, yeni bölüm başlar |
 | 45 dakika hiç olay gelmez | Süreç kesilir, hatalı bölüm sayılır. Arka plan bekleme tavanı 30 dakikadır |
-| CLI girişi geçersiz | `durdu`. Rapora "server'da yeniden giriş yap" yazılır |
-| `liste.md` bozulur veya satır silinir | Program bölüm başındaki kopyayla karşılaştırır, silinen satırı açık olarak geri ekler |
+| CLI girişi geçersiz veya organizasyon farklı | `durdu`. Rapora ne yapılacağı yazılır |
+| `liste.md` içinde bir satır kaybolur | Bölüm başındaki kopyayla karşılaştırılır. Satırın aynısı yoksa açık olarak geri eklenir |
 | Devir notu yazılamaz | Sonraki bölüm liste, bulgular ve transcript dökümüyle sürer |
 | Diskte 2 GB'tan az yer var | Yeni bölüm başlamaz, `durdu` |
 
 ## Kapsam dışı
 
 - macOS uygulaması ve MCP server.
-- Mac'in yürütücü olması.
+- Mac'in yürütücü olması ve ikinci server.
 - Aynı anda birden çok görev.
 - Limit dolunca başka login'e geçmek.
 - Haftalık limit açılınca kendiliğinden sürmek.
 
 ## Koddan önceki deneme
 
-Belge onaylanınca üç bölümlük bir deneme hedef server'da geçici bir script'le çalışır. Eşik 80K token olur. Denemenin cevaplayacağı sorular:
+Belge onaylanınca üç bölümlük bir deneme hedef server'da geçici bir script'le çalışır. Durma isteği 80K token'da gönderilir. Denemenin cevaplayacağı sorular:
 
 1. `--settings` ile verilen hook, kullanıcının hook'larıyla birlikte çalışıyor mu?
-2. Önceden yazılan `.long` kaydı `liste.md` yolunu koruyor mu?
-3. Auto mod devir notunun yazılmasına izin veriyor mu?
-4. İkinci bölüm ilk açık işten aynı derinlikte sürüyor mu?
+2. `PostToolBatch` ile gelen durma isteğine bölüm uyuyor mu? İki notu tam yazıyor mu?
+3. İkinci bölüm ilk açık işten aynı derinlikte sürüyor mu?
+4. İlk mesajda yazan onay auto modda geçerli oluyor mu?
 5. SIGINT sonrası liste ve transcript sağlam kalıyor mu?
 6. Service kullanıcının Claude girişini ve PATH'ini görüyor mu? SSH kapanınca sürüyor mu?
-7. `/usage` çağrısı hook çalıştırmadan yapılabiliyor mu?
+7. `/usage` çağrısı hook çalıştırmadan yapılabiliyor mu? Ek kullanımı gösteriyor mu?
 8. Bir bölüm 5 saatlik limitin yüzde kaçını harcıyor?
 
 Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazılır.
