@@ -10,6 +10,8 @@
 
 Hook hiçbir zaman bir araç çağrısını veya yanıtı engellemez. Her yol 0 ile çıkar. Hatalar `~/.claude/hooks/state/rule-watch.log` dosyasına yazılır.
 
+`UZUN_GOREV=1` ortam değişkeni varsa hook hiçbir şey yapmaz. Bu değişkeni uzun görev CLI'ı (`uzun_gorev/`) kendi bölümlerine verir. Bölümün yanıtlarını kullanıcı okumaz, bu yüzden biçim raporuna girmezler.
+
 ## Kural değişikliği notu
 
 Claude Code `~/.claude/CLAUDE.md` dosyasını ve import ettiği dosyaları oturum açılırken bir kez okur. Oturum açıkken `AGENTS.md` değişirse oturum eski kuralla devam eder. Örnek: Platform'da `git pull` yapıldı, orada açık bir oturum var.

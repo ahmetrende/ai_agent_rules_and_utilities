@@ -394,6 +394,8 @@ def main(argv):
             print("usage: rule-watch.py --report [DAYS]", file=sys.stderr)
             return 2
         return report(days)
+    if os.environ.get("UZUN_GOREV") == "1":  # a section of the long-task CLI: nobody reads its answers
+        return 0
     try:
         payload = json.loads(sys.stdin.read() or "{}")
     except ValueError:

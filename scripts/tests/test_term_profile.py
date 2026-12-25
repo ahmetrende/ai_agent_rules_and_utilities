@@ -115,6 +115,16 @@ class TermProfileTest(unittest.TestCase):
         # folder|directory: two English forms, so the form counts are kept.
         self.assertEqual(full["pairs"][1], [0, 42, [], [42, 0]])
 
+    def test_first_message_of_a_long_task_section_is_not_counted(self):
+        # The runner of uzun_gorev/ wrote that text, not the user.
+        text = "bu dosya için folder lazım, sonra sil"
+        self.add_transcript(["[uzun-gorev bölüm 3]\n" + text] + self.turkish_messages(3))
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(self.cache()["counts"]["message_count"], 3)
+        self.add_transcript([text, "uzun-gorev bölüm 3 ne durumda, bu dosya hazır mı"], day="2026-11-02")
+        self.assertEqual(self.run_script().returncode, 0)
+        self.assertEqual(self.cache()["counts"]["message_count"], 5)
+
     def test_unchanged_run_does_not_write_the_cache(self):
         self.add_transcript(self.turkish_messages(12))
         self.run_script()

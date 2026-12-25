@@ -100,6 +100,7 @@ CODE_LINE = re.compile(
 )
 TURKISH_HINT = re.compile(r"[çğışöü]|\b(bir|bu|ve|için|ne|mi|mı|var|yok|de|da)\b")
 SUMMARY_PREFIX = "this session is being continued"
+SECTION_PREFIX = "[uzun-gorev bölüm "  # the first message of a long-task section (uzun_gorev/prompts.py)
 OVERRIDE_LINE = re.compile(r"^\s*(Türkçe|İngilizce) yaz:\s*(.*)$")
 
 
@@ -161,6 +162,8 @@ def write_atomic(path, text, private=False):
 
 def clean_text(text):
     """Return the lower-case prose of a message, or None if it is not Turkish prose."""
+    if text.lstrip().startswith(SECTION_PREFIX):  # the runner wrote it, not the user
+        return None
     text = TAG_BLOCK.sub(" ", text)
     text = CODE_FENCE.sub(" ", text)
     text = INLINE_CODE.sub(" ", text)

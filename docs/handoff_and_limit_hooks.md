@@ -71,6 +71,10 @@ Tur şu durumlarda geri gönderilmez: `DURAKLADI:` satırı var, arka planda iş
 
 Bayrak dosyası: `<state>/<session_id>.long`. Satırları: liste yolu, kontrol açık mı (`on` veya `off`), son geri göndermedeki açık iş sayısı.
 
+### Uzun görev CLI'ının bölümleri (2026-12-25)
+
+`uzun_gorev/` yürütücüsü her bölümü `UZUN_GOREV=1` ortam değişkeniyle başlatır. `context-pressure.sh`, `handoff-load.sh` ve `session-end-mark.sh` bu değeri görünce hiçbir şey yapmadan çıkar. Bölümün bağlamını ve notlarını yürütücü yönetir. Hook'lar çalışsaydı bölüm iki kaynaktan talimat alırdı. Ayrıca bölüm, kullanıcının aynı projede temizlediği oturumun notunu yükleyebilirdi. Değişken yoksa veya başka bir değer taşıyorsa hook'lar her zamanki gibi çalışır.
+
 
 Hook kayıtları `~/.claude/settings.json` içindedir. Her kayıt `type: command`, `timeout: 5` taşır. `SessionStart` kaydının matcher'ı `startup|resume|clear|compact` olur ve `fork` yoktur. Grup B'nin `PostToolUse` matcher'ı `Write|Edit|MultiEdit|mcp__ccd_session_mgmt__get_usage` olur. Hook değişikliği çalışan oturumlarda sonraki araç grubunda geçerli olur, yeniden başlatma gerekmez.
 

@@ -54,6 +54,9 @@
 
 umask 077
 
+# A section of the long-task CLI (uzun_gorev/): its runner watches the context and the notes.
+[ "${UZUN_GOREV-}" = "1" ] && exit 0
+
 CFG="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 LOG="$CFG/hooks/context-pressure.log"
 STATE_DIR="${CTX_PRESSURE_STATE_DIR:-$CFG/hooks/state}"

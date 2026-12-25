@@ -56,6 +56,7 @@ class Env:
         env["HOME"] = self.home
         env["CLAUDE_CONFIG_DIR"] = self.cfg
         env.pop("RULE_WATCH_MAX_LOG_BYTES", None)
+        env.pop("UZUN_GOREV", None)
         if extra_env:
             env.update(extra_env)
         stdin = raw if raw is not None else json.dumps(payload or {})
@@ -361,13 +362,32 @@ def test_direct(src):
         env.close()
 
 
+def test_long_task_section(src):
+    """A section of the long-task CLI (UZUN_GOREV=1) leaves no trace. Its answers go to nobody."""
+    env = Env(src)
+    try:
+        env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule\n")
+        events = [{"hook_event_name": "SessionStart", "cwd": env.root},
+                  {"hook_event_name": "Stop", "last_assistant_message": "no rule line", "permission_mode": "auto"}]
+        for value, want in (("1", False), ("0", True)):
+            for event in events:
+                rc, out, err = env.run(dict(event, session_id="u1"), extra_env={"UZUN_GOREV": value})
+                report(rc == 0 and not out and not err, "UZUN_GOREV=%s %s: silent" % (value, event["hook_event_name"]),
+                       (rc, out, err))
+            report(bool(env.lines("reply-format.jsonl")) == want, "UZUN_GOREV=%s: answer logged is %s" % (value, want))
+            report(os.path.exists(os.path.join(env.state, "rule-watch", "u1.json")) == want,
+                   "UZUN_GOREV=%s: rule state written is %s" % (value, want))
+    finally:
+        env.close()
+
+
 def main():
     if len(sys.argv) != 3:
         print("usage: run-rw-tests.py <hooks dir> <label>", file=sys.stderr)
         return 2
     src, label = sys.argv[1], sys.argv[2]
     for test in (test_rule_change, test_imports, test_edges, test_skill_log, test_reply_log,
-                 test_trim_and_report, test_direct):
+                 test_trim_and_report, test_direct, test_long_task_section):
         try:
             test(src)
         except Exception as error:  # Count a crash as one failure and go on.

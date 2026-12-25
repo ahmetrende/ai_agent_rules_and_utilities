@@ -61,7 +61,7 @@ new_env() {
 run() {
     local script="$1" json="$2"
     shift 2
-    OUT=$(printf '%s' "$json" | env -u CLAUDE_PROJECT_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_NAME HOME="$H" CTX_PRESSURE_STATE_DIR="$S" HANDOFF_DUMP_SYNC=1 "$@" "$HOOKS/$script" 2>"$E/stderr")
+    OUT=$(printf '%s' "$json" | env -u CLAUDE_PROJECT_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_NAME -u UZUN_GOREV HOME="$H" CTX_PRESSURE_STATE_DIR="$S" HANDOFF_DUMP_SYNC=1 "$@" "$HOOKS/$script" 2>"$E/stderr")
     RC=$?
 }
 
@@ -2009,6 +2009,38 @@ new_env; mk_tr 100000; lp_run "$LONGP"; mk_list 0 2; OLD="$SID"
 mk_handoff "$OLD" 60 >/dev/null; mk_ended "$OLD" 30; ld_run startup "$ID_A"
 t_no "next session: a done list is no long task" "$(ctx_of)" "long task"
 t_false "next session: no flag for a done list" test -e "$S/$ID_A.long"
+
+# ---------- a section of the long-task CLI (uzun_gorev/) ----------
+# The runner gives each section UZUN_GOREV=1. The handoff hooks then do nothing: no output,
+# no state file. Any other value is a normal session.
+CUR="uzun-gorev"
+state_files() { find "$S" "$P/.claude" -type f 2>/dev/null | sort; }
+
+new_env; mk_tr 310000
+for ev in UserPromptSubmit PostToolBatch Stop; do
+    run context-pressure.sh "$(cp_batch_json | jq -c --arg e "$ev" '.hook_event_name = $e')" UZUN_GOREV=1
+    t_eq "context-pressure $ev in a section: exit" "$RC" 0
+    t_eq "context-pressure $ev in a section: no output" "$OUT" ""
+done
+t_eq "context-pressure in a section: no file" "$(state_files)" ""
+run context-pressure.sh "$(cp_batch_json)" UZUN_GOREV=0
+t_has "context-pressure with UZUN_GOREV=0: the note comes" "$(msg_of)" "Context pressure"
+
+new_env; mk_handoff "$ID_A" 60 >/dev/null; mk_marker "$ID_A" 50; mk_ended "$ID_A" 30
+BEFORE=$(state_files)
+ld_run startup "$ID_B" "" UZUN_GOREV=1
+t_eq "handoff-load in a section: exit" "$RC" 0
+t_eq "handoff-load in a section: no output" "$OUT" ""
+t_eq "handoff-load in a section: the note is not used up" "$(state_files)" "$BEFORE"
+ld_run startup "$ID_C" "" UZUN_GOREV=0
+t_has "handoff-load with UZUN_GOREV=0: the note loads" "$(ctx_of)" "body of $ID_A"
+
+new_env
+run session-end-mark.sh "$(se_json "$ID_A" other)" UZUN_GOREV=1
+t_eq "session-end in a section: exit" "$RC" 0
+t_eq "session-end in a section: no file" "$(state_files)" ""
+run session-end-mark.sh "$(se_json "$ID_A" other)" UZUN_GOREV=0
+t_eq "session-end with UZUN_GOREV=0: one line" "$(lines "$S/ended/$PH")" 1
 
 printf '%s: %s pass, %s fail\n' "$LABEL" "$PASS" "$FAIL"
 if [ "$FAIL" -gt 0 ]; then printf '%s\n' "$FAILS" | head -n 60; exit 1; fi
