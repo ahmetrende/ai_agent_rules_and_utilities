@@ -5,6 +5,10 @@
 # dir. CLAUDE_PROJECT_DIR is unset, so the cwd fallback is the path under test.
 # Scripts run by their path, so the shebang is tested too.
 
+# A section of the long-task CLI has UZUN_GOREV=1, and the hooks do nothing there. A section
+# that works on this repo runs these tests too.
+unset UZUN_GOREV
+
 HOOKS="${1:?usage: run-tests.sh <hooks dir> [label]}"
 LABEL="${2:-run}"
 PASS=0
@@ -61,7 +65,7 @@ new_env() {
 run() {
     local script="$1" json="$2"
     shift 2
-    OUT=$(printf '%s' "$json" | env -u CLAUDE_PROJECT_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_NAME -u UZUN_GOREV HOME="$H" CTX_PRESSURE_STATE_DIR="$S" HANDOFF_DUMP_SYNC=1 "$@" "$HOOKS/$script" 2>"$E/stderr")
+    OUT=$(printf '%s' "$json" | env -u CLAUDE_PROJECT_DIR -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_NAME HOME="$H" CTX_PRESSURE_STATE_DIR="$S" HANDOFF_DUMP_SYNC=1 "$@" "$HOOKS/$script" 2>"$E/stderr")
     RC=$?
 }
 

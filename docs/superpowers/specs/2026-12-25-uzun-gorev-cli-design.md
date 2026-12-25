@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Sırada kabul testi var: service kurulumu ve gerçek bir gece görevi.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). Kalan: gerçek bir gece görevi, 300K'lık bölümün ölçümü ve sabah raporunun Desktop'ta gelmesi.
 
 ## Amaç
 
@@ -389,6 +389,21 @@ Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PA
 - İş kapatan bir bölüm, hata serisini bitirir.
 - Haftalık limit okunamıyorsa görev sürer. Rapor ve `durum` bunu uyarı olarak yazar.
 - `claude` komutu Bash araçlarını ayrı oturumlarda başlatıyor (2026-12-25'te ölçüldü). SIGKILL gerekirse yürütücü alt süreçleri de öldürür.
+
+## Kabul denemesi (2026-12-25, 16:57-17:11 TR)
+
+Üç işlik gerçek görev hedef server'daki service'te çalıştı. Çalışma klasörü repo'nun atılabilir bir kopyasıydı ve worktree açıktı. Haftalık tavan, not eşiği hemen aşılsın diye 30 yapıldı. Görev altı bölüm ve 13 dakika sürdü.
+
+- Bölüm sürerken `systemctl restart` yapıldı. Süreç 1 saniyede kapandı, 3 saniye sonra yeni bölüm başladı. Liste ve notlar sağlamdı.
+- Tırnak, `$` ve satır sonu içeren `mesaj` bölüme aynen ulaştı. Bölüm mesaja uydu.
+- `duraklat` 35 saniyede notlarıyla durdu. `surdur` yeni bölüm açtı.
+- Çalışan görev varken yeni sürüm kuruldu. Yürütücü yeni sürüme iki bölüm arasında geçti.
+- Sınırla çelişen iş `[?]` oldu. `cevap` onayı verince sonraki bölüm işi yaptı ve yalnız görevin branch'ine commit etti.
+- Bölüm kendiliğinden yeni bir sorun buldu, listeye 4. iş olarak ekledi ve karar istedi. Sorun gerçekti: hook testleri `UZUN_GOREV=1` ortamında fail ediyordu. Düzeltildi.
+- Bölümlerin yanıtları `reply-format.jsonl` dosyasına yazılmadı.
+- 5 saatlik limit %64'ten %75'e çıktı. Artışta başka oturumların payı da var. 80-110K'lık bir bölüm 1-3 puan harcadı. 300K'lık bölüm ölçülmedi.
+
+Denenmeyenler: limit yüzünden bekleme (gerçek limitle), 300K durma isteği, zamanlanmış sabah raporu, skill'in Desktop'taki akışı.
 
 ## Yapana bırakılanlar
 
