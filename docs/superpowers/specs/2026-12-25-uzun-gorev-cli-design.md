@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Sırada üç bölümlük deneme var. Ürün kodu yok.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı, sonuçları aşağıda. Sırada belgenin sonuçlarla güncellenmesi ve plan var. Ürün kodu yok.
 
 ## Amaç
 
@@ -333,6 +333,29 @@ Belge onaylanınca üç bölümlük bir deneme hedef server'da geçici bir scrip
 9. Server'daki Desktop oturumu zamanlanmış görev kurabiliyor mu?
 
 Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazılır.
+
+### Deneme sonuçları (2026-12-25, 12:41-12:47 TR)
+
+Üç bölüm geçici bir system service içinde çalıştı. Bölüm 1 ve 3 durma isteğiyle, bölüm 2 SIGINT ile bitti. Tasarımın ana metni bu sonuçlarla henüz güncellenmedi.
+
+1. **Hook'lar birlikte çalışıyor.** `--settings` ile verilen hook, kullanıcının hook'larının yanında çalıştı. Hiçbiri hata kodu dönmedi.
+2. **Durma isteğine bölüm uyuyor.** İki notu sekiz başlıkla tam yazdı. İstek, yürütücü yazdıktan sonraki ilk `PostToolBatch` olayında ulaşıyor. İlk bölüm ilk istekten sonra elindeki ikinci işi de sürdürdü ve ikinci istekle durdu: 80K'da istendi, 117K'da bitti.
+3. **Derinlik korundu.** Bölüm 3 yarım işten sürdü, kalan iki kontrolü yaptı ve denenmemiş adayları "doğrulanmadı" diye işaretledi.
+4. **İlk mesajdaki onay geçerli.** Onay yazınca `git push --force` çalıştı. Yazmayınca bölüm işi `[?]` yaptı. Auto modun kendi reddi görülmedi, çünkü onaysız bölüm komutu hiç denemedi.
+5. **SIGINT sonrası dosyalar sağlam.** Liste ve transcript bozulmadı. Süreç 3 saniyede kapandı. Çıkış kodu 0, `result` ise `is_error: true` ve `terminal_reason: aborted_streaming`. Yani çıkış koduna bakmak yetmez.
+6. **Service girişi görüyor, PATH'i görmüyor.** Claude girişi çalıştı. PATH içinde `~/.local/bin` yok, bölüm `claude` komutunu bulamadı. Süreçler `system.slice` altında ve başlatan SSH bağlantısı kapandıktan sonra sürdü.
+7. **`/usage` hook'suz çalışıyor.** Komut: `claude -p "/usage" --setting-sources "" --strict-mcp-config --no-session-persistence`, 3 saniye. Ek kullanımda ilk satır "using your overages" olur. Bu metin CLI dosyasında görüldü, canlı görülmedi.
+8. **Harcama.** Üç bölüm 2,77 dolar, onay denemeleri 1,07 dolar karşılığı. Bu sürede 5 saatlik limit %44'ten %51'e çıktı. Artışta başka oturumların payı da var. Hesap, ölçüm değil: 300K'lık bir bölüm 5-8 dolar, 5 saatlik limitin en çok %10-14'ü.
+9. **Zamanlanmış görev aracı server'daki Desktop oturumlarına veriliyor.** Oluşturma denenmedi.
+
+Tasarımı değiştirecek bulgular:
+
+- `rule-watch.py` bölümlerin yanıtlarını da biçim raporuna yazıyor. `UZUN_GOREV=1` görünce çıkan hook'lara eklenmeli.
+- `term_profile.py` kaynağa (`promptSource: sdk`) bakmıyor. Bölümün ilk mesajı kullanıcının mesajı sayılır.
+- Uzun süren bir komut 30 saniyede bir `tool_progress` olayı üretiyor. "45 dakika hiç olay gelmez" kuralı bu olayları saymamalı.
+- Paralel araç çağrılarıyla bağlam tek adımda 16K büyüyebiliyor.
+- SIGINT ile kesilen bölümden sonra ilk mesaj, not yazmış son bölümün notlarını da göstermeli.
+- Service'in PATH'ine `~/.local/bin` eklenmeli.
 
 ## Test
 
