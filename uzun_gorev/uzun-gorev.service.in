@@ -1,0 +1,25 @@
+# Written by scripts/install_uzun_gorev.sh from uzun_gorev/uzun-gorev.service.in.
+# A system service, not a user one: it goes on after the SSH session ends and after a
+# reboot, and systemd-oomd does not watch system.slice.
+[Unit]
+Description=uzun-gorev runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@HOME@
+Environment=PATH=@HOME@/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/python3 @HOME@/.local/share/uzun-gorev/current/uzun_gorev/uzun-gorev yurut
+Restart=always
+RestartSec=5
+# mixed: only the runner gets SIGTERM. It ends the section with SIGINT, so the transcript stays whole.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=60
+MemoryMax=40%
+OOMPolicy=continue
+
+[Install]
+WantedBy=multi-user.target

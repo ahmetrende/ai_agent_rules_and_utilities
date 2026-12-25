@@ -11,6 +11,7 @@
 #   hooks-A, hooks-B, hooks-SG, hooks-RW   the hook suites (bash, python3)
 #   scripts                      python3 -m unittest in scripts/tests
 #   oturum-py                    python3 -m unittest in local-mods/oturum/bin
+#   uzun-gorev                   python3 -m unittest in uzun_gorev/tests (a fake claude, no tokens)
 #   sade-lint                    the linter self test
 #   rule-check                   the answer format self test (hooks/rule_check.py)
 #   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
@@ -67,11 +68,12 @@ hook_suite() {
   fi
 }
 
-# unittest_suite <label> <expected or -> <dir>: python3 -m unittest discover in dir.
+# unittest_suite <label> <expected or -> <dir> [top]: python3 -m unittest discover in dir.
+# top: the folder that holds the package, when the tests import one.
 unittest_suite() {
-  local label="$1" expected="$2" dir="$3" log rc=0 count
+  local label="$1" expected="$2" dir="$3" top="${4:-$3}" log rc=0 count
   log="${WORK}/${label}.log"
-  (cd "${dir}" && python3 -m unittest discover -s . -p 'test_*.py') > "${log}" 2>&1 || rc=$?
+  (cd "${top}" && python3 -m unittest discover -s "${dir}" -t "${top}" -p 'test_*.py') > "${log}" 2>&1 || rc=$?
   count="$(sed -n 's/^Ran \([0-9][0-9]*\) tests* in .*/\1/p' "${log}" | tail -n 1)"
   if [[ "${rc}" -ne 0 || -z "${count}" ]] || { [[ "${expected}" != "-" ]] && [[ "${count}" != "${expected}" ]]; }; then
     report "${label}" failed "exit code ${rc}, ran ${count:-0} tests, expected ${expected}" "${log}"
@@ -101,6 +103,7 @@ hook_suite hooks-RW "$(expect EXPECT_RW)" python3 "${WORK}/hooks/tests/run-rw-te
 
 unittest_suite scripts - "${REPO_DIR}/scripts/tests"
 unittest_suite oturum-py "$(expect EXPECT_SESSIONS_PY)" "${REPO_DIR}/local-mods/oturum/bin"
+unittest_suite uzun-gorev - "${REPO_DIR}/uzun_gorev/tests" "${REPO_DIR}"
 self_suite sade-lint python3 "${REPO_DIR}/skills/sade-teknik-turkce/scripts/sade-lint.py" --selftest
 self_suite rule-check python3 "${REPO_DIR}/hooks/rule_check.py" --selftest
 self_suite bot-export python3 "${REPO_DIR}/scripts/bot_rules.py" --check
