@@ -24,9 +24,15 @@ Usage:
   bot_rules.py --print      Print the rules text.
   bot_rules.py --manifest   Print a JSON manifest: the source commit, the sha256
                             of the rules text and the sha256 of each skill file.
+                            "dirty" is true when a file that makes the export
+                            differs from the commit. "untracked_imports" gives
+                            the path and sha256 of each imported file that git
+                            does not track, for example a local/ file. The key
+                            is there only when there is such a file.
   bot_rules.py --check      Check that each section and skill in exports/bot.json
-                            exists once, and that the "old" line of each edit is
-                            in its section once. Exit 1 when one is not.
+                            exists once and is listed once, that the "old" line of
+                            each edit is in its section once and is edited once,
+                            and that "new" is a line or null. Exit 1 on a problem.
 """
 
 import hashlib
@@ -45,7 +51,8 @@ CONFIG_FILE = os.path.join(REPO_DIR, "exports", "bot.json")
 HEADING = re.compile(r"^## (.+?)\s*$")
 HEADER = ("<!-- Exported by ai_agent_rules scripts/bot_rules.py. Do not edit this copy. "
           "Sync it from the source repo. -->")
-SKIP_PARTS = ("__pycache__",)
+SOURCES = ("AGENTS.md", "generated", "skills", "exports", "scripts/bot_rules.py", "scripts/codex_rules.py")
+EDIT_KEYS = ("section", "old", "new")
 
 
 def load_config():
@@ -60,11 +67,9 @@ def split_sections(text):
 
     Headings inside code blocks do not start a section. A "# " heading ends one.
     """
-    sections, counts, current, in_fence = {}, {}, None, False
-    for line in text.split("\n"):
-        if codex_rules.FENCE.match(line):
-            in_fence = not in_fence
-        elif not in_fence:
+    sections, counts, current = {}, {}, None
+    for line, in_code in codex_rules.mark_code(text.split("\n")):
+        if not in_code:
             match = HEADING.match(line)
             if match:
                 current = match.group(1)
@@ -77,30 +82,11 @@ def split_sections(text):
     return sections, counts
 
 
-def expand_lines(lines, base_dir):
-    out, in_fence = [], False
-    for line in lines:
-        if codex_rules.FENCE.match(line):
-            in_fence = not in_fence
-            out.append(line)
-            continue
-        match = None if in_fence else codex_rules.IMPORT_LINE.match(line)
-        if not match:
-            out.append(line)
-            continue
-        target = codex_rules.resolve(match.group(1), base_dir)
-        if os.path.isfile(target):
-            out.append(codex_rules.expand(target, 1).rstrip("\n"))
-        else:
-            out.append("<!-- %s: not found on this machine -->" % match.group(1))
-    return out
-
-
 def apply_edits(lines, edits):
     out = list(lines)
     for edit in edits:
         index = out.index(edit["old"])
-        if edit.get("new") is None:
+        if edit["new"] is None:
             del out[index]
         else:
             out[index] = edit["new"]
@@ -108,22 +94,21 @@ def apply_edits(lines, edits):
 
 
 def collapse_empty_lines(lines):
-    out, in_fence = [], False
-    for line in lines:
-        if codex_rules.FENCE.match(line):
-            in_fence = not in_fence
-        if not in_fence and not line.strip() and out and not out[-1].strip():
+    out = []
+    for line, in_code in codex_rules.mark_code(lines):
+        if not in_code and not line.strip() and out and not out[-1].strip():
             continue
         out.append(line)
     return out
 
 
-def render(names, edits):
+def render(names, edits, used=None):
+    """Return the rules text. When used is a list, the path of each imported file is added to it."""
     sections, _ = split_sections(codex_rules.read_text(AGENTS_FILE))
     parts = [HEADER]
     for name in names:
         lines = apply_edits(sections[name], [e for e in edits if e.get("section") == name])
-        lines = expand_lines(collapse_empty_lines(lines), os.path.dirname(AGENTS_FILE))
+        lines = codex_rules.expand_lines(collapse_empty_lines(lines), os.path.dirname(AGENTS_FILE), used=used)
         parts.append("\n".join(lines).strip("\n"))
     return "\n\n".join(parts) + "\n"
 
@@ -137,47 +122,94 @@ def sha256_file(path):
         return hashlib.sha256(handle.read()).hexdigest()
 
 
-def skill_files(skill):
-    base = os.path.join(REPO_DIR, "skills", skill)
-    found = []
-    for root, dirs, files in os.walk(base):
-        dirs[:] = sorted(d for d in dirs if d not in SKIP_PARTS)
-        for name in sorted(files):
-            if name.endswith(".pyc"):
-                continue
-            path = os.path.join(root, name)
-            found.append({"path": os.path.relpath(path, REPO_DIR), "sha256": sha256_file(path)})
-    return found
+def file_entry(path):
+    return {"path": path, "sha256": sha256_file(os.path.join(REPO_DIR, path))}
 
 
-def git_state():
-    """Return (commit, dirty) of the repo, or (None, None) without git."""
+def git(*args):
+    """Return the output of a git command in the repo, or None when it fails."""
     try:
-        commit = subprocess.run(["git", "-C", REPO_DIR, "rev-parse", "HEAD"], capture_output=True,
-                                text=True, check=True).stdout.strip()
-        status = subprocess.run(["git", "-C", REPO_DIR, "status", "--porcelain", "--", "AGENTS.md",
-                                 "generated", "skills", "exports"], capture_output=True, text=True,
-                                check=True).stdout.strip()
+        return subprocess.run(["git", "-C", REPO_DIR, *args], capture_output=True, encoding="utf-8",
+                              errors="surrogateescape", check=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        return None, None
-    return commit, bool(status)
+        return None
+
+
+def git_files(*args):
+    """Return the paths that "git ls-files" prints, relative to the repo."""
+    return [path for path in (git("ls-files", "-z", *args) or "").split("\0") if path]
+
+
+def walk_files(base):
+    return [os.path.relpath(os.path.join(root, name), REPO_DIR)
+            for root, _, files in os.walk(os.path.join(REPO_DIR, base)) for name in files]
+
+
+def file_order(path):
+    """Return a sort key that puts the files of a folder before its subfolders."""
+    folder, name = os.path.split(path)
+    return [(1, part) for part in folder.split(os.sep)] + [(0, name)]
+
+
+def skill_files(skill):
+    """Return the entries of the skill files. Files that git ignores are not in the list."""
+    base = os.path.join("skills", skill)
+    paths = git_files("--cached", "--others", "--exclude-standard", "--", base) or walk_files(base)
+    return [file_entry(path) for path in sorted(paths, key=file_order)
+            if os.path.isfile(os.path.join(REPO_DIR, path)) and "__pycache__" not in path.split(os.sep)
+            and not path.endswith((".pyc", ".DS_Store"))]
+
+
+def import_state(used):
+    """Return (tracked paths, entries of the files that git does not track) for the imported files."""
+    paths = sorted({os.path.relpath(path, REPO_DIR) for path in used})
+    # git fails for a path outside the repo.
+    inside = [path for path in paths if path.split(os.sep)[0] != os.pardir]
+    tracked = git_files("--", *inside) if inside else []
+    return tracked, [file_entry(path) for path in paths if path not in tracked]
 
 
 def manifest(names, skills, edits):
-    commit, dirty = git_state()
-    return {
+    used = []
+    rules = render(names, edits, used)
+    tracked, untracked = import_state(used)
+    commit = git("rev-parse", "HEAD")
+    status = git("status", "--porcelain", "--", *SOURCES, *tracked)
+    known = commit is not None and status is not None
+    data = {
         "source": "ai_agent_rules",
-        "commit": commit,
-        "dirty": dirty,
+        "commit": commit.strip() if known else None,
+        "dirty": bool(status.strip()) if known else None,
         "sections": names,
-        "rules_sha256": sha256_text(render(names, edits)),
+        "rules_sha256": sha256_text(rules),
         "skills": [{"name": skill, "files": skill_files(skill)} for skill in skills],
     }
+    if untracked:
+        data["untracked_imports"] = untracked
+    return data
+
+
+def repeated(items):
+    return sorted({item for item in items if items.count(item) > 1})
+
+
+def edit_problems(edit):
+    """Return the problems of the keys and values of one line edit."""
+    where = "line edit in \"## %s\"" % edit["section"]
+    found = ["%s has an unknown key %r" % (where, key) for key in edit if key not in EDIT_KEYS]
+    if not isinstance(edit.get("old"), str):
+        found.append("%s has no \"old\" line" % where)
+    if "new" not in edit:
+        found.append("%s has no \"new\" key. Use null to delete the line" % where)
+    elif not isinstance(edit["new"], (str, type(None))):
+        found.append("%s: \"new\" is not a line or null" % where)
+    return found
 
 
 def problems(names, skills, edits):
     sections, counts = split_sections(codex_rules.read_text(AGENTS_FILE))
-    found = []
+    found = ["section listed twice: %r" % name for name in repeated(names)]
+    found += ["skill listed twice: %r" % skill for skill in repeated(skills)]
     for name in names:
         if counts.get(name, 0) == 0:
             found.append("no \"## %s\" section in AGENTS.md" % name)
@@ -187,17 +219,20 @@ def problems(names, skills, edits):
         if not codex_rules.SKILL_NAME.match(skill) or \
                 not os.path.isfile(os.path.join(REPO_DIR, "skills", skill, "SKILL.md")):
             found.append("no skill %r in skills/" % skill)
+    edited = []
     for edit in edits:
         name, old = edit.get("section"), edit.get("old")
         if name not in names:
             found.append("line edit for a section that is not exported: %r" % name)
-        elif not isinstance(old, str):
-            found.append("line edit in \"## %s\" has no \"old\" line" % name)
-        elif name not in sections:
             continue
-        elif sections[name].count(old) != 1:
+        found += edit_problems(edit)
+        if name not in sections or not isinstance(old, str):
+            continue
+        edited.append((name, old))
+        if sections[name].count(old) != 1:
             found.append("line edit: %d lines in \"## %s\" are %r"
                          % (sections[name].count(old), name, old[:60]))
+    found += ["two line edits in \"## %s\" change %r" % (name, old[:60]) for name, old in repeated(edited)]
     return found
 
 

@@ -34,7 +34,8 @@ Text between imports.
 
 class CodexRulesTest(unittest.TestCase):
     def setUp(self):
-        self.root = tempfile.mkdtemp(prefix="cr-test-")
+        # macOS: mkdtemp gives a path below /var, a symlink to /private/var.
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="cr-test-"))
         self.repo = os.path.join(self.root, "repo")
         with open(SCRIPT, encoding="utf-8") as handle:
             self.write("scripts/codex_rules.py", handle.read())
@@ -144,6 +145,106 @@ class CodexRulesTest(unittest.TestCase):
         result = self.run_script("--install", "no-such-skill")
         self.assertEqual(result.returncode, 2)
         self.assertIn("no skill", result.stderr)
+
+    def write_codex(self, name, data):
+        with open(os.path.join(self.codex, name), "wb") as handle:
+            handle.write(data)
+
+    def test_target_that_is_not_utf8_is_foreign(self):
+        self.write_codex("AGENTS.md", b"mine \xfe\n")
+        for mode in ("--install", "--check"):
+            with self.subTest(mode=mode):
+                result = self.run_script(mode, "adhd-tr")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("WARNING   AGENTS.md was not written by this repo", result.stdout)
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        with open(self.target, "rb") as handle:
+            self.assertEqual(handle.read(), b"mine \xfe\n")
+
+    def test_override_file_that_is_not_utf8_gives_the_warning(self):
+        self.write_codex("AGENTS.override.md", b"rule \xfe\n")
+        for mode in ("--install", "--check"):
+            with self.subTest(mode=mode):
+                result = self.run_script(mode, "adhd-tr")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Codex reads it instead of AGENTS.md", result.stdout)
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+
+    def test_codex_marker_in_the_rules_text_does_not_stop_updates(self):
+        self.write("AGENTS.md", AGENTS + "\nThe marker is <!-- ai-agent-rules:codex -->.\n")
+        self.run_script("--install", "adhd-tr")
+        self.write("local/ben.md", "- v2\n")
+        self.assertEqual(self.run_script("--check", "adhd-tr").returncode, 1)
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        self.assertIn("- v2", self.read_target())
+        self.write("local/ben.md", "- v3\n")
+        self.assertIn("written   AGENTS.md", self.run_script("--install", "adhd-tr").stdout)
+        self.assertIn("- v3", self.read_target())
+
+    def test_codex_block_in_the_override_file_is_left_alone(self):
+        self.write_codex("AGENTS.override.md", b"<!-- ai-agent-rules:codex -->\nx\n<!-- /ai-agent-rules:codex -->\n")
+        check = self.run_script("--check", "adhd-tr")
+        self.assertEqual(check.returncode, 0, check.stdout)
+        self.assertIn("ok        AGENTS.override.md (managed by codex/install.py)", check.stdout)
+        install = self.run_script("--install", "adhd-tr")
+        self.assertEqual(install.returncode, 0, install.stderr)
+        self.assertIn("skipped   AGENTS.override.md is managed by codex/install.py", install.stdout)
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        self.assertEqual(os.listdir(self.codex), ["AGENTS.override.md"])
+
+    def test_symlink_target_stays_a_symlink(self):
+        real = os.path.join(self.root, "dotfiles", "AGENTS.md")
+        os.makedirs(os.path.dirname(real))
+        with open(real, "w", encoding="utf-8"):
+            pass
+        os.symlink(real, self.target)
+        self.run_script("--install", "adhd-tr")
+        self.write("local/ben.md", "- v2\n")
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        self.assertTrue(os.path.islink(self.target))
+        with open(real, encoding="utf-8") as handle:
+            self.assertIn("- v2", handle.read())
+        self.assertEqual(os.listdir(os.path.dirname(real)), ["AGENTS.md"])
+
+    def test_refresh_after_an_install_through_a_symlink_of_the_repo(self):
+        link = os.path.join(self.root, "link")
+        os.symlink(self.repo, link)
+        env = dict(os.environ, CODEX_HOME=self.codex)
+        subprocess.run([sys.executable, os.path.join(link, "scripts", "codex_rules.py"), "--install", "adhd-tr"],
+                       env=env, check=True, stdout=subprocess.PIPE)
+        self.assertEqual(self.run_script("--check", "adhd-tr").returncode, 0)
+        self.write("local/ben.md", "- v2\n")
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        self.assertIn("- v2", self.read_target())
+
+    def test_refresh_of_a_file_whose_first_line_has_a_symlink_path(self):
+        # Files written before the first line held the real path.
+        self.run_script("--install", "adhd-tr")
+        link = os.path.join(self.root, "link")
+        os.symlink(self.repo, link)
+        old = self.read_target().replace(self.repo, link, 1)
+        with open(self.target, "w", encoding="utf-8") as handle:
+            handle.write(old)
+        self.write("local/ben.md", "- v2\n")
+        self.assertEqual(self.run_script("--refresh").returncode, 0)
+        self.assertIn("- v2", self.read_target())
+
+    def test_code_blocks_follow_the_fence_that_opened_them(self):
+        cases = {
+            "shorter fence inside": ("````\n```\n@local/ben.md\n```\n````\n", 0),
+            "import after a block with a shorter fence": ("````\n```\n````\n\n@local/ben.md\n", 1),
+            "other character inside": ("~~~\n```\n~~~\n\n@local/ben.md\n", 1),
+            "text after the fence does not close": ("```\n``` text\n@local/ben.md\n```\n", 0),
+            "longer fence closes": ("```\ncode\n`````\n\n@local/ben.md\n", 1),
+            "inline code is not a fence": ("```code``` text\n\n@local/ben.md\n", 1),
+            "indented block with a language": ("- item\n\n    ```bash\n    code\n    ```\n\n@local/ben.md\n", 1),
+        }
+        for name, (text, count) in cases.items():
+            with self.subTest(name=name):
+                self.write("AGENTS.md", text)
+                out = self.run_script("--print").stdout
+                self.assertEqual(out.count("- I am a DBA."), count, out)
+                self.assertEqual(out.count("@local/ben.md"), 1 - count, out)
 
 
 if __name__ == "__main__":

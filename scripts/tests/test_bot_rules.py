@@ -140,6 +140,119 @@ class BotRulesTest(unittest.TestCase):
         with open(os.path.join(self.repo, "skills/demo/SKILL.md"), "rb") as handle:
             self.assertEqual(files[0]["sha256"], hashlib.sha256(handle.read()).hexdigest())
 
+    def git(self, *args):
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                        "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit_all(self):
+        self.write(".gitignore", "local/\ngenerated/\n.DS_Store\n__pycache__/\n")
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+
+    def manifest(self):
+        result = self.run_script("--manifest")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def assert_check_fails(self, text):
+        result = self.run_script("--check")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(text, result.stdout)
+        self.assertEqual(self.run_script("--print").returncode, 1)
+
+    def test_a_shorter_fence_inside_a_code_block_does_not_leak_the_next_section(self):
+        self.write("AGENTS.md", "# R\n\n## Dil\n\n````\n```\n````\n\n## Ben\n\nPERSONAL\n")
+        self.config(["Dil"], ["demo"])
+        self.assertNotIn("PERSONAL", self.run_script("--print").stdout)
+
+    def test_an_import_line_in_a_nested_code_block_stays(self):
+        self.write("AGENTS.md", "# R\n\n## Dil\n\n````\n```\n@local/ben.md\n\n\n```\n````\n")
+        self.config(["Dil"], ["demo"])
+        self.assertIn("````\n```\n@local/ben.md\n\n\n```\n````\n", self.run_script("--print").stdout)
+
+    def test_check_fails_for_two_edits_of_the_same_line(self):
+        self.config(["Dil"], ["demo"], [{"section": "Dil", "old": "Türkçe yaz.", "new": None},
+                                        {"section": "Dil", "old": "Türkçe yaz.", "new": "B"}])
+        self.assert_check_fails("Türkçe yaz.")
+
+    def test_check_fails_when_new_is_not_a_line_or_null(self):
+        for new in (["B"], 1, False):
+            with self.subTest(new=new):
+                self.config(["Dil"], ["demo"], [{"section": "Dil", "old": "Türkçe yaz.", "new": new}])
+                self.assert_check_fails("\"new\"")
+
+    def test_check_fails_when_the_new_key_is_missing_or_misspelled(self):
+        for edit in ({}, {"nwe": "B"}, {"new": "B", "nwe": "B"}):
+            with self.subTest(edit=edit):
+                self.config(["Dil"], ["demo"], [dict(edit, section="Dil", old="Türkçe yaz.")])
+                self.assert_check_fails("nwe" if "nwe" in edit else "\"new\"")
+
+    def test_check_fails_for_a_section_or_skill_that_is_listed_twice(self):
+        self.config(["Dil", "Dil"], ["demo"])
+        self.assert_check_fails("Dil")
+        self.config(["Dil"], ["demo", "demo"])
+        self.assert_check_fails("demo")
+
+    def test_manifest_is_dirty_after_a_change_in_the_scripts(self):
+        for name in ("bot_rules.py", "codex_rules.py"):
+            with self.subTest(name=name):
+                shutil.rmtree(os.path.join(self.repo, ".git"), ignore_errors=True)
+                self.commit_all()
+                self.assertIs(self.manifest()["dirty"], False)
+                with open(os.path.join(self.repo, "scripts", name), "a", encoding="utf-8") as handle:
+                    handle.write("# changed\n")
+                self.assertIs(self.manifest()["dirty"], True)
+
+    def test_manifest_names_the_imported_files_that_git_does_not_track(self):
+        self.write("local/override.md", "A\n@nested.md\n")
+        self.write("local/nested.md", "nested v1\n")
+        self.write("rules/tracked.md", "tracked\n")
+        self.write("AGENTS.md", AGENTS.replace("Türkçe yaz.", "@rules/tracked.md"))
+        self.commit_all()
+        before = self.manifest()["untracked_imports"]
+        self.assertEqual([entry["path"] for entry in before], ["local/nested.md", "local/override.md"])
+        self.write("local/nested.md", "nested v2\n")
+        after = self.manifest()["untracked_imports"]
+        self.assertEqual(before[1], after[1])
+        self.assertNotEqual(before[0]["sha256"], after[0]["sha256"])
+
+    def test_manifest_is_dirty_after_a_change_in_a_tracked_import(self):
+        self.write("rules/tracked.md", "tracked\n")
+        self.write("AGENTS.md", AGENTS.replace("Türkçe yaz.", "@rules/tracked.md"))
+        self.commit_all()
+        self.assertIs(self.manifest()["dirty"], False)
+        self.write("rules/tracked.md", "changed\n")
+        self.assertIs(self.manifest()["dirty"], True)
+
+    def test_manifest_has_no_import_list_when_git_tracks_all_of_the_text(self):
+        self.config(["Dil"], ["demo"])
+        self.commit_all()
+        self.assertNotIn("untracked_imports", self.manifest())
+
+    def test_manifest_skips_skill_files_that_git_ignores(self):
+        self.commit_all()
+        self.write("skills/demo/.DS_Store", "junk\n")
+        self.write("skills/demo/yeni-ölçüt.md", "new file, not committed\n")
+        data = self.manifest()
+        self.assertEqual([f["path"] for f in data["skills"][0]["files"]],
+                         ["skills/demo/SKILL.md", "skills/demo/yeni-ölçüt.md"])
+        self.assertIs(data["dirty"], True)
+
+    def test_manifest_skips_a_deleted_skill_file(self):
+        self.write("skills/demo/old.md", "old\n")
+        self.commit_all()
+        os.remove(os.path.join(self.repo, "skills/demo/old.md"))
+        data = self.manifest()
+        self.assertEqual([f["path"] for f in data["skills"][0]["files"]], ["skills/demo/SKILL.md"])
+        self.assertIs(data["dirty"], True)
+
+    def test_manifest_without_git_skips_finder_files(self):
+        self.write("skills/demo/.DS_Store", "junk\n")
+        data = self.manifest()
+        self.assertIsNone(data["commit"])
+        self.assertEqual([f["path"] for f in data["skills"][0]["files"]], ["skills/demo/SKILL.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

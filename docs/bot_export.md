@@ -19,8 +19,15 @@ Desktop uygulamasına, Claude Code araçlarına ve kişisel bilgiye bağlı böl
 ## Komutlar
 
 - `python3 scripts/bot_rules.py --print`: kural metnini yazar.
-- `python3 scripts/bot_rules.py --manifest`: JSON manifest yazar. İçinde commit, kural metninin sha256'sı ve her skill dosyasının sha256'sı vardır.
-- `python3 scripts/bot_rules.py --check`: listedeki her bölümün ve skill'in var olduğunu kontrol eder. `scripts/verify.sh` bu kontrolü çalıştırır.
+- `python3 scripts/bot_rules.py --manifest`: JSON manifest yazar. İçinde commit, kural metninin sha256'sı ve her skill dosyasının sha256'sı vardır. Git'in yok saydığı dosyalar listeye girmez. Örnek: `.DS_Store`.
+  - `dirty`: Metni üreten bir dosya commit'ten farklıysa değer `true` olur. İki script de bu dosyalara dahildir.
+  - `untracked_imports`: Metne giren ama git'te olmayan dosyaların yolu ve sha256'sı. Örnek: `local/override.md`. Böyle bir dosya yoksa bu alan da yoktur.
+- `python3 scripts/bot_rules.py --check`: listedeki her bölümün ve skill'in var olduğunu kontrol eder. `line_edits` girdilerini de kontrol eder. `scripts/verify.sh` bu kontrolü çalıştırır. Şu girdiler hata verir:
+  - Listede iki kez geçen bölüm veya skill.
+  - Aynı satırı değiştiren iki düzenleme.
+  - `new` anahtarı olmayan düzenleme. Satırı silmek için `new` değerine `null` yaz.
+  - Metin veya `null` olmayan `new` değeri.
+  - Bilinmeyen anahtar. Örnek: `nwe`.
 
 Kural metni, script'i çalıştıran makinenin `local/` dosyalarını da içerir. Örnek: `local/override.md`.
 

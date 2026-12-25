@@ -31,11 +31,8 @@ def render(current, personal_dir, profile):
     }
     parts = []
     skipping = None
-    fenced = False
-    for line in read_text(ROOT / "AGENTS.md").splitlines():
-        if shared.FENCE.match(line):
-            fenced = not fenced
-        heading = re.match(r"^(#{1,6}) ", line) if not fenced else None
+    for line, in_code in shared.mark_code(read_text(ROOT / "AGENTS.md").splitlines()):
+        heading = re.match(r"^(#{1,6}) ", line) if not in_code else None
         if heading:
             if skipping is not None and len(heading[1]) <= skipping:
                 skipping = None
