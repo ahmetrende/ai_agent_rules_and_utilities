@@ -193,6 +193,15 @@ class RunTest(SectionCase):
         self.assertEqual(end.cause, "limit-hafta")
         self.assertEqual(self.kinds(), ["not-haftalik", "dur-limit"])
 
+    def test_weekly_note_is_asked_for_once_in_a_window(self):
+        # Without this every section above the note limit would start with writing notes (2026-12-25).
+        def run(reset):
+            reading = Reading(time.time(), 10, 76, None, reset, False, "usage")
+            self.run_steps(context(60000), {"sleep": 0.3}, RESULT, poll_s=0.05, read_usage=lambda *_: reading)
+            return self.kinds().count("not-haftalik")
+        reset = time.time() + 86400
+        self.assertEqual([run(reset), run(reset + 60), run(reset + 7 * 86400)], [1, 1, 2])
+
     def test_weekly_cap_of_the_task_counts(self):
         self.task.set_setting("haftalik-tavan", "90")
         end = self.run_steps(context(60000), {"sleep": 0.4}, RESULT, poll_s=0.05, read_usage=readings((10, 84)))

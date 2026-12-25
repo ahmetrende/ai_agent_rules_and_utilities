@@ -216,7 +216,19 @@ class _Watch:
                 self._kill(cause)
         if not self.report and self.reading and self.reading.weekly is not None \
                 and self.cap - limits.WEEKLY_NOTE_BEFORE <= self.reading.weekly < self.cap:
-            self._ask("not-haftalik", None)
+            self._ask_for_weekly_note()
+
+    def _ask_for_weekly_note(self) -> None:
+        """Once in a weekly window. Every later section would else start with writing notes."""
+        if "not-haftalik" in self.asked:
+            return
+        reset = self.reading.weekly_reset or 0
+        asked = self.task.state().get("haftalik_not")
+        if asked is not None and abs(reset - asked) < limits.SEVEN_DAYS / 2:
+            self.asked.add("not-haftalik")
+            return
+        self._ask("not-haftalik", None)
+        self.task.update(haftalik_not=reset)
 
     def check_user(self) -> None:
         wanted = self.task.user_stop()

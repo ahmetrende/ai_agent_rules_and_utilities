@@ -238,8 +238,10 @@ class ControlTest(CliCase):
         task = self.submit("haftalik-limit")
         self.assertIn("95", self.fails("surdur", "--tavan", "96"))
         self.assertEqual((task.state()["durum"], task.settings["haftalik-tavan"]), ("haftalik-limit", 80))
+        task.update(haftalik_not=5.0)
         self.ok("surdur", "--tavan", "90")
         self.assertEqual((task.state()["durum"], task.settings["haftalik-tavan"]), ("kuyrukta", 90))
+        self.assertIsNone(task.state()["haftalik_not"])  # the note belongs to the old cap
 
     def test_a_section_cannot_approve_its_own_question(self):
         task = self.with_question()

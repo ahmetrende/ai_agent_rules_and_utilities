@@ -244,6 +244,7 @@ def _resume(args: argparse.Namespace) -> None:
         _refuse(task, "sürdürülemez")
     if args.tavan is not None:
         task.set_setting("haftalik-tavan", args.tavan)
+        task.update(haftalik_not=None)
     if not task.change(STOPPED_STATES, durum="kuyrukta", queued_at=time.time(), neden="", ilerlemesiz=0,
                        asil_rapor=False):
         _refuse(task, "sürdürülemez")
