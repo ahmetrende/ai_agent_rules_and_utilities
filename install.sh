@@ -26,12 +26,18 @@
 #      files in ~/.claude/agents, two deny rules and one env key in
 #      ~/.claude/settings.json. See docs/subagent_setup.md.
 #
+# The runner of the long-task CLI (uzun_gorev/) is a separate, optional step for one
+# Linux server: "./install.sh --uzun-gorev". It installs a system service with
+# scripts/install_uzun_gorev.sh and asks before it uses sudo. A normal install only links
+# the skill. See docs/uzun_gorev.md.
+#
 # Run it again after you move the repo or after "git pull". It is safe to run
 # more than once.
 #
 # "./install.sh --check" compares the installed setup with the repo: the imports
 # in ~/.claude/CLAUDE.md, the skill links, the term-profile SessionStart hook,
-# the hooks, the mod, the subagent setup and the Codex rules file. It also checks
+# the hooks, the mod, the subagent setup, the Codex rules file and, when it is
+# installed, the runner of the long-task CLI. It also checks
 # the term profile cache (scripts/term_profile.py --check). It changes nothing. Exit 0 when
 # everything is in sync and the cache has no problem.
 # It also shows the state of the files in local/. A missing local file is not
@@ -48,12 +54,16 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  echo "usage: install.sh [--check | --status [--all] | --preflight]" >&2
+  echo "usage: install.sh [--check | --status [--all] | --preflight | --uzun-gorev [--no-service]]" >&2
   exit 2
 }
 if [[ "${1-}" == "--status" ]]; then
   shift
   exec "${REPO_DIR}/scripts/status.sh" "$@"
+fi
+if [[ "${1-}" == "--uzun-gorev" ]]; then
+  shift
+  exec "${REPO_DIR}/scripts/install_uzun_gorev.sh" "$@"
 fi
 if [[ $# -gt 1 ]]; then
   usage
@@ -81,8 +91,9 @@ AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
 ALWAYS_ON_SKILLS=(adhd-tr)
 
 # All skills in this repo. English versions load on demand. oturum-tasi loads when a message
-# starts with the transfer marker of the /oturum pane ([oturum:tasima v1]).
-ALL_SKILLS=(adhd-tr humanizer-tr sade-teknik-turkce i-have-adhd humanizer ai-writing-signs asd-ste100 oturum-tasi)
+# starts with the transfer marker of the /oturum pane ([oturum:tasima v1]). uzun-gorev is the
+# Desktop side of the long-task CLI.
+ALL_SKILLS=(adhd-tr humanizer-tr sade-teknik-turkce i-have-adhd humanizer ai-writing-signs asd-ste100 oturum-tasi uzun-gorev)
 
 # Skills to link into ~/.agents/skills. Skills managed by the skills CLI are not touched.
 SHARED_SKILLS=(sade-teknik-turkce)
@@ -345,6 +356,8 @@ if [[ "${MODE}" == "check" || "${MODE}" == "check-rules" ]]; then
   python3 "${REPO_DIR}/scripts/term_profile.py" --check || check_result=1
   echo ""
   python3 "${REPO_DIR}/scripts/codex_rules.py" --check "${ALWAYS_ON_SKILLS[@]}" || check_result=1
+  echo ""
+  "${REPO_DIR}/scripts/install_uzun_gorev.sh" --check || check_result=1
   echo ""
   # Information only: a missing local file does not change the result.
   "${REPO_DIR}/scripts/local_info.sh" --check || true

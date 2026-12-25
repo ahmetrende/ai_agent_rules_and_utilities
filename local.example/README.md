@@ -8,6 +8,7 @@ Bu klasör, kişiye ve makineye özel dosyaların örneğidir. Gerçek dosyalar 
 | `reader-tools.txt` | `local/reader-tools.txt` | `reader` agent'ının ek araçları. Her satırda bir araç adı. Örnek: bir MCP server'ın salt-okunur araçları. |
 | `machines.md` | `local/machines.md` | Repo'nun clone'u olan diğer makineler. Repo'daki CLAUDE.md bu dosyayı yükler. |
 | `accounts.md` | `local/accounts.md` | Claude hesaplarının adları. `/oturum` organizasyon kimliğinin yerine bu adı yazar. |
+| `uzun-gorev.md` | `local/uzun-gorev.md` | Uzun görev yürütücüsünün kurulu olduğu server. `uzun-gorev` skill'i bu dosyayı okur. |
 | `secret-guard.local.json` | `~/.claude/hooks/secret-guard.local.json` | Makineye özel gizli yollar. secret-guard hook'u bu dosyayı okur. |
 
 `local/` klasörü `.gitignore` içindedir.

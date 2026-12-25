@@ -18,6 +18,7 @@ Claude ile her gün çalışıyorsan bu sorunları tanırsın:
 |---|---|
 | Claude her oturumda başka türlü yazıyor. | Hep aynı kurallar: Türkçe, kısa, önce sonuç. |
 | Limit dolunca ya da konuşma uzayınca iş yarım kalıyor. | Claude devir notunu kendisi yazar. Yeni oturum kaldığı yerden devam eder. |
+| Saatler süren iş için bilgisayarın başında beklemek gerekiyor. | [Uzun görev](docs/uzun_gorev.md): iş bir Linux server'da gece boyunca sürer, sabah raporu gelir. İsteğe bağlıdır. |
 | Hangi oturum nerede, hatırlamıyorsun. | `/oturum`: bütün oturumlar tek panelde. Seç, devir notu yazdır, tek tıkla kopyala. |
 | Bir komut şifreni ekrana basabilir. | Gizli bilgileri döken komutlar engellenir. |
 | Basit bir iş için pahalı model çalışıyor. | Her iş ona uygun modele gider. |
@@ -89,6 +90,10 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `skills/humanizer` | İngilizce orijinal. |
 | `skills/ai-writing-signs` | Bu repo'nun İngilizce skill'i. Wikipedia'nın "Signs of AI writing" sayfasında olup `humanizer`'da olmayan işaretler. `humanizer` ile birlikte yüklenir. |
 | `skills/asd-ste100` | İngilizce orijinal. |
+| [`uzun_gorev/`](docs/uzun_gorev.md) | Uzun görev CLI'ı ve yürütücüsü. Saatler süren işi bir Linux server'da temiz bağlamlı bölümlerle bitirir. |
+| `scripts/install_uzun_gorev.sh` | Yürütücüyü system service olarak kurar. `./install.sh --uzun-gorev` bu script'i çalıştırır. |
+| `skills/uzun-gorev` | Uzun görevin Desktop'taki arayüzü. Cümleni komuta çevirir. |
+| `runbooks/` | Uzun görevler için hazır soru ve iş listeleri. Kişisel olanlar `local/runbooks/` altındadır. |
 | `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. Var olan oturum temizlenir ve yalnız taşınan notu yükler. |
 | `UPSTREAM.md` | Kaynak repo'lar, commit'ler ve lisanslar. |
 | `install.sh` | Claude Code kurulumu. `--check` ile yalnız karşılaştırır. |
@@ -120,6 +125,7 @@ Kurulumu repo ile karşılaştırmak için `./install.sh --check` çalıştır. 
 - `~/.claude/skills/` altındaki skill link'leri. `~/.agents/skills/` varsa oradaki link'leri de kontrol eder. Klasör yoksa `skipped` yazar.
 - Terim profilinin SessionStart hook'u. Repo taşındıysa eski kopyayı `outdated` olarak gösterir.
 - Hook'lar, usage modu, subagent düzeni ve terim profili cache'i.
+- Uzun görev yürütücüsü. Kurulu değilse "kurulu değil" yazar ve bunu fark saymaz.
 
 Bir fark veya cache sorunu varsa çıkış kodu 1'dir. Eksik bir `local/` dosyası çıkış kodunu değiştirmez.
 
@@ -160,6 +166,10 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 - `~/.claude/agents` bir symlink olmamalı. Symlink ise `install.sh` en başta durur.
 - Değişikliği repo'da yap. `~/.claude/agents` altındaki dosyaları elle değiştirme.
 - Kurulu düzeni repo ile karşılaştırmak için `./install.sh --check` çalıştır.
+
+### Uzun görev yürütücüsü (isteğe bağlı)
+
+`./install.sh` yalnız `uzun-gorev` skill'ini bağlar. Yürütücü için systemd olan bir Linux server'da `./install.sh --uzun-gorev` çalıştır. Script bir system service kurar ve `sudo` kullanmadan önce sorar. Kurulum, komutlar ve kaldırma: [docs/uzun_gorev.md](docs/uzun_gorev.md).
 
 ### Yeni bir makineye kurulum
 
@@ -257,7 +267,7 @@ Diğer seçenekler:
 
 ## Test'ler
 
-- `scripts/verify.sh` repo'nun test'lerini kurulum yapmadan çalıştırır: hook suite'leri, `scripts/tests`, oturum modunun Python test'leri, linter ve yanıt biçimi self test'leri. `claude` CLI varsa mod test'lerini de çalıştırır.
+- `scripts/verify.sh` repo'nun test'lerini kurulum yapmadan çalıştırır: hook suite'leri, `scripts/tests`, oturum modunun Python test'leri, uzun görev CLI'ının test'leri, linter ve yanıt biçimi self test'leri. `claude` CLI varsa mod test'lerini de çalıştırır.
 - Hook suite'leri `hooks/` klasörünün geçici bir kopyasında çalışır. `~/.claude` değişmez.
 - Beklenen test sayıları `scripts/install_hooks.sh` içindeki `EXPECT_` satırlarıdır. Kurulum da aynı sayıları kontrol eder.
 - GitHub Actions workflow'u (`.github/workflows/verify.yml`) yalnız elle başlar: Actions > verify > Run workflow, veya `gh workflow run verify.yml`. Push ve PR onu başlatmaz. Runner'da `claude` CLI yoktur, mod test'leri atlanır. macOS job'ı yalnız "macos" kutusu işaretlenirse çalışır.
