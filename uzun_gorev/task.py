@@ -162,6 +162,16 @@ class Task:
         with open(self.path("olaylar.log"), "a", encoding="utf-8", errors="replace") as handle:
             handle.write("%s %s\n" % (stamp(time.time()), " ".join(message.split())))
 
+    def start_copy(self, n: int) -> str:
+        """The list as it was when section n started. Its file time is the start of the section."""
+        return self.path("istekler", "bolum-%d-liste.md" % n)
+
+    def report_is_new(self, n: int) -> bool:
+        try:
+            return os.stat(self.path("rapor.md")).st_mtime_ns > os.stat(self.start_copy(n)).st_mtime_ns
+        except FileNotFoundError:
+            return False
+
     # ------------------------------------------------------------ state
 
     @contextlib.contextmanager
