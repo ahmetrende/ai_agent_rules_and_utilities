@@ -283,8 +283,10 @@ def test_reply_log(src):
         env.event("Stop", last_assistant_message=detailed)
         env.event("Stop", last_assistant_message="   ")
         env.event("Stop")
+        template = "\n".join([RULE, "Şablon aşağıda.", "", "```", "## Başlık", "```", "", "Senden: bir şey beklenmiyor."])
+        env.event("Stop", last_assistant_message=template)
         lines = env.lines("reply-format.jsonl")
-        report(len(lines) == 4, "stop: empty or missing text not logged", len(lines))
+        report(len(lines) == 5, "stop: empty or missing text not logged", len(lines))
         report(lines and lines[0]["kind"] == "short" and lines[0]["problems"] == [] and lines[0]["lines"] == 3,
                "stop: good short answer has no problems", lines[:1])
         report(len(lines) > 1 and "the first line is not the rule line" in lines[1]["problems"]
@@ -293,6 +295,8 @@ def test_reply_log(src):
                "stop: interim status detected and passes", lines[2:3])
         report(len(lines) > 3 and lines[3]["kind"] == "detailed" and lines[3]["problems"] == [],
                "stop: detailed answer detected and passes", lines[3:4])
+        report(len(lines) > 4 and lines[4]["kind"] == "short" and lines[4]["problems"] == [],
+               "stop: a heading inside a code block does not make an answer detailed", lines[4:5])
         report(all("text" not in line and "message" not in line for line in lines), "stop: answer text not stored")
 
         os.unlink(os.path.join(env.hooks, "rule_check.py"))

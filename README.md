@@ -266,7 +266,7 @@ Diğer seçenekler:
 ## Kural değiştirme
 
 1. `AGENTS.md` dosyasını düzenle.
-2. Yanıt biçimini değiştirdiysen `scripts/tests/rule_cases.json` örneklerini güncelle. Sonra `python3 scripts/rule_check.py --selftest` çalıştır.
+2. Yanıt biçimini değiştirdiysen `scripts/tests/rule_cases.json` örneklerini güncelle. Kötü örneğin `problem` alanına beklenen sorunun metnini yaz. Sonra `python3 scripts/rule_check.py --selftest` çalıştır.
 3. Değişikliği commit'le ve push et.
 4. Yeni bir oturum aç. `rule-watch.py` kuruluysa açık oturumlar farkı bir sonraki mesajda alır. Büyük bir değişiklikte yine yeni oturum aç: not en çok 8000 karakterdir.
 
@@ -274,6 +274,7 @@ Diğer seçenekler:
 
 - `--check short DOSYA`: tek bir yanıtı denetler. Codex'in yanıtını da bu yolla denetleyebilirsin.
 - `--live`: örnek prompt'ları `claude -p` ile gönderir ve gerçek yanıtları denetler. Bu komut kullanım limitinden harcar.
+- Çıkış kodu: 0 sorun yok, 1 sorun var, 2 denetlenecek bir şey yok. Kod 2 örnekleri: dosya okunamadı, örnek adı yanlış, `claude` bulunamadı.
 
 ## Hangi skill ne zaman yüklenir
 

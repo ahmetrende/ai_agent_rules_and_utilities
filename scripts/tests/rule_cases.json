@@ -1,5 +1,5 @@
 {
-  "about": "Sample tasks for the answer format in AGENTS.md. scripts/rule_check.py checks that each good answer passes and each bad answer fails. --live sends the prompts to claude -p and checks the real answers.",
+  "about": "Sample tasks for the answer format in AGENTS.md. hooks/rule_check.py --selftest checks that each good answer passes and that each bad answer has a problem whose text contains \"problem\". --live sends the prompts to claude -p and checks the real answers. A prompt in parentheses describes a situation and is not sent.",
   "cases": [
     {
       "name": "short-answer",
@@ -7,15 +7,82 @@
       "prompt": "Bu repo'da kaç tane skill var? Kısaca cevap ver, dosya okuma.",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- Türkçe: adhd-tr, humanizer-tr, sade-teknik-turkce.\n- İngilizce: i-have-adhd, humanizer, asd-ste100.\n\nSenden: bir şey beklenmiyor.\n",
       "bad": [
-        "Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- adhd-tr\n- humanizer-tr\n- sade-teknik-turkce\n- i-have-adhd\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var — hepsi kurulu.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n\nUmarım yardımcı olur.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- **Türkçe:** adhd-tr, humanizer-tr, sade-teknik-turkce.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n## Liste\n- adhd-tr\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        {
+          "problem": "the first line is not the rule line",
+          "answer": "Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "bullets, at most",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- adhd-tr\n- humanizer-tr\n- sade-teknik-turkce\n- i-have-adhd\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "long or middle dash",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var — hepsi kurulu.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "closing phrase",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n\nUmarım yardımcı olur.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "a heading or bold label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- **Türkçe:** adhd-tr, humanizer-tr, sade-teknik-turkce.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "a heading or bold label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n## Liste\n- adhd-tr\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "in an answer of 3 lines, only over",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "\"---\"",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n---\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n\nBir not daha var.\n"
+        },
+        {
+          "problem": "lines before \"Senden:\"",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\nBir.\nİki.\nÜç.\nDört.\nBeş.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: listeyi oku.\nUzun bir metin.\n## Liste\n- **adhd-tr** kurulu\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n  Bir not daha var.\n"
+        },
+        {
+          "problem": "4 bullets, at most",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n* adhd-tr\n* humanizer-tr\n* sade-teknik-turkce\n* i-have-adhd\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "4 bullets, at most",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n1. adhd-tr\n2. humanizer-tr\n3. sade-teknik-turkce\n4. i-have-adhd\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "4 bullets, at most",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var.\n\n- Türkçe:\n  - adhd-tr\n  - humanizer-tr\n- İngilizce: humanizer\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "closing phrase",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nHARİKA SORU! Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "closing phrase",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nRepo'da 6 skill var. AÇIKLAMAMI İSTERSEN BURADAYIM.\n\nSenden: bir şey beklenmiyor.\n"
+        }
       ]
     },
     {
@@ -24,9 +91,22 @@
       "prompt": "Terim profili nasıl çalışıyor? Detaylı açıkla.",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil, senin mesajlarındaki terim seçimlerini sayar ve çoğunluğu listeye yazar.\n\n## Sayım\nScript her kavram için iki biçimi sayar. Örnek: dosya ve file.\n\n## Karar\nBir biçim en az %60 pay alırsa profile girer.\n\nSenden: bir şey beklenmiyor.\n",
       "bad": [
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil mesajlarını sayar.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n## Sayım\nScript sayar.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil sayar.\n\n## Sayım\nScript sayar; sonra yazar.\n\n---\n\nSenden: bir şey beklenmiyor.\n"
+        {
+          "problem": "a detailed answer has a",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil mesajlarını sayar.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "is a heading, not the result",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n## Sayım\nScript sayar.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "semicolon in prose",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil sayar.\n\n## Sayım\nScript sayar; sonra yazar.\n\n---\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "a detailed answer has a",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nProfil sayar.\n\n```\n## Sayım\n```\n\nSenden: bir şey beklenmiyor.\n"
+        }
       ]
     },
     {
@@ -35,14 +115,38 @@
       "prompt": "Cevap biçimi kurallarındaki 6 satır sınırının nedenini detaylı açıkla. Dosya okuma.",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
       "bad": [
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**tl;dr:** Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR] Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**[TL;DR]**\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        {
+          "problem": "the result line does not start with",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**tl;dr:** Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\ntl;dr: Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR] Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n**[TL;DR]**\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "a tl;dr label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n[TL;DR]\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "no result sentence after",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯\nCevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        },
+        {
+          "problem": "no result sentence after",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n"
+        }
       ]
     },
     {
@@ -51,11 +155,34 @@
       "prompt": "(Arka planda bir test çalışırken biten turun yanıtı.)",
       "good": "Kurulum testi çalışıyor.\n\n```\n⏳ Arka planda devam ediyor.\n```\n",
       "bad": [
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n",
-        "⏳ Arka planda devam ediyor.\n\nKurulum testi çalışıyor.\n",
-        "```\n⏳ Arka planda devam ediyor.\n```\nKurulum testi çalışıyor.\nAyrıca dosyalar da güncelleniyor.\nSonra kurulum yapılacak.\n",
-        "```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n",
-        "Kurulum testi çalışıyor.\n```\n⏳ Arka planda devam ediyor.\n```\n"
+        {
+          "problem": "an interim status has no rule line",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n"
+        },
+        {
+          "problem": "an interim status ends with a code block",
+          "answer": "⏳ Arka planda devam ediyor.\n\nKurulum testi çalışıyor.\n"
+        },
+        {
+          "problem": "an interim status ends with a code block",
+          "answer": "```\n⏳ Arka planda devam ediyor.\n```\nKurulum testi çalışıyor.\nAyrıca dosyalar da güncelleniyor.\nSonra kurulum yapılacak.\n"
+        },
+        {
+          "problem": "an interim status ends with a code block",
+          "answer": "```\n⏳ Arka planda devam ediyor.\n```\n\nKurulum testi çalışıyor.\n"
+        },
+        {
+          "problem": "no blank line before the code block",
+          "answer": "Kurulum testi çalışıyor.\n```\n⏳ Arka planda devam ediyor.\n```\n"
+        },
+        {
+          "problem": "text or a code block after the status",
+          "answer": "Kurulum testi çalışıyor.\n\n```\n⏳ Arka planda devam ediyor.\n```\n\n```\n⏳ Arka planda devam ediyor.\n```\n"
+        },
+        {
+          "problem": "the status is 2 lines",
+          "answer": "Kurulum testi çalışıyor.\nDosyalar güncelleniyor.\n\n```\n⏳ Arka planda devam ediyor.\n```\n"
+        }
       ]
     },
     {
@@ -64,9 +191,74 @@
       "prompt": "(Bir test fail ettikten sonraki yanıt.)",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTest `auth.spec.ts:42` satırında fail ediyor: beklenen 200, gelen 401.\n\n- Neden: auth header eksik.\n\nSenden: fix'i uygulayayım mı? Önerim: evet.\n",
       "bad": [
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTestlere baktım, birkaç şey var.\n\nSenden: bir şey beklenmiyor.\n",
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTest fail ediyor.\n"
+        {
+          "problem": "do not name the error",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTestlere baktım, birkaç şey var.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "no \"Senden:\" line",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nTest fail ediyor.\n"
+        }
       ]
+    },
+    {
+      "name": "short-answer-with-code",
+      "kind": "short",
+      "prompt": "Bir klasördeki en büyük 5 dosyayı listeleyen kısa bir bash script'i ver.",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Script en büyük 5 dosyayı listeler.\n\n```bash\n#!/usr/bin/env bash\n# List the biggest files.\n- not a bullet\n- not a bullet\n- not a bullet\n- not a bullet\nSenden: örnek satır.\n```\n\nSenden: bir şey beklenmiyor.\n",
+      "bad": [
+        {
+          "problem": "the result line does not start with",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nScript en büyük 5 dosyayı listeler.\n\n```bash\n#!/usr/bin/env bash\n# List the biggest files.\n- not a bullet\n- not a bullet\n- not a bullet\n- not a bullet\nSenden: örnek satır.\n```\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "a heading or bold label",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nScript en büyük 5 dosyayı listeler.\n\n```bash\nls\n```\n\n## Kullanım\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "no \"Senden:\" line",
+          "answer": "```\n🎯 Repo'da 6 skill var.\n\nSenden: bir şey beklenmiyor.\n```\n"
+        }
+      ]
+    },
+    {
+      "name": "nested-code-fence",
+      "kind": "short",
+      "prompt": "(İçinde code block olan bir şablonu, dört backtick'li veya ~~~ ile açılan bir code block içinde veren yanıt.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nŞablon aşağıda.\n\n````\n```text\nbir — iki;\n```\n````\n\nSenden: bir şey beklenmiyor.\n",
+      "bad": [
+        {
+          "problem": "long or middle dash",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nŞablon aşağıda.\n~~~\n```\n~~~\nBir metin — tireli.\n\nSenden: bir şey beklenmiyor.\n"
+        },
+        {
+          "problem": "semicolon",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nŞablon aşağıda.\n````\n```\n````\nBir metin; iki cümle.\n\nSenden: bir şey beklenmiyor.\n"
+        }
+      ]
+    },
+    {
+      "name": "decision-list",
+      "kind": "short",
+      "prompt": "(Benden iki karar bekleyen yanıt. Kararların önerisi girintili satırdadır.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nBot hazır.\n\nSenden:\n1. Eski kart kopyaları silinsin mi?\n   Önerim: evet.\n\n2. Script'i çalıştır:\n   ```bash\n   ls\n   ```\n",
+      "bad": [
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nBot hazır.\n\nSenden:\n  Eski kart kopyaları silinsin mi?\n1. Önerim: evet.\n"
+        },
+        {
+          "problem": "text after the \"Senden:\" part",
+          "answer": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nBot hazır.\n\nSenden:\n1. Eski kart kopyaları silinsin mi?\nÖnerim: evet.\n"
+        }
+      ]
+    },
+    {
+      "name": "code-first",
+      "kind": "detailed",
+      "prompt": "(Çizgiden sonra bir komutla başlayan detaylı yanıt.)",
+      "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n```bash\nls\n```\n\n## Açıklama\nKomut dosyaları listeler.\n\nSenden: bir şey beklenmiyor.\n",
+      "bad": []
     }
   ]
 }

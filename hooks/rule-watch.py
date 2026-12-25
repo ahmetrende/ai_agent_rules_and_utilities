@@ -300,11 +300,12 @@ def on_skill(payload, session):
                             "subagent": bool(payload.get("agent_id"))})
 
 
-def reply_kind(text):
+def reply_kind(text, prose):
+    """prose: the (index, line) pairs of the lines outside code blocks."""
     lines = [line for line in text.rstrip().split("\n") if line.strip()]
     if INTERIM_LINE in lines[-3:]:
         return "interim"
-    if any(line.startswith("## ") for line in lines):
+    if any(line.startswith("## ") for _, line in prose):
         return "detailed"
     return "short"
 
@@ -314,8 +315,8 @@ def on_stop(payload, session):
     if not isinstance(text, str) or not text.strip():
         return
     sys.path.insert(0, HOOKS_DIR)
-    from rule_check import check
-    kind = reply_kind(text)
+    from rule_check import check, prose_lines
+    kind = reply_kind(text, prose_lines(text))
     problems = check(kind, text)
     append_line(REPLY_LOG, {"ts": int(now()), "session": session, "kind": kind,
                             "lines": len([line for line in text.split("\n") if line.strip()]),

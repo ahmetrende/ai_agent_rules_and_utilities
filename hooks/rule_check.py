@@ -7,8 +7,8 @@ bullets, headings, the interim status block, and words and signs that the rules
 forbid (long dash, semicolon in prose, "---", closing phrases). They do not judge
 the content.
 
-The sample tasks are in scripts/tests/rule_cases.json. Each case has a good
-answer that must pass and bad answers that must fail.
+The sample tasks are in scripts/tests/rule_cases.json. Each case has a good answer that
+must pass and bad answers. Each bad answer names the problem that check() must report.
 
 This file lives in hooks/ because the rule-watch.py hook imports check() from it.
 scripts/rule_check.py is a wrapper that runs main() of this file.
@@ -21,12 +21,14 @@ Usage:
                                      real answers. This starts Claude sessions with
                                      your rules and uses your plan's usage. Codex is
                                      not called: paste its answers into --check.
-Exit 0 when every check passes, 1 when one fails.
+Exit 0 when every check passes, 1 when one fails, 2 when nothing could be checked: a
+wrong command, an unknown case name, a file that cannot be read, no claude on PATH.
 """
 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,26 +40,46 @@ RULE_LINE = "━" * 30
 INTERIM_LINE = "⏳ Arka planda devam ediyor."
 KINDS = ("short", "detailed", "interim", "tool-error")
 MAX_BULLETS = 3
-MAX_SHORT_LINES = 5   # Non-empty lines between the rule line and "Senden:".
+MAX_SHORT_LINES = 5   # Non-empty lines between the rule line and "Senden:". Code blocks do not count.
 MARK = "🎯"
 MARK_OVER_LINES = 10  # Over this many non-empty lines, the result line starts with MARK and a space.
+BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+NUMBERED = re.compile(r"^\s*\d+\.\s")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 BOLD_LABEL = re.compile(r"^\s*(?:[-*]\s+|\d+\.\s+)?\*\*[^*]+\*\*")
 CLOSERS = ("umarım yardımcı olur", "başka bir şey lazım olursa", "harika soru", "sormaktan çekinme",
            "açıklamamı istersen buradayım")
+LIVE_TIMEOUT = 300    # Seconds for one "claude -p" answer.
 ERROR_WORDS = re.compile(r"\b(hata\w*|fail\w*|başarısız\w*|error\w*)", re.I)
 
 
-def prose_lines(text):
-    """Return (index, line) for the lines outside code blocks and inline code removed."""
+class CannotCheck(Exception):
+    """There is nothing to check. main() prints the message and exits 2."""
+
+
+def lines_outside_code(text):
+    """Return (index, line) for the lines outside code blocks.
+
+    A block ends at a line with only the same fence sign, at least as long as the opening
+    fence. So a block that opens with four backticks or with ~~~ can hold a ``` line.
+    """
     out = []
-    in_fence = False
+    fence = None
     for index, line in enumerate(text.split("\n")):
-        if line.strip().startswith(("```", "~~~")):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
-            out.append((index, re.sub(r"`[^`]*`", "", line)))
+        match = FENCE.match(line)
+        if fence:
+            if match and match.group(1).startswith(fence) and not match.group(2).strip():
+                fence = None
+        elif match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            fence = match.group(1)
+        else:
+            out.append((index, line))
     return out
+
+
+def prose_lines(text):
+    """Return (index, line) for the lines outside code blocks, with inline code removed."""
+    return [(index, re.sub(r"`[^`]*`", "", line)) for index, line in lines_outside_code(text)]
 
 
 def common_problems(text):
@@ -69,22 +91,27 @@ def common_problems(text):
             problems.append("line %d: long or middle dash" % (index + 1))
         if ";" in re.sub(r"tl;dr", "", line, flags=re.I):
             problems.append("line %d: semicolon in prose" % (index + 1))
-        lowered = line.lower()
         for phrase in CLOSERS:
-            if phrase in lowered:
+            # re.I and not lower(): "HARİKA".lower() has a combining dot, "AÇIK".lower() has no "ı".
+            if re.search(re.escape(phrase), line, re.I):
                 problems.append("line %d: closing phrase %r" % (index + 1, phrase))
     return problems
 
 
-def senden_problems(lines):
-    """The answer ends with the "Senden:" part: a line, maybe a numbered list, nothing else."""
-    starts = [i for i, line in enumerate(lines) if line.startswith("Senden:")]
-    if not starts:
+def senden_problems(lines, start):
+    """The answer ends with the "Senden:" part: a line, maybe a numbered list, nothing else.
+
+    start is the index of the first "Senden:" line, or None. An indented line belongs to
+    the list item above it.
+    """
+    if start is None:
         return ["no \"Senden:\" line"]
-    rest = [line for line in lines[starts[-1] + 1:] if line.strip()]
-    extra = [line for line in rest if not re.match(r"^\s*(\d+\.\s|\s{2,})", line)]
-    if extra:
-        return ["text after the \"Senden:\" part: %r" % extra[0][:60]]
+    in_list = False
+    for line in lines[start + 1:]:
+        if NUMBERED.match(line):
+            in_list = True
+        elif line.strip() and not (in_list and line.startswith("  ")):
+            return ["text after the \"Senden:\" part: %r" % line[:60]]
     return []
 
 
@@ -111,20 +138,24 @@ def check(kind, text):
         return problems
     if not nonempty or nonempty[0] != RULE_LINE:
         problems.append("the first line is not the rule line")
-    problems += senden_problems(lines)
-    body = []
-    for line in nonempty[1:]:
-        if line.startswith("Senden:"):
-            break
-        body.append(line)
-    has_mark = bool(body) and body[0].startswith(MARK)
+    outside = [(index, line) for index, line in lines_outside_code(text) if line.strip()]
+    start = next((index for index, line in outside if line.startswith("Senden:")), None)
+    problems += senden_problems(lines, start)
+    # body: the lines between the rule line and "Senden:". prose: the same without code blocks.
+    first = next((index for index, line in enumerate(lines) if line.strip()), 0)
+    end = len(lines) if start is None else start
+    body = [(index, line) for index, line in enumerate(lines) if first < index < end and line.strip()]
+    prose = [(index, line) for index, line in outside if first < index < end]
+    result = [line for _, line in prose]
+    starts_with_text = bool(prose) and prose[0] == body[0]
+    has_mark = starts_with_text and result[0].startswith(MARK)
     counted = len(nonempty)
-    result = list(body)
     if has_mark:
-        result[0] = body[0][len(MARK):].strip()
-        if not body[0].startswith(MARK + " ") or not result[0]:
+        spaced = result[0].startswith(MARK + " ")
+        result[0] = result[0][len(MARK):].strip()
+        if not spaced or not result[0]:
             problems.append("no result sentence after %r and a space" % MARK)
-    if result and result[0].startswith("#"):
+    if starts_with_text and result[0].startswith("#"):
         problems.append("the first line after the rule line is a heading, not the result")
     if any(line.lstrip("*[").lower().startswith("tl;dr") for line in result[:2]):
         problems.append("a tl;dr label: the result line starts with %r instead" % MARK)
@@ -137,7 +168,7 @@ def check(kind, text):
             if line.startswith("#") or BOLD_LABEL.match(line):
                 problems.append("a heading or bold label in a short answer: %r" % line[:40])
                 break
-        bullets = [line for line in result if line.startswith("- ")]
+        bullets = [line for line in result if BULLET.match(line)]
         if len(bullets) > MAX_BULLETS:
             problems.append("%d bullets, at most %d" % (len(bullets), MAX_BULLETS))
         if len(result) > MAX_SHORT_LINES:
@@ -149,9 +180,23 @@ def check(kind, text):
     return problems
 
 
+def read_text(source):
+    """Return the text of a file path, or of stdin when source is 0. An answer is UTF-8 text."""
+    name = "stdin" if source == 0 else source
+    try:
+        with open(source, encoding="utf-8", closefd=source != 0) as handle:
+            return handle.read()
+    except OSError as error:
+        raise CannotCheck("cannot read %s: %s" % (name, error.strerror))
+    except UnicodeDecodeError:
+        raise CannotCheck("%s is not UTF-8 text" % name)
+
+
 def load_cases():
-    with open(CASES_FILE, encoding="utf-8") as handle:
-        return json.load(handle)["cases"]
+    if not os.path.exists(CASES_FILE):
+        raise CannotCheck("no sample tasks at %s. Run the command in the repo: the installed copy has none."
+                          % os.path.normpath(CASES_FILE))
+    return json.loads(read_text(CASES_FILE))["cases"]
 
 
 def selftest():
@@ -162,41 +207,69 @@ def selftest():
             failures += 1
             print("FAIL %s: the good answer has problems: %s" % (case["name"], "; ".join(problems)))
         for number, bad in enumerate(case["bad"], 1):
-            if not check(case["kind"], bad):
+            problems = check(case["kind"], bad["answer"])
+            if not any(bad["problem"] in problem for problem in problems):
                 failures += 1
-                print("FAIL %s: bad answer %d passes" % (case["name"], number))
+                print("FAIL %s: bad answer %d has no problem with the text %r: %s"
+                      % (case["name"], number, bad["problem"], "; ".join(problems) or "it passes"))
     total = sum(1 + len(case["bad"]) for case in load_cases())
     print("rule_check selftest: %d pass, %d fail" % (total - failures, failures))
     return 1 if failures else 0
 
 
 def live(names):
-    cases = [case for case in load_cases() if case["kind"] in ("short", "detailed", "tool-error")
-             and (not names or case["name"] in names)]
-    failures = 0
+    cases = load_cases()
+    known = [case["name"] for case in cases]
+    unknown = [name for name in names if name not in known]
+    if unknown:
+        raise CannotCheck("unknown case: %s. Cases: %s" % (", ".join(unknown), ", ".join(known)))
+    if not shutil.which("claude"):
+        raise CannotCheck("no claude command on PATH")
+    passed = failed = 0
     for case in cases:
+        if names and case["name"] not in names:
+            continue
         if case["prompt"].startswith("("):
             print("skip %s: the prompt describes a situation, not a message" % case["name"])
             continue
         with tempfile.TemporaryDirectory() as work:
-            done = subprocess.run(["claude", "-p", case["prompt"]], cwd=work, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, universal_newlines=True, timeout=300)
+            try:
+                done = subprocess.run(["claude", "-p", case["prompt"]], cwd=work, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, universal_newlines=True, timeout=LIVE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                failed += 1
+                print("FAIL %s: no answer from claude -p in %d seconds" % (case["name"], LIVE_TIMEOUT))
+                continue
         if done.returncode != 0:
-            failures += 1
+            failed += 1
             print("FAIL %s: claude -p exit code %d: %s" % (case["name"], done.returncode, done.stderr.strip()[:200]))
             continue
         problems = check(case["kind"], done.stdout)
-        failures += bool(problems)
-        print("%s %s%s" % ("FAIL" if problems else "ok  ", case["name"], ": " + "; ".join(problems) if problems else ""))
-    return 1 if failures else 0
+        if problems:
+            failed += 1
+            print("FAIL %s: %s" % (case["name"], "; ".join(problems)))
+        else:
+            passed += 1
+            print("ok   %s" % case["name"])
+    if not passed + failed:
+        raise CannotCheck("no case was checked")
+    print("rule_check live: %d pass, %d fail" % (passed, failed))
+    return 1 if failed else 0
 
 
 def main(argv):
+    try:
+        return run(argv)
+    except CannotCheck as error:
+        print("rule_check: %s" % error, file=sys.stderr)
+        return 2
+
+
+def run(argv):
     if argv[:1] == ["--selftest"] and len(argv) == 1:
         return selftest()
     if argv[:1] == ["--check"] and len(argv) == 3 and argv[1] in KINDS:
-        text = sys.stdin.read() if argv[2] == "-" else open(argv[2], encoding="utf-8").read()
-        problems = check(argv[1], text)
+        problems = check(argv[1], read_text(0 if argv[2] == "-" else argv[2]))
         for problem in problems:
             print(problem)
         print("ok" if not problems else "%d problems" % len(problems))

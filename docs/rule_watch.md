@@ -44,7 +44,7 @@ Kullanıcının `/ad` ile başlattığı skill Skill aracını kullanmaz. Bu yü
 Stop'ta hook son yanıtı (`last_assistant_message`) alır. Türünü kendisi seçer:
 
 - Son üç dolu satırdan biri `⏳ Arka planda devam ediyor.` ise `interim`.
-- Bir satır `## ` ile başlıyorsa `detailed`.
+- Code block dışındaki bir satır `## ` ile başlıyorsa `detailed`.
 - Diğer durumlarda `short`.
 
 Sonra `rule_check.py` içindeki `check()` fonksiyonunu çağırır. `state/reply-format.jsonl` dosyasına bir satır yazar: zaman, oturum, tür, dolu satır sayısı ve sorunlar. Yanıtın metni yazılmaz. Bazı sorun metinleri yanıttan en çok 60 karakter alıntılar.
