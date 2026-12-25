@@ -148,6 +148,7 @@ Tek görev varsa `[ad]` yazma. Komut "Birden çok görev var" derse kullanıcıy
 
 - `mesaj` ve `cevap` metnini stdin'den ver. Böylece tırnak, `$` ve satır sonu bozulmaz. Metni Write aracıyla bir dosyaya yaz. Sonra: `ssh <hedef> '~/.local/bin/uzun-gorev mesaj <ad> -' < <dosya>`.
 - `cevap` için iş numarasını `durum` çıktısındaki `Karar:` satırından al.
+- `gorev.md` dosyasını görev başladıktan sonra değiştirme. Yürütücü değişikliği geçerli saymaz.
 - `duraklat --hemen` ve `iptal` süreci keser. Bölüm not yazamaz. Kullanıcı bunu istemediyse `duraklat` kullan.
 - Production'a yazan bir iş için verilen karar onaydır. Kullanıcının cümlesi belirsizse önce sor.
 - Komut `HATA:` yazarsa nedeni kullanıcıya söyle.

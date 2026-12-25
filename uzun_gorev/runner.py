@@ -77,7 +77,10 @@ def prepare_worktree(task: Task) -> str:
         return settings["klasor"]
     target = task.path("calisma")
     inside = _git(settings["klasor"], "rev-parse", "--show-prefix").rstrip("/")
-    if not os.path.exists(os.path.join(target, ".git")):
+    if not (task.state().get("branch") and os.path.exists(os.path.join(target, ".git"))):
+        if os.path.exists(target):  # a crash in the middle of "worktree add". No section worked here yet
+            shutil.rmtree(target)
+            _git(settings["klasor"], "worktree", "prune")
         branch = _free_branch(settings["klasor"], "uzun-gorev/" + slug(settings["ad"]))
         # The commit that the user saw in the summary, also when the clone moved on since then.
         _git(settings["klasor"], "worktree", "add", "-b", branch, target, task.state().get("commit") or "HEAD")
@@ -145,15 +148,16 @@ def _denials(end: SectionEnd) -> List[Dict[str, str]]:
     return found
 
 
+def _message_waits(task: Task) -> bool:
+    return any(kind == "mesaj" for kind, _ in task.pending_requests())
+
+
+def _work_left(task: Task) -> bool:
+    return bool(worklist.counts(task.list_text())[worklist.OPEN]) or _message_waits(task)
+
+
 def _percents(reading: Optional[limits.Reading]) -> Optional[List[Optional[int]]]:
     return [reading.five_hour, reading.weekly] if reading else None
-
-
-def _saved_limit(state: Dict[str, Any]) -> Optional[limits.Reading]:
-    try:
-        return limits.Reading(**state["limit"])
-    except (KeyError, TypeError):  # none yet, or written by another version
-        return None
 
 
 class Runner:
@@ -215,18 +219,16 @@ class Runner:
         if task.settings["worktree"]:
             task.update(calisma=prepare_worktree(task))
         while self._gate(task) == GO:
-            work = worklist.counts(task.list_text())[worklist.OPEN]
-            waiting = any(kind == "mesaj" for kind, _ in task.pending_requests())
-            kind = "is" if work or waiting else "rapor"
+            kind = "is" if _work_left(task) else "rapor"
             end, closed = self._section(task, kind)
             if end.cause == "servis":
                 return
             step = self._after_report(task, end) if kind == "rapor" else after_section(
                 task, end, worklist.counts(task.list_text())[worklist.OPEN], closed)
+            if step != "hata" or closed:  # a section that closed a job broke the row of errors
+                task.update(hata_sayisi=0, hata_ilk=None)
             if step == "hata":
                 step = self._back_off(task, end)
-            else:
-                task.update(hata_sayisi=0, hata_ilk=None)
             if step in ("yeni", "rapor", "bekle-5"):  # the gate waits for the limit
                 self._write_short_report(task)
             elif self._end(task, step, end):
@@ -246,9 +248,8 @@ class Runner:
         self._finish(task, state, reason)
         if state not in ("bitti", "karar-bekliyor"):
             return True
-        # `cevap` opens a row first and then looks at the state. Look again after the change.
-        return not (worklist.counts(task.list_text())[worklist.OPEN]
-                    and task.change(("bitti", "karar-bekliyor"), durum="calisiyor"))
+        # `cevap` and `mesaj` write first and then look at the state. Look again after the change.
+        return not (_work_left(task) and task.change(("bitti", "karar-bekliyor"), durum="calisiyor"))
 
     @staticmethod
     def _overage_reason() -> str:
@@ -262,8 +263,11 @@ class Runner:
             task.settings["haftalik-tavan"], stamp(opening, "%Y-%m-%d %H:%M") + " TR" if opening else "bilinmiyor")
 
     def _finish(self, task: Task, state: str, reason: str) -> str:
-        task.close_user_stop()
-        task.update(durum=state, neden=reason, durma_saati=self.cfg.now(), hata_sayisi=0, hata_ilk=None)
+        with task.locked():  # the CLI writes its requests under the same lock
+            if task.user_stop() == "iptal":  # it came while the task was about to stop anyway
+                state, reason = "iptal", ""
+            task.close_user_stop()
+            task.update(durum=state, neden=reason, durma_saati=self.cfg.now(), hata_sayisi=0, hata_ilk=None)
         task.log("durum: %s. %s" % (state, reason))
         self._write_short_report(task)
         return state
@@ -318,11 +322,14 @@ class Runner:
 
     def _read_limits(self, task: Task) -> Optional[limits.Reading]:
         now = self.cfg.now()
-        known = _saved_limit(task.state())
+        known = limits.from_state(task.state())
         read = self.cfg.read_usage(self.cfg.claude, now)
         if read is None:
             task.log("/usage okunamadı, son bilinen limit kullanılıyor")
         reading = limits.fresh(limits.newest(known, read), now)
+        blind = reading is None or reading.weekly is None
+        task.update(limit_uyarisi="UYARI: Haftalık limit okunamıyor. Haftalık tavan bu yüzden çalışmayabilir."
+                    if blind else "")
         if reading:
             task.update(limit=dataclasses.asdict(reading))
         return reading
@@ -342,12 +349,14 @@ class Runner:
 
     def _section(self, task: Task, kind: str) -> Tuple[SectionEnd, int]:
         """Run the next section and repair the list. Returns its end and the closed jobs."""
+        if task.restore_text():
+            task.log("gorev.md değişmişti, onaylanan metin geri yazıldı")
         state = task.state()
         n = state.get("bolum", 0) + 1
         write_text(task.start_copy(n), task.list_text())
         message = prompts.report_message(task, n) if kind == "rapor" else prompts.first_message(
             task, n, state.get("yeniden_acilan") or [])
-        known = _saved_limit(state)
+        known = limits.from_state(state)
         row = {"no": n, "tur": kind, "basla": self.cfg.now(), "limit_once": _percents(known)}
         if kind == "is":  # new work: the full report of an earlier round is old now
             task.update(asil_rapor=False)
@@ -365,21 +374,28 @@ class Runner:
                 before = handle.read()
         except FileNotFoundError:
             before = task.list_text()
-        text, lost = worklist.restore_lost(before, task.list_text())
-        text, opened = worklist.reopen_without_findings(worklist.number_rows(text), task.folder)
-        if text != task.list_text():
-            task.write_list(text)
-        for name, rows in (("listeden silinen iş geri eklendi", lost), ("bulgu dosyası olmayan iş yeniden açıldı", opened)):
+        with task.locked():  # `cevap` changes the list too
+            text, lost = worklist.restore_lost(before, task.list_text())
+            text, opened = worklist.reopen_without_findings(worklist.number_rows(text), task.folder)
+            dropped: List[str] = []
+            if not task.had_message():  # without a word of the user nobody gave the job up
+                text, dropped = worklist.reopen_dropped(before, text)
+            if text != task.list_text():
+                task.write_list(text)
+        task.settle_messages(lost=end.is_error)
+        for name, rows in (("listeden silinen iş geri eklendi", lost), ("bulgu dosyası olmayan iş yeniden açıldı", opened),
+                           ("kullanıcı kararı olmadan bırakılan iş yeniden açıldı", dropped)):
             for row in rows:
                 task.log("%s: %s" % (name, row))
         closed = worklist.closed_between(before, text)
         sections = task.state().get("bolumler") or []
         for row in sections:
             if row.get("no") == n:
+                fresh = end.reading and end.reading.at > row["basla"]  # else it is the reading before the section
                 row.update(bitis=self.cfg.now(), sebep=end.cause, hata=end.is_error, baglam=end.context,
-                           kapanan=closed, retler=_denials(end), limit_sonra=_percents(end.reading),
+                           kapanan=closed, retler=_denials(end), limit_sonra=_percents(end.reading) if fresh else None,
                            oturum=end.session)
-        task.update(bolumler=sections, yeniden_acilan=lost + opened)
+        task.update(bolumler=sections, yeniden_acilan=lost + opened + dropped)
         task.log("bölüm %d bitti (%s), kapanan iş %d, bağlam %dK" % (n, end.cause, closed, end.context // 1000))
         return closed
 
@@ -407,11 +423,10 @@ class Runner:
         task.update(asil_rapor=written)
         if not written:
             task.log("rapor bölümü rapor yazmadı, kısa rapor kalıyor")
-        found = worklist.counts(task.list_text())
-        if found[worklist.OPEN]:
+        if _work_left(task):
             task.update(asil_rapor=False)
             return "yeni"
-        return "karar-bekliyor" if found[worklist.QUESTION] else "bitti"
+        return "karar-bekliyor" if worklist.counts(task.list_text())[worklist.QUESTION] else "bitti"
 
     def _back_off(self, task: Task, end: SectionEnd) -> str:
         """Wait after an error. "yeni": try again. "durdu": errors for six hours without a break."""

@@ -38,6 +38,12 @@ class ShortReportTest(TaskCase):
         self.assertIn("2026-12-26 00:20 TR", text)
         self.assertNotIn("UTC", text)
 
+    def test_a_rounding_difference_is_no_new_window(self):
+        # /usage said 24 and the event 23 percent, seconds apart (2026-12-25).
+        text = self.report(state={"bolumler": [{"no": 1, "tur": "is", "limit_once": [54, 24], "limit_sonra": [54, 23]},
+                                               {"no": 2, "tur": "is", "limit_once": [54, 24], "limit_sonra": [57, 22]}]})
+        self.assertIn("5 saatlik limit 3 puan, haftalık limit 0 puan arttı", text)
+
     def test_reason_and_open_jobs(self):
         text = self.report(rows="- [x] 1. a → bulgular/1.md\n- [ ] 2. b\n- [ ] 3. c\n- [-] 4. d\n",
                            state={"durum": "durdu", "neden": "Diskte yer yok."})
@@ -45,6 +51,7 @@ class ShortReportTest(TaskCase):
         self.assertIn("Diskte yer yok.", text)
         self.assertIn("## Açık işler\n- 2. b\n- 3. c\n", text)
         self.assertNotIn("Kararını bekleyenler", text)
+        self.assertIn("## Vazgeçilenler\n- 4. d\n", text)
 
     def test_dropped_jobs_follow_the_vowel(self):
         text = self.report(rows="".join("- [-] %d. x\n" % n for n in range(1, 7)))

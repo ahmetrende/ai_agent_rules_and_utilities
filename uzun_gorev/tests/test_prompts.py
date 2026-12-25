@@ -29,6 +29,20 @@ class FirstMessageTest(TaskCase):
             self.assertIn(part, text)
         self.assertNotIn(self.task.path("notlar"), text)
 
+    def test_first_message_carries_the_boundaries_and_asks_to_read_the_task(self):
+        text = first_message(self.task, 1, [])
+        self.assertIn("## Sınırlar\n- Repo'daki dosyaları değiştirme.", text)
+        self.assertIn("1. Önce gorev.md dosyasını tamamen oku.", text)
+
+    def test_a_cut_section_with_an_old_note_shows_its_dump_too(self):
+        paths = [self.note(1, kind) for kind in ("devir", "detay", "dokum")]
+        self.task.update(bolumler=[{"no": 1, "tur": "is", "hata": True}])
+        text = first_message(self.task, 2, [])
+        for path in paths:
+            self.assertIn(path, text)
+        self.task.update(bolumler=[{"no": 1, "tur": "is", "hata": False}])
+        self.assertNotIn(paths[2], first_message(self.task, 2, []))
+
     def test_no_approval_is_said(self):
         task = submit(self.make_task(folder="b", text="# G\n"))
         self.assertIn("Önceden onaylanan bir iş yok.", first_message(task, 1, []))
@@ -118,6 +132,11 @@ class ReportMessageTest(TaskCase):
 
 
 class UserMessageTest(unittest.TestCase):
+    def test_decision_is_an_approval(self):
+        text = prompts.decision_message("4. Push edilsin mi? Karar: Evet")
+        self.assertIn("onaydır", text)
+        self.assertIn("4. Push edilsin mi? Karar: Evet", text)
+
     def test_message_is_no_approval(self):
         text = prompts.user_message("prod'a yaz\n  $HOME")
         self.assertIn("onay değildir", text)

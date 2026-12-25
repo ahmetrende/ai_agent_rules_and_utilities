@@ -140,6 +140,11 @@ class RunTest(SectionCase):
         self.run_steps(context(121000), {"wait": "dur"}, RESULT)
         self.assertEqual(self.kinds(), ["dur"])
 
+    def test_smaller_window_is_known_in_the_first_section(self):
+        with mock.patch.dict(os.environ, {"FAKE_CLAUDE_WINDOW": "200000"}):
+            end = self.run_steps(context(60000), {"batch": True}, context(121000), {"wait": "dur"}, RESULT)
+        self.assertEqual((end.cause, self.kinds()), ("baglam", ["dur"]))
+
     def test_window_of_the_result_is_kept_for_the_next_section(self):
         result = {"emit": dict(RESULT["emit"], modelUsage={"claude-opus-5-6": {"contextWindow": 200000}})}
         self.run_steps(context(60000), result)
@@ -156,6 +161,31 @@ class RunTest(SectionCase):
             "isUsingOverage": False, "unifiedWindows": {"five_hour": {"utilization": 0.96, "resetsAt": 9e9}}}}}
         end = self.run_steps(event, {"wait": "dur-limit"}, RESULT, read_usage=lambda *_: None)
         self.assertEqual((end.cause, end.reading.source), ("limit-5", "event"))
+
+    def test_a_section_that_does_not_stop_at_the_limit_is_cut(self):
+        end = self.run_steps(context(60000), {"sleep": 20}, poll_s=0.05, limit_grace_s=0.5,
+                             read_usage=readings((95, 10)))
+        self.assertEqual((end.cause, end.is_error, self.kinds()), ("limit-5", True, ["dur-limit"]))
+
+    def test_far_over_the_limit_cuts_at_once(self):
+        for five, weekly, cause in ((98, 10, "limit-5"), (10, 83, "limit-hafta")):
+            with self.subTest(cause):
+                start = time.time()
+                end = self.run_steps(context(60000), {"sleep": 20}, poll_s=0.05, read_usage=readings((five, weekly)))
+                self.assertEqual((end.cause, end.is_error), (cause, True))
+                self.assertLess(time.time() - start, 10)
+
+    def test_the_poll_starts_from_the_last_known_limit(self):
+        now = time.time()
+        self.task.update(limit={"at": now, "five_hour": 94, "weekly": 10, "five_reset": now + 3600,
+                                "weekly_reset": now + 86400, "overage": False, "source": "usage"})
+        with mock.patch.object(section.limits, "POLL_FAST_S", 0.1):
+            end = self.run_steps(context(60000), {"wait": "dur-limit"}, RESULT, read_usage=readings((95, 10)))
+        self.assertEqual(end.cause, "limit-5")
+
+    def test_half_a_usage_text_is_logged(self):
+        self.run_steps(context(60000), {"sleep": 0.4}, RESULT, poll_s=0.05, read_usage=readings((10, None)))
+        self.assertEqual(self.read(self.task.path("olaylar.log")).count("haftalık limit okunamadı"), 1)
 
     def test_weekly_note_then_cap(self):
         end = self.run_steps(context(60000), {"wait": "not-haftalik"}, {"sleep": 0.4}, {"wait": "dur-limit"}, RESULT,
@@ -205,6 +235,19 @@ class RunTest(SectionCase):
         end = self.run_steps({"ignore_sigint": True}, context(451000), {"sleep": 30}, kill_wait_s=0.5)
         self.assertEqual((end.cause, end.is_error, end.result), ("baglam-kesildi", True, None))
         self.assertLess(time.time() - start, 10)
+
+    def test_children_of_a_killed_process_do_not_live_on(self):
+        mark = os.path.join(self.home, "cocuk")
+        self.run_steps({"child": "sleep 2; touch '%s'" % mark}, {"ignore_sigint": True}, context(451000), {"sleep": 30},
+                       kill_wait_s=0.3)
+        time.sleep(2.2)
+        self.assertFalse(os.path.exists(mark))
+
+    def test_a_claude_that_cannot_start_is_an_error_and_no_crash(self):
+        self.write(self.script, "[]")
+        end = run_section(self.task, 1, "is", "m", Config(claude=os.path.join(self.home, "yok")))
+        self.assertEqual((end.cause, end.is_error), ("kendi", True))
+        self.assertIn("başlatılamadı", end.result["result"])
 
     def test_no_result_event_is_an_error(self):
         end = self.run_steps(context(60000), {"exit": 0})

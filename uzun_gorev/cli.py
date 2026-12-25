@@ -104,7 +104,7 @@ def _warn_without_runner(tasks: List[Task]) -> None:
 def _status_row(task: Task) -> Dict[str, Any]:
     state = task.state()
     text = task.list_text()
-    return {"ad": task.name, "klasor": task.folder, "durum": state["durum"], "neden": state.get("neden") or "",
+    return {"ad": task.name, "klasor": task.folder, "durum": state["durum"], "neden": " ".join(state[key] for key in ("neden", "limit_uyarisi") if state.get(key)),
             "bolum": state.get("bolum", 0), "isler": worklist.counts(text), "baglam": state.get("baglam", 0),
             "limit": state.get("limit"), "rapor": task.path("rapor.md"), "branch": state.get("branch") or "",
             "asil_rapor": bool(state.get("asil_rapor")), "yurutucu": runner_alive(),
@@ -176,13 +176,22 @@ def _watch(args: argparse.Namespace) -> None:
 
 def _message(args: argparse.Namespace) -> None:
     task = find(args.ad)
-    if task.state()["durum"] in CLOSED_STATES:
-        _refuse(task, "kapandı, mesaj iletilemez")
-    task.add_request("mesaj", _given_text(args.metin))
-    if task.state()["durum"] == "calisiyor":
+    text = _given_text(args.metin)
+    with task.locked():
+        if task.state()["durum"] in CLOSED_STATES:
+            _refuse(task, "kapandı, mesaj iletilemez")
+        task.add_request("mesaj", text)
+        queued = task.change(("karar-bekliyor",), durum="kuyrukta", queued_at=time.time(), asil_rapor=False)
+    state = task.state()["durum"]
+    if queued:
+        print("Mesaj yazıldı. Görev kuyruğa geri girdi.")
+        _warn_without_runner([task])
+    elif state == "calisiyor":
         print("Mesaj yazıldı. Çalışan bölüm mesajı araç çağrısı bitince okur.")
+    elif state in STOPPED_STATES:
+        print("Mesaj yazıldı. Görev duruyor (%s). Mesajı okuması için: uzun-gorev surdur" % state)
     else:
-        print("Mesaj yazıldı. Sonraki bölüm okur. Görevin durumu: %s." % task.state()["durum"])
+        print("Mesaj yazıldı. Sonraki bölüm okur. Görevin durumu: %s." % state)
 
 
 def _answer(args: argparse.Namespace) -> None:
@@ -191,31 +200,39 @@ def _answer(args: argparse.Namespace) -> None:
         _refuse(task, "kapandı, karar yazılamaz")
     decision = " ".join(_given_text(args.karar).split())
     number = args.no.strip().rstrip(".")
-    row = next((row for row in worklist.parse(task.list_text())
-                if row.key == number and row.mark == worklist.QUESTION), None)
-    if row is None:
-        raise TaskError("%s numaralı bekleyen karar yok." % number)
-    # The decision goes to gorev.md first: a section that sees the open row must find the approval.
-    task.add_decision("- %s TR. %s Karar: %s" % (stamp(time.time(), "%Y-%m-%d %H:%M"), row.text, decision))
-    task.write_list(worklist.answer(task.list_text(), number, decision))
+    with task.locked():
+        row = next((row for row in worklist.parse(task.list_text())
+                    if row.key == number and row.mark == worklist.QUESTION), None)
+        if row is None:
+            raise TaskError("%s numaralı bekleyen karar yok." % number)
+        # The decision goes to the task first: a section that sees the open row must find the approval.
+        task.add_decision("- %s TR. %s Karar: %s" % (stamp(time.time(), "%Y-%m-%d %H:%M"), row.text, decision))
+        if task.state()["durum"] == "calisiyor":  # its first message does not hold this decision
+            task.add_request("karar", "%s Karar: %s" % (row.text, decision))
+        task.write_list(worklist.answer(task.list_text(), number, decision))
+        queued = task.change(("karar-bekliyor",), durum="kuyrukta", queued_at=time.time(), ilerlemesiz=0,
+                             asil_rapor=False)
     task.log("karar yazıldı, iş %s" % number)
-    if task.change(("karar-bekliyor",), durum="kuyrukta", queued_at=time.time(), ilerlemesiz=0, asil_rapor=False):
+    if queued:
         print("Karar yazıldı. Görev kuyruğa geri girdi.")
         _warn_without_runner([task])
     elif task.state()["durum"] in STOPPED_STATES:
         print("Karar yazıldı. Görev duruyor (%s). Sürdürmek için: uzun-gorev surdur" % task.state()["durum"])
     else:
-        print("Karar yazıldı. Sonraki bölüm uygular.")
+        print("Karar yazıldı. Çalışan veya sonraki bölüm uygular.")
 
 
 def _pause(args: argparse.Namespace) -> None:
     task = find(args.ad)
-    if task.change(("kuyrukta",), durum="duraklatildi", neden=""):
+    with task.locked():  # the runner must not end the task between the look and the request
+        paused = task.change(("kuyrukta",), durum="duraklatildi", neden="")
+        if not paused:
+            if task.state()["durum"] not in RUNNING_STATES:
+                _refuse(task, "çalışmıyor")
+            task.add_request("duraklat-hemen" if args.hemen else "duraklat", "")
+    if paused:
         print("Görev duraklatıldı. Bölüm çalışmıyordu.")
-    elif task.state()["durum"] not in RUNNING_STATES:
-        _refuse(task, "çalışmıyor")
     else:
-        task.add_request("duraklat-hemen" if args.hemen else "duraklat", "")
         print("Süreç kesilecek. Notlar yazılmaz." if args.hemen else "Bölüm notlarını yazacak. Sonra görev duracak.")
 
 
@@ -236,12 +253,15 @@ def _resume(args: argparse.Namespace) -> None:
 
 def _cancel(args: argparse.Namespace) -> None:
     task = find(args.ad)
-    if task.change(STOPPED_STATES + ("kuyrukta",), durum="iptal", neden=""):
+    with task.locked():
+        cancelled = task.change(STOPPED_STATES + ("kuyrukta",), durum="iptal", neden="")
+        if not cancelled:
+            if task.state()["durum"] not in RUNNING_STATES:
+                _refuse(task, "zaten kapandı")
+            task.add_request("iptal", "")
+    if cancelled:
         print("Görev iptal edildi. Dosyalar duruyor: %s" % task.folder)
-    elif task.state()["durum"] not in RUNNING_STATES:
-        _refuse(task, "zaten kapandı")
     else:
-        task.add_request("iptal", "")
         print("Süreç kesilecek. Sonra görev kapanacak. Dosyalar duruyor: %s" % task.folder)
 
 

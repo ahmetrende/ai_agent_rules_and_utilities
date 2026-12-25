@@ -8,7 +8,8 @@ FAKE_CLAUDE_ORG     orgId that "auth status" prints
 
 Steps: {"emit": event}, {"sleep": s}, {"write": [path, text]}, {"wait": kind} (until a request
 of that kind was written), {"batch": true} and {"stop": true} (run the hook of --settings),
-{"beat": [count, seconds]} (tool_progress events), {"ignore_sigint": true}, {"exit": code}.
+{"beat": [count, seconds]} (tool_progress events), {"child": shell command}, {"ignore_sigint": true},
+{"exit": code}.
 A SIGINT gives the result event that the trial recorded, and exit code 0.
 """
 import glob
@@ -42,7 +43,8 @@ def run_hook(args, event):
     settings = json.loads(args[args.index("--settings") + 1])
     for group in settings["hooks"][event]:
         for hook in group["hooks"]:
-            payload = json.dumps({"hook_event_name": event, "session_id": args[args.index("--session-id") + 1]})
+            payload = json.dumps({"hook_event_name": event, "session_id": args[args.index("--session-id") + 1],
+                                  "context_window": {"context_window_size": int(os.environ.get("FAKE_CLAUDE_WINDOW", 10**6))}})
             done = subprocess.run(hook["command"], shell=True, input=payload.encode(), stdout=subprocess.PIPE)
             log(hook=event, answer=json.loads(done.stdout) if done.stdout else None, code=done.returncode)
 
@@ -91,6 +93,8 @@ def main(args):
             for _ in range(value[0]):
                 emit({"type": "tool_progress", "heartbeat": True})
                 time.sleep(value[1])
+        elif name == "child":  # as the Bash tool of claude: a child in its own session
+            subprocess.Popen(value, shell=True, start_new_session=True, stdout=subprocess.DEVNULL)
         elif name == "ignore_sigint":
             signal.signal(signal.SIGINT, signal.SIG_IGN)
         elif name == "exit":

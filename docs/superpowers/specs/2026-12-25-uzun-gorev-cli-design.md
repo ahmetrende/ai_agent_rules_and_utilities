@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Sırada uygulama planı var. Ürün kodu yok.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Sırada kabul testi var: service kurulumu ve gerçek bir gece görevi.
 
 ## Amaç
 
@@ -374,6 +374,21 @@ Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PA
 - Saat ve bekleme süresi testte dışarıdan verilir. Test gerçek beklemez.
 - Hook değişiklikleri `hooks/tests/` takımına eklenir. Yeni takım `scripts/verify.sh` içine girer.
 - Son test gerçek bir gece görevidir. Kullanıcı raporu okur ve derinliği onaylar.
+
+## İnceleme sonrası eklenenler (2026-12-25)
+
+- Yürütücü ayarları ve onayları görev klasöründen okumaz. Kaynak `~/uzun-gorev/.onaylar/<görev>.md` kopyasıdır. Kopyayı yalnız CLI değiştirir. Bölüm `gorev.md` dosyasını değiştirirse yürütücü eski metni geri yazar.
+- Bölüm çalışırken verilen karar, onay olarak o bölüme de iletilir.
+- Bölüm, onaylı bir production işinden önce bulgu dosyasına "başlıyor", sonra "bitti" yazar. "bitti" yoksa iş hedef kontrol edilmeden tekrarlanmaz.
+- İlk mesaj "Sınırlar" bölümünü de tam metniyle taşır.
+- Model penceresi, bölümün ilk hook olayından okunur (`context_window.context_window_size`).
+- Limit durma isteğinden sonra bölümün 15 dakikası vardır. Süre dolarsa, 5 saatlik limit %98 olursa veya haftalık tavan 3 puan aşılırsa süreç kesilir.
+- Kesilen bölümün aldığı mesaj sonraki bölüme yeniden iletilir. Okunmamış mesaj varken görev kapanmaz. `karar-bekliyor` durumunda gelen mesaj görevi kuyruğa koyar.
+- `[-]` satırı kullanıcının mesajı veya kararı yoksa yeniden açılır. Raporda "Vazgeçilenler" bölümü vardır.
+- Tanınmayan işaret (`[~]`, `[]`) açık iş sayılır.
+- İş kapatan bir bölüm, hata serisini bitirir.
+- Haftalık limit okunamıyorsa görev sürer. Rapor ve `durum` bunu uyarı olarak yazar.
+- `claude` komutu Bash araçlarını ayrı oturumlarda başlatıyor (2026-12-25'te ölçüldü). SIGKILL gerekirse yürütücü alt süreçleri de öldürür.
 
 ## Yapana bırakılanlar
 

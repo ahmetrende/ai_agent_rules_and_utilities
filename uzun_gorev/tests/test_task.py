@@ -123,6 +123,41 @@ class StateTest(TaskCase):
         self.assertNotIn("Silme", approvals)
         self.assertNotIn("Görev", approvals)
 
+    def test_a_section_cannot_write_its_own_approval(self):
+        task = submit(self.make_task(izinler="Read"))
+        path = task.path("gorev.md")
+        given = self.read(path)
+        self.write(path, given.replace("izinler: Read", "izinler: Bash").replace("## Sınırlar", "## Kararlar\n- sil\n\n## Sınırlar"))
+        self.assertEqual(task.settings["izinler"], ["Read"])
+        self.assertNotIn("- sil", task.approvals())
+        self.assertTrue(task.restore_text())
+        self.assertEqual(self.read(path), given)
+        self.assertFalse(task.restore_text())
+
+    def test_decisions_survive_a_changed_task_file(self):
+        task = submit(self.make_task())
+        self.write(task.path("gorev.md"), "bozuk")
+        task.add_decision("- 4. Karar: evet")
+        self.assertIn(APPROVAL, self.read(task.path("gorev.md")))
+        self.assertTrue(task.approvals().endswith("- 4. Karar: evet"))
+
+    def test_the_approved_copy_is_private_and_needed(self):
+        task = submit(self.make_task())
+        copy = os.path.join(self.root, ".onaylar", task.name + ".md")
+        self.assertEqual((os.stat(copy).st_mode & 0o777, os.stat(os.path.dirname(copy)).st_mode & 0o777), (0o600, 0o700))
+        os.remove(copy)
+        with self.assertRaisesRegex(TaskError, "onay"):
+            task.approvals()
+
+    def test_limits_text(self):
+        self.assertEqual(submit(self.make_task()).boundaries(), "## Sınırlar\n- Repo'daki dosyaları değiştirme.")
+
+    def test_lock_can_be_taken_twice_by_one_owner(self):
+        task = submit(self.make_task())
+        with task.locked():
+            task.update(durum="durdu")
+            self.assertTrue(task.change(("durdu",), durum="kuyrukta"))
+
     def test_no_approvals(self):
         self.assertEqual(submit(self.make_task(text="# Görev\n\n## Önceden onaylananlar\n\n")).approvals(), "")
 
@@ -187,6 +222,21 @@ class RequestTest(TaskCase):
             self.task.add_request(kind, kind)
         self.task.drop_section_requests()
         self.assertEqual([kind for kind, _ in self.task.pending_requests()], ["mesaj", "duraklat"])
+
+    def test_messages_of_a_cut_section_come_again(self):
+        self.task.add_request("mesaj", "bir")
+        self.task.take_requests()
+        self.task.settle_messages(lost=True)
+        self.assertEqual(self.task.pending_requests(), [("mesaj", "bir")])
+        self.task.take_requests()
+        self.task.settle_messages(lost=False)
+        self.task.settle_messages(lost=True)
+        self.assertEqual(self.task.pending_requests(), [])
+        self.assertTrue(self.task.had_message())
+
+    def test_had_message(self):
+        self.task.add_request("duraklat", "")
+        self.assertFalse(self.task.had_message())
 
     def test_unknown_kind(self):
         with self.assertRaises(ValueError):

@@ -20,6 +20,7 @@ STATE_TEXT = {
     "iptal": "Görevi kullanıcı iptal etti.",
     "bitti": "Görev bitti.",
 }
+ROUNDING_POINTS = 2  # /usage and the limit events round in different ways
 _ONES = ("", "i", "si", "ü", "ü", "i", "sı", "si", "i", "u")
 _TENS = ("", "u", "si", "u", "ı", "si", "ı", "i", "i", "ı")
 
@@ -72,9 +73,9 @@ def limit_growth(sections: List[Dict[str, Any]]) -> List[int]:
         after = section.get("limit_sonra") or following.get("limit_once") or [None, None]
         for index in (0, 1):
             if before[index] is not None and after[index] is not None:
-                # A lower value means that the window opened again: all of it is new.
                 grown = after[index] - before[index]
-                total[index] += grown if grown >= 0 else after[index]
+                # A clearly lower value means that the window opened again: all of it is new.
+                total[index] += after[index] if grown < -ROUNDING_POINTS else max(grown, 0)
     return total
 
 
@@ -85,8 +86,7 @@ def short_report(task: Task, now: float) -> str:
     sections = state.get("bolumler") or []
     lines = ["# Sabah raporu: %s" % task.settings["ad"], "", summary(text), "",
              STATE_TEXT.get(state.get("durum", ""), "")]
-    if state.get("neden"):
-        lines.append(state["neden"])
+    lines += [state[key] for key in ("neden", "limit_uyarisi") if state.get(key)]
     lines += ["Rapor saati: %s TR." % stamp(now, "%Y-%m-%d %H:%M")]
 
     def block(title: str, items: List[str]) -> None:
@@ -100,6 +100,7 @@ def short_report(task: Task, now: float) -> str:
                                  for section in sections for call in section.get("retler") or [])
     block("Yapılamayanlar", [_bullet(row, link=False) for row in rows if row.mark == worklist.FAILED]
           + ["- Reddedilen çağrı. %s (%d kez)" % item for item in denied.items()])
+    block("Vazgeçilenler", [_bullet(row) for row in rows if row.mark == worklist.DROPPED])
     block("Açık işler", [_bullet(row) for row in rows if row.mark == worklist.OPEN])
     if state.get("basladi"):
         five, weekly = limit_growth(sections)

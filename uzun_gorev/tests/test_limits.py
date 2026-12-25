@@ -2,6 +2,7 @@
 import os
 import stat
 import unittest
+from unittest import mock
 
 from uzun_gorev.limits import (Reading, decide, fresh, from_event, newest, parse_usage, poll_interval, read_usage,
                                usage_command)
@@ -130,6 +131,11 @@ class ReadUsageTest(TaskCase):
     def test_reads_the_command(self):
         path = self.script("cat <<'EOF'\n%sEOF\n" % USAGE)
         self.assertEqual(read_usage(path, NOW), parse_usage(USAGE, NOW))
+
+    def test_the_times_are_asked_for_in_utc(self):
+        path = self.script("echo \"Current session: 1% used · resets Dec 25, 10am ($TZ)\"\n")
+        with mock.patch.dict(os.environ, {"TZ": "America/New_York"}):
+            self.assertEqual(read_usage(path, NOW).five_reset, 1798192800.0)
 
     def test_every_failure_is_no_reading(self):
         self.assertIsNone(read_usage(os.path.join(self.home, "yok"), NOW))

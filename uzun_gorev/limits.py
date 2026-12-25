@@ -6,13 +6,15 @@ never 0: a changed text must not look like an empty limit.
 """
 import calendar
 import dataclasses
+import os
 import re
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 FIVE_HOUR_STOP = 95
+FIVE_HOUR_KILL, WEEKLY_KILL_OVER = 98, 3  # a section that still works here is cut
 WEEKLY_NOTE_BEFORE = 5  # points below the weekly cap where the long note is asked for
 POLL_SLOW_S, POLL_FAST_S, POLL_FAST_ABOVE = 600, 120, 75
 FIVE_HOURS, SEVEN_DAYS = 5 * 3600, 7 * 86400
@@ -74,6 +76,14 @@ def from_event(info: Any, now: float) -> Reading:
                    value("seven_day", "resetsAt"), info.get("isUsingOverage") is True, "event")
 
 
+def from_state(state: Dict[str, Any]) -> Optional[Reading]:
+    """The reading in durum.json. None: none yet, or another version wrote it."""
+    try:
+        return Reading(**state["limit"])
+    except (KeyError, TypeError):
+        return None
+
+
 def fresh(r: Optional[Reading], now: float) -> Optional[Reading]:
     """Drop the values of a window that has ended since the reading."""
     if r is None:
@@ -103,10 +113,19 @@ def usage_command(claude: str) -> List[str]:
 def read_usage(claude: str, now: float) -> Optional[Reading]:
     try:
         done = subprocess.run(usage_command(claude), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=USAGE_TIMEOUT_S)
+                              stderr=subprocess.DEVNULL, timeout=USAGE_TIMEOUT_S,
+                              env=dict(os.environ, TZ="UTC"))  # the text gives its times in TZ
     except (OSError, subprocess.SubprocessError):
         return None
     return parse_usage(done.stdout.decode("utf-8", "replace"), now) if done.returncode == 0 else None
+
+
+def problems(r: Optional[Reading]) -> List[str]:
+    """What a reading of /usage does not say. A changed text can lose only one of its lines."""
+    if r is None:
+        return ["/usage okunamadı"]
+    values = (("5 saatlik limit okunamadı", r.five_hour), ("haftalık limit okunamadı", r.weekly))
+    return [text for text, value in values if value is None]
 
 
 def decide(r: Optional[Reading], weekly_cap: int) -> str:

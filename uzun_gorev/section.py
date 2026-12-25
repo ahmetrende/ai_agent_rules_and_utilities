@@ -41,6 +41,7 @@ class Config:
     silence_s: float = 2700
     poll_s: Optional[float] = None  # None: limits.poll_interval()
     kill_wait_s: float = 30
+    limit_grace_s: float = 900  # from the stop request of a limit to the kill
     now: Callable[[], float] = time.time
     sleep: Callable[[float], None] = time.sleep
     read_usage: Callable[[str, float], Optional[limits.Reading]] = limits.read_usage
@@ -108,11 +109,37 @@ def write_dump(task: Task, n: int, session: str) -> None:
         task.log("bölüm %d: döküm yazılamadı: %s" % (n, done.stderr.decode("utf-8", "replace")[-200:]))
 
 
+def _descendants(pid: int) -> List[int]:
+    try:
+        table = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, timeout=10).stdout.decode()
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: Dict[int, List[int]] = {}
+    for line in table.splitlines():
+        child, parent = (int(word) for word in line.split())
+        children.setdefault(parent, []).append(child)
+    found, left = [], [pid]
+    while left:
+        new = children.get(left.pop(), [])
+        found += new
+        left += new
+    return found
+
+
 def _kill_group(process: "subprocess.Popen[bytes]") -> None:
+    """SIGKILL for the process, its group and its children. The Bash tool of claude starts each
+    command in a session of its own, so the group signal alone does not reach them."""
+    children = _descendants(process.pid) if process.poll() is None else []
     try:
         os.killpg(process.pid, signal.SIGKILL)  # the process leads its own group
     except (ProcessLookupError, PermissionError):
         pass
+    for child in children:
+        try:
+            os.kill(child, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 class _Watch:
@@ -127,11 +154,14 @@ class _Watch:
         self.events: "queue.Queue[Tuple[str, Any]]" = queue.Queue()
         self.cause = "kendi"
         self.context = 0
-        self.reading: Optional[limits.Reading] = None
+        self.reading = limits.from_state(task.state())  # the runner read it just now
         self.asked = set()  # request kinds that were written
+        self.limit_asked_at: Optional[float] = None
+        self.window_known = False
         self.kill_at: Optional[float] = None  # monotonic time of the SIGKILL
         self.next_poll = cfg.now() + self._poll_interval()
-        self.polling = self.poll_failed = False
+        self.polling = False
+        self.poll_problems = set()  # logged once each
         self.next_save = 0.0
         self.saved: Tuple[Any, ...] = ()
 
@@ -172,13 +202,18 @@ class _Watch:
             self._ask("dur", "baglam")
 
     def check_limits(self) -> None:
-        verdict = limits.decide(limits.fresh(self.reading, self.cfg.now()), self.cap)
+        current = limits.fresh(self.reading, self.cfg.now())
+        verdict = limits.decide(current, self.cap)
         if verdict == "overage":
             self._kill("ek-kullanim")
-        elif verdict == "weekly":
-            self._ask("dur-limit", "limit-hafta")
-        elif verdict == "five_hour":
-            self._ask("dur-limit", "limit-5")
+        elif verdict in ("weekly", "five_hour"):
+            cause = "limit-hafta" if verdict == "weekly" else "limit-5"
+            self._ask("dur-limit", cause)
+            self.limit_asked_at = self.limit_asked_at or self.cfg.now()
+            # The request arrives only after the running tool calls. Subagents go on until then.
+            if (current.weekly or 0) >= self.cap + limits.WEEKLY_KILL_OVER \
+                    or (current.five_hour or 0) >= limits.FIVE_HOUR_KILL:
+                self._kill(cause)
         if not self.report and self.reading and self.reading.weekly is not None \
                 and self.cap - limits.WEEKLY_NOTE_BEFORE <= self.reading.weekly < self.cap:
             self._ask("not-haftalik", None)
@@ -190,10 +225,20 @@ class _Watch:
         elif wanted:
             self._kill("kullanici")
 
+    def check_window(self) -> None:
+        size = None if self.window_known else self.task.window(self.n)
+        if size:
+            self.window_known = True
+            self.stream.window = size
+            self.check_context()
+
     def check(self) -> None:
         """Everything that depends on time or on files and not on an event."""
         now = self.cfg.now()
         self.check_user()
+        self.check_window()
+        if self.limit_asked_at is not None and now - self.limit_asked_at > self.cfg.limit_grace_s:
+            self._kill(self.cause)
         if self.cfg.stopping():
             self._kill("servis")
         if now - self.stream.last_activity > self.cfg.silence_s:
@@ -220,9 +265,10 @@ class _Watch:
 
     def on_usage(self, reading: Optional[limits.Reading]) -> None:
         self.polling = False
-        if reading is None and not self.poll_failed:
-            self.poll_failed = True
-            self.task.log("bölüm %d: /usage okunamadı, yalnız limit olayları izleniyor" % self.n)
+        for problem in limits.problems(reading):
+            if problem not in self.poll_problems:
+                self.poll_problems.add(problem)
+                self.task.log("bölüm %d: %s, yalnız limit olayları izleniyor" % (self.n, problem))
         self.on_reading(reading)
         self.next_poll = self.cfg.now() + self._poll_interval()
 
@@ -294,10 +340,14 @@ def run_section(task: Task, n: int, kind: str, message: str, cfg: Config) -> Sec
     session = str(uuid.uuid4())
     task.drop_section_requests()
     task.update(oturum=session, baglam=0)
-    with open(task.path("istekler", "bolum-%d-hata.log" % n), "wb") as errors:
-        process = subprocess.Popen(build_command(task, session, message, cfg), cwd=folder,
-                                   env=_environment(task, n, kind), stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+    command = build_command(task, session, message, cfg)
+    try:
+        with open(task.path("istekler", "bolum-%d-hata.log" % n), "wb") as errors:
+            process = subprocess.Popen(command, cwd=folder, env=_environment(task, n, kind), stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+    except OSError as exc:  # no memory, or an update replaces the file: the runner tries again
+        task.log("bölüm %d: claude başlatılamadı: %s" % (n, exc))
+        return SectionEnd("kendi", True, {"result": "claude başlatılamadı: %s" % exc}, None, 0, session)
     try:
         watch = _Watch(task, n, kind, cfg, process)
         watch.run()

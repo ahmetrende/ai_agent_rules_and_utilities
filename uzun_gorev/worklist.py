@@ -11,7 +11,9 @@ from typing import Dict, List, Optional, Tuple
 MARKS = (" ", "x", "-", "?", "!")
 OPEN, DONE, DROPPED, QUESTION, FAILED = MARKS
 
-_ROW = re.compile(r"^(\s*)[-*] \[( |x|X|-|\?|!)\] (.*)$")
+# Any bullet and any single mark. An unknown mark ("[~]", "[]") counts as open: a job that
+# nobody can read must not disappear from the counts.
+_ROW = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+\[(.?)\]\s+(.*)$")
 # "3. text", "3.1. text" and "3.1 text". "2 files" is text: one number needs its dot.
 _NUMBER = re.compile(r"^(?:(\d+(?:\.\d+)+)\.?|(\d+)\.)\s+")
 _FINDINGS = re.compile(r"bulgular/[^\s)`\]]+\.md")
@@ -40,7 +42,8 @@ def parse(text: str) -> List[Row]:
         match = _ROW.match(line.rstrip("\r"))
         if match:
             body = match.group(3).strip()
-            rows.append(Row(index, match.group(2).lower(), _key(body), body))
+            mark = match.group(2).lower()
+            rows.append(Row(index, mark if mark in MARKS else OPEN, _key(body), body))
     return rows
 
 
@@ -52,7 +55,7 @@ def counts(text: str) -> Dict[str, int]:
 
 
 def _set_mark(line: str, mark: str) -> str:
-    return re.sub(r"\[.\]", lambda _: "[%s]" % mark, line, count=1)
+    return re.sub(r"\[.?\]", lambda _: "[%s]" % mark, line, count=1)
 
 
 def number_rows(text: str) -> str:
@@ -85,9 +88,12 @@ def number_rows(text: str) -> str:
 
 
 def closed_between(before: str, after: str) -> int:
-    """Rows that left the open state. A row that was added and closed counts too."""
+    """Rows that left the open state. A row that was added and closed counts too, and so does
+    a question that was answered and done within the section."""
     old = {row.key: row.mark for row in parse(before)}
-    return sum(1 for row in parse(after) if row.mark != OPEN and old.get(row.key, OPEN) == OPEN)
+    return sum(1 for row in parse(after)
+               if (row.mark != OPEN and old.get(row.key, OPEN) == OPEN)
+               or (row.mark in (DONE, FAILED) and old.get(row.key) == QUESTION))
 
 
 def restore_lost(before: str, after: str) -> Tuple[str, List[str]]:
@@ -125,6 +131,18 @@ def reopen_without_findings(text: str, folder: str) -> Tuple[str, List[str]]:
     opened = []
     for row in parse(text):
         if row.mark in (DONE, FAILED) and not _has_findings(row, folder):
+            lines[row.line] = _set_mark(lines[row.line], OPEN)
+            opened.append(row.text)
+    return "\n".join(lines), opened
+
+
+def reopen_dropped(before: str, after: str) -> Tuple[str, List[str]]:
+    """Open the rows that became [-] without a decision of the user in the row."""
+    old = {row.key: row.mark for row in parse(before)}
+    lines = after.split("\n")
+    opened = []
+    for row in parse(after):
+        if row.mark == DROPPED and old.get(row.key) != DROPPED and " Karar: " not in row.text:
             lines[row.line] = _set_mark(lines[row.line], OPEN)
             opened.append(row.text)
     return "\n".join(lines), opened

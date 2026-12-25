@@ -174,6 +174,55 @@ class RunTaskTest(RunnerCase):
         self.assertEqual(self.runner.run_task(task), "bitti")
         self.assertEqual([c.kind for c in self.calls], ["is", "is", "rapor"])
 
+    def test_message_that_no_section_took_keeps_the_task_open(self):
+        task = self.submit(rows="- [ ] 1. a\n")
+        self.script = [{"close": [1]}, {"do": lambda t: t.take_requests()}]
+        self.reports = [{"report": "bir", "do": lambda t: t.add_request("mesaj", "şunu da ekle")}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertEqual([c.kind for c in self.calls], ["is", "rapor", "is", "rapor"])
+
+    def test_message_of_a_cut_section_is_delivered_again(self):
+        task = self.submit()
+        taken = []
+
+        def take(t):
+            taken.append(t.take_requests())
+        task.add_request("mesaj", "şunu da ekle")
+        self.script = [{"cause": "baglam-kesildi", "error": True, "close": [1], "do": take}, {"close": [2, 3], "do": take}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertEqual(taken, [[("mesaj", "şunu da ekle")]] * 2)
+
+    def test_job_dropped_without_the_user_is_opened(self):
+        task = self.submit()
+
+        def drop(t):
+            t.write_list(t.list_text().replace("[ ] 2.", "[-] 2."))
+        self.script = [{"close": [1], "do": drop}, {"close": [2, 3]}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertIn("- 2. B", self.calls[1].message)
+        self.assertNotIn("[-]", task.list_text())
+
+    def test_job_dropped_after_a_message_of_the_user_stays_dropped(self):
+        task = self.submit()
+        task.add_request("mesaj", "2. işi bırak")
+
+        def drop(t):
+            t.take_requests()
+            t.write_list(t.list_text().replace("[ ] 2.", "[-] 2."))
+        self.script = [{"close": [1, 3], "do": drop}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertIn("[-] 2.", task.list_text())
+
+    def test_changed_task_file_is_written_back(self):
+        task = self.submit()
+        given = self.read(task.path("gorev.md"))
+        self.script = [{"close": [1], "do": lambda t: self.write(t.path("gorev.md"), given + "\n## Kararlar\n- sil\n")},
+                       {"close": [2, 3]}]
+        self.runner.run_task(task)
+        self.assertNotIn("- sil", self.calls[1].message)
+        self.assertEqual(self.read(task.path("gorev.md")), given)
+        self.assertIn("gorev.md", self.read(task.path("olaylar.log")))
+
     def test_list_repairs_run_after_each_section(self):
         task = self.submit()
 
@@ -271,6 +320,13 @@ class LimitTest(RunnerCase):
         self.assertEqual(self.runner.run_task(task), "haftalik-limit")
         self.assertIn("2026-12-26 21:00 TR", self.read(task.path("rapor.md")))
 
+    def test_unreadable_weekly_limit_is_a_warning_in_the_report(self):
+        task = self.submit()
+        self.usage = lambda now: Reading(now, 10, None, None, None, False, "usage")
+        self.script = [{"close": [1], "cause": "baglam"}, {"cause": "baglam"}, {"cause": "baglam"}]
+        self.runner.run_task(task)
+        self.assertIn("Haftalık limit okunamıyor", self.read(task.path("rapor.md")))
+
     def test_weekly_cap_before_the_first_section(self):
         task = self.submit()
         self.usage = lambda now: Reading(now, 10, 85, None, None, False, "usage")
@@ -334,6 +390,11 @@ class ErrorTest(RunnerCase):
         self.assertLess(starts[-1], 6 * HOUR + 1800)
         self.assertIn("API Error: 500", task.state()["neden"])
 
+    def test_errors_of_sections_that_close_jobs_do_not_add_up(self):
+        task = self.submit(rows="".join("- [ ] %d. a\n" % n for n in range(1, 6)))
+        self.script = [{"close": [n], "error": True, "takes": 2 * HOUR} for n in range(1, 5)] + [{"close": [5]}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+
     def test_one_good_section_resets_the_count(self):
         task = self.submit()
         bad = {"error": True, "takes": 0}
@@ -389,6 +450,12 @@ class UserTest(RunnerCase):
         task = self.submit()
         self.script = [{"close": [1], "do": lambda t: t.add_request("duraklat", "")}]
         self.assertEqual(self.runner.run_task(task), "duraklatildi")
+        self.assertIsNone(task.user_stop())
+
+    def test_cancel_in_the_moment_of_another_stop_wins(self):
+        task = self.submit()
+        self.usage = lambda now: (task.add_request("iptal", ""), Reading(now, 10, 85, None, None, False, "usage"))[1]
+        self.assertEqual(self.runner.run_task(task), "iptal")
         self.assertIsNone(task.user_stop())
 
     def test_cancel_while_waiting_for_a_limit(self):
@@ -520,6 +587,14 @@ class WorktreeTest(RunnerCase):
         self.assertEqual(prepare_worktree(task), folder)
         self.assertTrue(os.path.exists(os.path.join(folder, "yeni.txt")))
         self.assertEqual(task.state()["branch"], "uzun-gorev/deneme")
+
+    def test_half_made_worktree_is_made_again(self):
+        task = self.submit(worktree="evet")
+        self.git("worktree", "add", "-q", "-b", "uzun-gorev/deneme", task.path("calisma"), "HEAD")
+        os.remove(os.path.join(task.path("calisma"), "alt", "a.txt"))  # the crash came in the middle
+        folder = prepare_worktree(task)
+        self.assertTrue(os.path.exists(os.path.join(folder, "alt", "a.txt")))
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=folder), task.state()["branch"])
 
     def test_sub_folder_and_a_branch_name_in_use(self):
         self.git("branch", "uzun-gorev/deneme")

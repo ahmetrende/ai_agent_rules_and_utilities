@@ -24,8 +24,10 @@ RUNNING_STATES = ("calisiyor", "limit-bekliyor")  # the runner owns the task
 SECTION_KINDS = ("dur", "dur-2", "dur-limit", "not-haftalik")  # written by the runner for one section
 KILL_KINDS = ("duraklat-hemen", "iptal")  # for the runner, never given to the section
 USER_STOP_KINDS = ("iptal", "duraklat-hemen", "duraklat")  # strongest first
-KINDS = ("mesaj", "duraklat") + SECTION_KINDS + KILL_KINDS
+KINDS = ("mesaj", "karar", "duraklat") + SECTION_KINDS + KILL_KINDS
 APPROVAL_HEADINGS = ("## Önceden onaylananlar", "## Kararlar")
+BOUNDARY_HEADINGS = ("## Sınırlar",)
+APPROVED_DIR = ".onaylar"
 MAX_WEEKLY_CAP = 95
 DEFAULTS: Dict[str, Any] = {"worktree": False, "mcp": False, "model": "", "haftalik-tavan": 80, "izinler": []}
 
@@ -55,10 +57,18 @@ def read_text(path: str) -> str:
 
 
 def write_text(path: str, text: str) -> None:
+    """Write the whole file in one step. A power cut leaves the old or the new text."""
     temp = "%s.%d.tmp" % (path, os.getpid())
     with open(temp, "w", encoding="utf-8", errors="surrogateescape", newline="") as handle:
         handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temp, path)
+    folder = os.open(os.path.dirname(path), os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def _front_matter(text: str) -> Dict[str, str]:
@@ -105,6 +115,7 @@ class Task:
     def __init__(self, folder: str) -> None:
         self.folder = os.path.realpath(folder)
         self.name = os.path.basename(self.folder)
+        self._depth = 0  # of locked()
 
     def path(self, *parts: str) -> str:
         return os.path.join(self.folder, *parts)
@@ -113,7 +124,7 @@ class Task:
 
     @property
     def settings(self) -> Dict[str, Any]:
-        return parse_settings(self._text("gorev.md"))
+        return parse_settings(self._task_text())
 
     def _text(self, name: str) -> str:
         try:
@@ -121,11 +132,44 @@ class Task:
         except OSError as exc:
             raise TaskError("%s okunamadı: %s" % (self.path(name), exc.strerror))
 
+    # The sections can write to the task folder, so gorev.md there is only for reading. The
+    # settings and the approvals come from a copy outside of it, which only the CLI changes.
+
+    def _approved_path(self) -> str:
+        return os.path.join(os.path.dirname(self.folder), APPROVED_DIR, self.name + ".md")
+
+    def _task_text(self) -> str:
+        try:
+            return read_text(self._approved_path())
+        except FileNotFoundError:
+            if os.path.exists(self.path("durum.json")):
+                raise TaskError("Görevin onay kopyası yok: %s" % self._approved_path())
+            return self._text("gorev.md")  # not submitted yet
+
+    def approve_text(self, text: str) -> None:
+        """Make this text the task: the copy first, then the file that the sections read."""
+        os.makedirs(os.path.dirname(self._approved_path()), mode=0o700, exist_ok=True)
+        write_text(self._approved_path(), text)
+        os.chmod(self._approved_path(), 0o600)
+        self.restore_text()
+
+    def restore_text(self) -> bool:
+        """Write gorev.md again when it is not the approved text. True: it was changed."""
+        text = self._task_text()
+        try:
+            if self._text("gorev.md") == text:
+                return False
+        except TaskError:
+            pass
+        write_text(self.path("gorev.md"), text)
+        return True
+
     def set_setting(self, key: str, value: str) -> None:
-        head, body = re.match(r"(---\r?\n.*?\r?\n)(---.*)$", self._text("gorev.md"), re.S).groups()
-        line = "%s: %s\n" % (key, value)
-        head, changed = re.subn(r"(?m)^%s:.*\n" % re.escape(key), lambda _: line, head)
-        write_text(self.path("gorev.md"), head + ("" if changed else line) + body)
+        with self.locked():
+            head, body = re.match(r"(---\r?\n.*?\r?\n)(---.*)$", self._task_text(), re.S).groups()
+            line = "%s: %s\n" % (key, value)
+            head, changed = re.subn(r"(?m)^%s:.*\n" % re.escape(key), lambda _: line, head)
+            self.approve_text(head + ("" if changed else line) + body)
 
     def list_text(self) -> str:
         try:
@@ -136,17 +180,27 @@ class Task:
     def write_list(self, text: str) -> None:
         write_text(self.path("liste.md"), text)
 
-    def approvals(self) -> str:
-        """The approval and decision sections of gorev.md, whole. Empty when both are empty."""
+    def _blocks(self, headings: Sequence[str]) -> str:
         found = []
-        for block in re.split(r"(?m)^(?=##? )", self._text("gorev.md")):
+        for block in re.split(r"(?m)^(?=##? )", self._task_text()):
             heading, _, body = block.partition("\n")
-            if heading.strip() in APPROVAL_HEADINGS and body.strip():
+            if heading.strip() in headings and body.strip():
                 found.append(heading.strip() + "\n" + body.strip("\r\n"))
         return "\n\n".join(found)
 
+    def approvals(self) -> str:
+        """The approval and decision sections of the task, whole. Empty when both are empty."""
+        return self._blocks(APPROVAL_HEADINGS)
+
+    def boundaries(self) -> str:
+        return self._blocks(BOUNDARY_HEADINGS)
+
     def add_decision(self, line: str) -> None:
-        text = self._text("gorev.md")
+        with self.locked():
+            self._add_decision(line)
+
+    def _add_decision(self, line: str) -> None:
+        text = self._task_text()
         if not text.endswith("\n"):
             text += "\n"
         heading = APPROVAL_HEADINGS[1]
@@ -157,7 +211,7 @@ class Task:
             after = re.search(r"(?m)^##? ", text[match.end():])
             end = match.end() + after.start() if after else len(text)
             text = "%s\n%s\n%s%s" % (text[:end].rstrip(), line, "\n" if after else "", text[end:])
-        write_text(self.path("gorev.md"), text)
+        self.approve_text(text)
 
     def log(self, message: str) -> None:
         with open(self.path("olaylar.log"), "a", encoding="utf-8", errors="replace") as handle:
@@ -173,13 +227,32 @@ class Task:
         except FileNotFoundError:
             return False
 
+    def window(self, n: int) -> Optional[int]:
+        """The context window of section n. The hook writes it, the runner reads it."""
+        try:
+            return int(read_text(self.path("istekler", "bolum-%d-pencere" % n)))
+        except (OSError, ValueError):
+            return None
+
+    def save_window(self, n: int, size: Any) -> None:
+        if isinstance(size, int) and size > 0 and size != self.window(n):
+            write_text(self.path("istekler", "bolum-%d-pencere" % n), str(size))
+
     # ------------------------------------------------------------ state
 
     @contextlib.contextmanager
-    def _locked(self) -> Iterator[None]:
+    def locked(self) -> Iterator[None]:
+        """Hold off the other processes that change this task. May be nested."""
+        if self._depth:
+            yield
+            return
         with open(self.path(".durum.kilit"), "a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
-            yield
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
 
     def state(self) -> Dict[str, Any]:
         path = self.path("durum.json")
@@ -198,12 +271,12 @@ class Task:
         return state
 
     def update(self, **fields: Any) -> Dict[str, Any]:
-        with self._locked():
+        with self.locked():
             return self._save(dict(self.state(), **fields))
 
     def change(self, allowed: Sequence[str], **fields: Any) -> bool:
         """update(), but only when the task is in one of the allowed states."""
-        with self._locked():
+        with self.locked():
             state = self.state()
             if state.get("durum") not in allowed:
                 return False
@@ -259,6 +332,15 @@ class Task:
             if kind in SECTION_KINDS:
                 self._move_request(name, "kapandi")
 
+    def settle_messages(self, lost: bool) -> None:
+        """After a section: a message that it got is done, or comes again when the section was cut."""
+        for name, kind in self._requests(("iletildi",)):
+            if kind == "mesaj":
+                self._move_request(name, "txt" if lost else "kapandi")
+
+    def had_message(self) -> bool:
+        return any(kind == "mesaj" for _, kind in self._requests(("txt", "iletildi", "kapandi")))
+
     def user_stop(self) -> Optional[str]:
         """The strongest pause or cancel request that the runner has not closed yet.
 
@@ -305,6 +387,7 @@ def submit(folder: str) -> Task:
     for name in ("bulgular", "notlar", "istekler"):
         os.makedirs(task.path(name), exist_ok=True)
     task.write_list(text)
+    task.approve_text(task._text("gorev.md"))
     task.update(durum="kuyrukta", queued_at=time.time(), bolum=0, bolumler=[], commit=commit)
     task.log("görev kuyruğa girdi")
     return task

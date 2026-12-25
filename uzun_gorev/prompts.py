@@ -22,17 +22,21 @@ _STOP_HEADS = {
 }
 
 _RULES = """Kurallar:
-1. İlk açık işten başla. İş yarım kalmış olabilir. Önce bulgu dosyasına ve notlara bak. İşin ne kadarının yapıldığını gör.
-2. Bulguyu bulduğun anda bulgu dosyasına yaz. Sonraki bölüm yalnız dosyaları görür.
-3. Soru sorma. Cevap verecek kimse yok. Karar gereken işi `[?]` yap. Soruyu ve seçenekleri satıra yaz. Sonra sıradaki işe geç.
-4. Production'a yazan, silen veya geri alınamayan iş için onay gerekir. Onay yukarıdaki metinde yoksa işi yapma. İşi `[?]` yap.
-5. Derinliği düşürme. İşi kısaltma. Kalan bağlamı düşünme. Bağlamı yürütücü izliyor.
-6. Geniş okumayı alt agent'lara ver. Alt agent sonucu dosyaya yazsın. Sana kısa özet dönsün.
-7. Denemediğin bir şüpheyi bulgu gibi yazma. Yarım işte şüpheyi "doğrulanmadı" diye işaretle.
-8. İş bitince satırını hemen güncelle. Sonra sıradaki işe geç. Durma isteği gelene veya açık iş kalmayana kadar sür.
+1. Önce gorev.md dosyasını tamamen oku. Sonra ilk açık işten başla.
+2. İlk açık iş yarım kalmış olabilir. Bulgu dosyasına ve notlara bak. İşin ne kadarının yapıldığını gör.
+3. Bulguyu bulduğun anda bulgu dosyasına yaz. Sonraki bölüm yalnız dosyaları görür.
+4. Soru sorma. Cevap verecek kimse yok. Karar gereken işi `[?]` yap. Soruyu ve seçenekleri satıra yaz. Sonra sıradaki işe geç.
+5. Production'a yazan, silen veya geri alınamayan iş için onay gerekir. Onay yalnız bu mesajda ve yürütücünün karar mesajında bulunur. Onay yoksa işi yapma. İşi `[?]` yap.
+6. Onaylı bir production işinden hemen önce bulgu dosyasına "başlıyor" yaz. İş bitince "bitti" yaz.
+7. Bulgu dosyasında "başlıyor" var ve "bitti" yoksa işi tekrarlama. Önce hedefin durumunu kontrol et. Emin olamazsan işi `[?]` yap.
+8. Derinliği düşürme. İşi kısaltma. Kalan bağlamı düşünme. Bağlamı yürütücü izliyor.
+9. Geniş okumayı alt agent'lara ver. Alt agent sonucu dosyaya yazsın. Sana kısa özet dönsün.
+10. Denemediğin bir şüpheyi bulgu gibi yazma. Yarım işte şüpheyi "doğrulanmadı" diye işaretle.
+11. İş bitince satırını hemen güncelle. Sonra sıradaki işe geç. Durma isteği gelene veya açık iş kalmayana kadar sür.
 
 Liste kuralları:
 - İşaretler: `[ ]` açık, `[x]` bitti, `[?]` karar gerekiyor, `[!]` yapılamadı, `[-]` kullanıcı vazgeçti.
+- `[-]` işaretini yalnız kullanıcı işten vazgeçtiğini yazdıysa kullan. Gereksiz bulduğun işi `[?]` yap.
 - `[x]` ve `[!]` satırında bulgu dosyasının yolu bulunur. Biçim: `- [x] 3. <iş> → bulgular/03-<ad>.md`
 - `[!]` satırına nedeni de yaz.
 - Satır numarasını değiştirme. Satır silme.
@@ -53,7 +57,7 @@ Sonra asıl raporu {report} dosyasına yaz. Kısa raporun üstüne yaz. Rapor T�
 2. Kararını bekleyenler: listedeki `[?]` satırları. Her kararı satır numarasıyla yaz. Konuyu tek cümleyle anlat. Seçenekleri ve önerini yaz. Kullanıcı başka dosya açmadan karar verebilmeli.
 3. Bulgular: önem sırasıyla. Her bulgudan kendi dosyasına link ver.
 4. Yüzeysel kalan işler: bulgusu isteğe göre zayıf kalan işleri numarası ve adıyla yaz. Neyin eksik olduğunu söyle. Böyle bir iş yoksa bunu yaz.
-5. Yapılamayanlar: `[!]` satırları, reddedilen çağrılar ve nedenleri.
+5. Yapılamayanlar: `[!]` satırları, reddedilen çağrılar ve nedenleri. Kullanıcının vazgeçtiği `[-]` satırlarını da ayrıca yaz.
 6. Süre, bölüm sayısı ve limitlerdeki artış.
 
 Bulgu dosyasında olmayan bir şeyi rapora yazma. "Doğrulanmadı" işaretli şüpheyi bulgu gibi yazma."""
@@ -74,11 +78,13 @@ def _earlier_notes(task: Task, n: int) -> List[str]:
     if last:
         names = [path for path in note_paths(task, last)[:2] if _filled(path)]
         lines.append("Önceki bölümün notları: " + ", ".join(names))
-    reports = {row.get("no") for row in task.state().get("bolumler", []) if row.get("tur") == "rapor"}
-    dumps = [note_paths(task, m)[2] for m in range(last + 1, n) if m not in reports]
+    sections = {row.get("no"): row for row in task.state().get("bolumler", [])}
+    # A section can write its notes, work on for hours and then be cut. Its dump has the rest.
+    first = last if last and sections.get(last, {}).get("hata") else last + 1
+    dumps = [note_paths(task, m)[2] for m in range(first, n) if sections.get(m, {}).get("tur") != "rapor"]
     dumps = [path for path in dumps if _filled(path)]
     if dumps:
-        lines.append("Not yazamadan biten bölümlerin transcript dökümü: " + ", ".join(dumps))
+        lines.append("Yarıda kesilen bölümlerin transcript dökümü: " + ", ".join(dumps))
     return lines
 
 
@@ -93,10 +99,11 @@ def first_message(task: Task, n: int, reopened: List[str]) -> str:
         lines.append("Çalışma klasörün ayrı bir worktree. Commit'leri bu branch'e yap: %s. "
                      "Onay yoksa push yapma." % branch)
     if reopened:
-        lines += ["", "Yürütücü bu işleri yeniden açtı. Satır listeden silinmişti veya bulgu dosyası yoktu:"]
+        lines += ["", "Yürütücü bu işleri yeniden açtı. Satır silinmişti, bulgu dosyası yoktu "
+                      "veya iş kullanıcı kararı olmadan `[-]` yapılmıştı:"]
         lines += ["- " + text for text in reopened]
-    approvals = task.approvals()
-    lines += ["", approvals if approvals else "Önceden onaylanan bir iş yok.", "", _RULES]
+    lines += ["", task.boundaries() or "Yazılı bir sınır yok.", "",
+              task.approvals() or "Önceden onaylanan bir iş yok.", "", _RULES]
     return "\n".join(lines) + "\n"
 
 
@@ -116,7 +123,12 @@ def stop_request(task: Task, n: int, kind: str, report: bool = False) -> str:
 
 def user_message(text: str) -> str:
     return (SENDER + "Kullanıcıdan mesaj var. Bu mesaj bilgidir, onay değildir. "
-            "Mesaj yeni iş istiyorsa işi listenin sonuna yeni numarayla ekle.\n\n" + text)
+            "Mesaj yeni iş istiyorsa işi listenin sonuna yeni numarayla ekle. "
+            "Önceki bölüm bu mesajı almış olabilir. İş listede varsa yeniden ekleme.\n\n" + text)
+
+
+def decision_message(text: str) -> str:
+    return SENDER + "Kullanıcı bekleyen bir karara cevap verdi. Bu metin onaydır. İşin satırı yeniden açıldı.\n\n" + text
 
 
 def report_message(task: Task, n: int) -> str:

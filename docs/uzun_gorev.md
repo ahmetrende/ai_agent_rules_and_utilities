@@ -54,10 +54,12 @@ Bölümler `baslat`, `mesaj`, `cevap`, `duraklat`, `surdur` ve `iptal` komutlar�
 | `calisiyor` | Bir bölüm çalışıyor veya hatadan sonra yeniden denenecek | |
 | `limit-bekliyor` | 5 saatlik limit %95 veya üstünde | Limit açılınca kendisi sürer |
 | `haftalik-limit` | Haftalık kullanım tavana ulaştı (varsayılan %80) | `surdur` bekler |
-| `karar-bekliyor` | Açık iş kalmadı, cevaplanmamış karar var | `cevap` görevi yeniden başlatır |
+| `karar-bekliyor` | Açık iş kalmadı, cevaplanmamış karar var | `cevap` veya `mesaj` görevi yeniden başlatır |
 | `duraklatildi` | Sen duraklattın | `surdur` bekler |
 | `durdu` | Bir sorun var. `durum` nedenini yazar | Nedeni düzelt, sonra `surdur` |
 | `iptal`, `bitti` | Görev kapandı | |
+
+Limit yüzünden durma isteği alan bölümün notlarını yazmak için 15 dakikası vardır. Süre dolarsa, 5 saatlik limit %98'e çıkarsa veya haftalık kullanım tavanı 3 puan aşarsa yürütücü bölümü keser. Sonraki bölüm transcript dökümünden sürer.
 
 `durdu` nedenleri: üst üste iki bölümde hiçbir iş kapanmadı, 6 saat boyunca her bölüm hata verdi, hesap ücretli ek kullanıma geçti, CLI girişi yok veya başka bir organizasyonda, diskte 2 GB'tan az yer var.
 
@@ -67,7 +69,7 @@ Her görevin klasörü `~/uzun-gorev/<tarih>-<kısa ad>/` altındadır. Klasör�
 
 | Dosya | İçerik |
 |---|---|
-| `gorev.md` | Ayarlar, isteğin, onayların ve kararların |
+| `gorev.md` | Ayarlar, isteğin, onayların ve kararların. Yalnız okumak içindir |
 | `liste.md` | İş listesi |
 | `bulgular/` | Her işin ayrıntılı sonucu |
 | `notlar/` | Her bölümün devir notu, detay notu ve transcript dökümü |
@@ -87,7 +89,7 @@ Her görevin klasörü `~/uzun-gorev/<tarih>-<kısa ad>/` altındadır. Klasör�
 - [!] 5. yapılamadı: neden → bulgular/05-yedek.md
 ```
 
-Yürütücü satırları numarasıyla tanır. Bir bölüm satır silerse satır açık olarak geri gelir. Bulgu dosyası olmayan kapalı iş yeniden açılır.
+Yürütücü satırları numarasıyla tanır. Bir bölüm satır silerse satır açık olarak geri gelir. Bulgu dosyası olmayan kapalı iş yeniden açılır. Sen bir mesaj veya karar yazmadıysan bölümün `[-]` yaptığı iş de yeniden açılır.
 
 `gorev.md` başındaki ayarlar:
 
@@ -102,13 +104,17 @@ Yürütücü satırları numarasıyla tanır. Bir bölüm satır silerse satır 
 | `haftalik-tavan` | `80` | En çok 95 |
 | `izinler` | boş | Virgülle ayrılmış `--allowedTools` kalıpları |
 
-Görev bitince klasörü ve worktree'yi kimse silmez. Branch'i merge ettikten sonra worktree'yi `git worktree remove` ile kaldır, sonra görev klasörünü sil.
+Görev bitince klasörü ve worktree'yi kimse silmez. Branch'i merge ettikten sonra worktree'yi `git worktree remove` ile kaldır, sonra görev klasörünü ve `~/uzun-gorev/.onaylar/<klasör adı>.md` dosyasını sil.
 
 ## Onay
 
 Bölümler auto modda çalışır. Onay isteyen araç çağrısı reddedilir, çünkü gece cevap verecek kimse yoktur. Senin `deny` kuralların ve `secret-guard` hook'u bölümlerde de geçerlidir.
 
-Onay iki yolla verilir: başlatmadan önceki özet ve `cevap` komutu. Onay metni `gorev.md` dosyasına yazılır ve her bölümün ilk mesajında aynen yer alır. Onaylanmamış bir production işi listede `[?]` olur, sabah sana sorulur.
+Onay iki yolla verilir: başlatmadan önceki özet ve `cevap` komutu. Onay metni `gorev.md` dosyasına yazılır ve her bölümün ilk mesajında aynen yer alır. Bölüm çalışırken verilen karar o bölüme de iletilir.
+
+Yürütücü ayarları ve onayları `~/uzun-gorev/.onaylar/` altındaki kopyadan okur. Bir bölüm `gorev.md` dosyasını değiştirirse değişiklik geçerli olmaz ve sonraki bölümden önce eski metin geri yazılır. Bu yüzden dosyayı elle değiştirmek de işe yaramaz.
+
+Onaylanmamış bir production işi listede `[?]` olur, sabah sana sorulur.
 
 ## Runbook
 

@@ -63,6 +63,21 @@ class PostToolBatchTest(SectionHookTest):
         self.assertIn(note_paths(self.task, 2)[0], text)
         self.assertTrue(text.endswith("Dur."))
 
+    def test_decision_reaches_the_running_section_as_an_approval(self):
+        self.task.add_request("karar", "4. Push edilsin mi? Karar: Evet")
+        text = self.call("PostToolBatch")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("onaydır", text)
+        self.assertIn("4. Push edilsin mi? Karar: Evet", text)
+
+    def test_the_context_window_is_written_for_the_runner(self):
+        self.assertIsNone(self.task.window(2))
+        self.call("PostToolBatch", context_window={"context_window_size": 200000}, agent_id="a1")
+        self.assertIsNone(self.task.window(2))
+        self.call("PostToolBatch", context_window={"context_window_size": 200000})
+        self.assertEqual(self.task.window(2), 200000)
+        self.call("Stop", context_window={"context_window_size": "x"})
+        self.assertEqual(self.task.window(2), 200000)
+
     def test_kill_requests_are_left_for_the_runner(self):
         self.task.add_request("iptal", "")
         self.assertIsNone(self.call("PostToolBatch"))

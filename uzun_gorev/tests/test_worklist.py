@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from uzun_gorev.worklist import (answer, closed_between, counts, findings_path, number_rows, parse,
+                                 reopen_dropped,
                                  reopen_without_findings, restore_lost)
 
 LIST = ("# İş listesi\n\n- [ ] 1. A → bulgular/01.md\n- [ ] 2. B → bulgular/02.md\n"
@@ -24,6 +25,11 @@ class ParseTest(unittest.TestCase):
                      "- [ ] 2 dosyayı oku\n")
         self.assertEqual([(r.line, r.mark, r.key) for r in rows],
                          [(0, "x", "3"), (1, " ", "3.1"), (2, " ", "Yedekleri kontrol et"), (3, " ", "2 dosyayı oku")])
+
+    def test_unknown_marks_and_bullets_are_open_jobs(self):
+        text = "- [~] 1. a\n+ [ ] 2. b\n- [] 3. c\n4. [ ] d\n- [✓] 5. e\n- [Rapor](rapor.md)\n- [abc] f\n"
+        self.assertEqual([(r.mark, r.text) for r in parse(text)],
+                         [(" ", "1. a"), (" ", "2. b"), (" ", "3. c"), (" ", "d"), (" ", "5. e")])
 
     def test_windows_line_ends(self):
         self.assertEqual(parse("- [ ] 1. a\r\n- [x] 2. b\r\n")[1].text, "2. b")
@@ -74,8 +80,22 @@ class ClosedBetweenTest(unittest.TestCase):
         self.assertEqual(closed_between(LIST, LIST.replace("- [ ] 1.", "- [?] 1.")), 1)
 
     def test_rows_closed_before_do_not_count_again(self):
-        before = LIST.replace("- [ ] 1.", "- [?] 1.")
-        self.assertEqual(closed_between(before, before.replace("- [?] 1.", "- [x] 1.")), 0)
+        before = LIST.replace("- [ ] 1.", "- [x] 1.")
+        self.assertEqual(closed_between(before, before.replace("- [x] 1.", "- [!] 1.")), 0)
+
+    def test_a_question_answered_and_done_in_one_section_counts(self):
+        before = LIST.replace("- [ ] 1.", "- [?] 1.").replace("- [ ] 2.", "- [?] 2.")
+        after = before.replace("- [?] 1.", "- [x] 1.").replace("- [?] 2.", "- [-] 2.")
+        self.assertEqual(closed_between(before, after), 1)
+
+
+class DroppedTest(unittest.TestCase):
+    def test_a_job_that_only_the_section_dropped_is_opened(self):
+        before = LIST + "- [-] 4. D\n- [ ] 5. E\n"
+        after = before.replace("[ ] 1.", "[-] 1.").replace("[ ] 5. E", "[-] 5. E Karar: vazgeç")
+        text, opened = reopen_dropped(before, after)
+        self.assertEqual(opened, ["1. A → bulgular/01.md"])
+        self.assertEqual([r.mark for r in parse(text)], [" ", " ", " ", "-", "-"])
 
 
 class FindingsTest(unittest.TestCase):

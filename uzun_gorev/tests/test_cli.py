@@ -130,6 +130,16 @@ class MessageTest(CliCase):
         self.ok("mesaj", "iki", "merhaba")
         self.assertEqual(task.pending_requests(), [("mesaj", "merhaba")])
 
+    def test_message_starts_a_task_that_waits_for_a_decision(self):
+        task = self.with_question()
+        task.update(asil_rapor=True)
+        self.ok("mesaj", "şunu da ekle")
+        self.assertEqual((task.state()["durum"], task.state()["asil_rapor"]), ("kuyrukta", False))
+
+    def test_message_of_a_stopped_task_names_the_next_command(self):
+        self.submit("durdu")
+        self.assertIn("surdur", self.ok("mesaj", "x"))
+
     def test_empty_message_and_closed_task(self):
         task = self.submit()
         self.assertIn("boş", self.fails("mesaj", "-", stdin=" \n"))
@@ -169,6 +179,14 @@ class AnswerTest(CliCase):
             self.ok("cevap", task.name, "4", "Evet")
             self.assertEqual(task.state()["durum"], state)
             self.assertIn("[ ] 4.", task.list_text())
+            self.assertEqual(len(task.pending_requests()), 1 if state == "calisiyor" else 0)
+
+    def test_answer_goes_to_the_running_section_too(self):
+        task = self.with_question("calisiyor")
+        self.ok("cevap", "4", "Evet")
+        (kind, text), = task.pending_requests()
+        self.assertEqual(kind, "karar")
+        self.assertIn("Push edilsin mi? A: evet, B: hayır Karar: Evet", text)
 
     def test_answer_of_a_wrong_number(self):
         task = self.with_question()

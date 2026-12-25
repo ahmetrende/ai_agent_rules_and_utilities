@@ -43,6 +43,8 @@ class SectionHook:
         for kind, text in self.task.take_requests():
             if kind == "mesaj":
                 text = prompts.user_message(text)
+            elif kind == "karar":
+                text = prompts.decision_message(text)
             elif kind == "duraklat":
                 text = prompts.stop_request(self.task, self.section, kind, self.report)
             if kind in prompts.STOP_KINDS:
@@ -119,7 +121,10 @@ def main() -> None:
         event = payload.get("hook_event_name")
         if payload.get("agent_id") or event not in ("PostToolBatch", "Stop"):
             return
-        hook = SectionHook(task, int(os.environ["UZUN_GOREV_BOLUM"]), os.environ.get("UZUN_GOREV_TUR") == "rapor")
+        section = int(os.environ["UZUN_GOREV_BOLUM"])
+        # The runner learns the window of the model here. The result event comes too late.
+        task.save_window(section, (payload.get("context_window") or {}).get("context_window_size"))
+        hook = SectionHook(task, section, os.environ.get("UZUN_GOREV_TUR") == "rapor")
         answer = hook.post_tool_batch() if event == "PostToolBatch" else hook.stop(payload)
         if answer:
             sys.stdout.buffer.write(json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace"))
