@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı, sonuçları aşağıda. Sırada belgenin sonuçlarla güncellenmesi ve plan var. Ürün kodu yok.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Sırada uygulama planı var. Ürün kodu yok.
 
 ## Amaç
 
@@ -63,8 +63,11 @@ MCP server ilk sürümde yok. Skill, CLI'ı Bash ile çağırır ve bu yeterlidi
 
 - `claude -p --output-format stream-json --verbose` her model cevabında `usage` verir. Bağlam boyu üç alanın toplamıdır: `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`.
 - `rate_limit_event` iki pencereyi birlikte verir: `unifiedWindows.five_hour` ve `unifiedWindows.seven_day`. Her birinde `utilization` (0-1) ve `resetsAt` (Unix saniye) var. `isUsingOverage` ücretli ek kullanımı gösterir.
-- Bu olay altı model çağrılı bir oturumda yalnız bir kez geldi. Uzun bir bölümde tek başına yeterli değildir.
-- `claude -p "/usage"` model çağrısı yapmadan güncel yüzdeleri metin olarak verir. Token harcamadı.
+- Bu olay düzenli gelmiyor: altı model çağrılı bir oturumda bir kez, dokuz çağrılı bir bölümde dört kez geldi. Uzun bir bölümde tek başına yeterli değildir.
+- `claude -p "/usage"` model çağrısı yapmadan güncel yüzdeleri metin olarak verir. Token harcamadı. `--setting-sources "" --strict-mcp-config --no-session-persistence` ile hook çalıştırmaz, transcript bırakmaz ve 3 saniye sürer.
+- Uzun süren bir araç çağrısı 30 saniyede bir `tool_progress` olayı üretir (`heartbeat: true`).
+- SIGINT alan süreç 3 saniyede kapandı ve çıkış kodu 0 verdi. `result` olayında `is_error: true`, `subtype: error_during_execution` ve `terminal_reason: aborted_streaming` vardı. Transcript sağlamdı.
+- Paralel araç çağrılarıyla bağlam tek model çağrısında 16K token büyüdü.
 - Boş bir klasörde başlangıç bağlamı 53K token. `--strict-mcp-config` ile 46K. Araç sayısı 172'den 27'ye indi. Proje kuralları olan bir oturumda başlangıç 99K ölçüldü.
 - `--permission-mode auto --permission-prompts none` birlikte çalışıyor. Basit komutlarda ret olmadı.
 - `usage-limit.sh` hook'u `claude -p` oturumunda kendini kapatıyor, çünkü ortamda organizasyon kimliği yok. `usage` modu da bu oturumlarda dosya yazmıyor. Limiti yürütücü izlemek zorunda.
@@ -100,6 +103,8 @@ Yürütücü bir system service'tir ve kullanıcının hesabıyla çalışır (`
 - `sudo` yalnız kurulumda bir kez gerekir. Görev başlatmak dosya yazmaktır.
 
 Service ayarları: `Restart=always`, `MemoryMax=40%`, `OOMPolicy=continue`. Böylece görev server'ın belleğini bitiremez.
+
+Service, kullanıcının shell PATH'ini almaz. Service dosyası PATH'i açıkça yazar ve başına `~/.local/bin` klasörünün mutlak yolunu koyar. Denemede bölüm bu yüzden `claude` komutunu bulamadı.
 
 İlk sürümde yürütücü tek server'a kurulur ve aynı anda tek görev çalıştırır. Yeni görev kuyruğa girer. İki server aynı limitten yiyeceği için ikinci kurulum kapsam dışıdır. Server'ın adresi `local/` altında durur.
 
@@ -152,20 +157,23 @@ Görev bir git repo'sunda kod değiştirecekse yürütücü ayrı bir worktree v
 
 Her bölüm yeni bir `claude -p` oturumudur. Yürütücü oturum kimliğini kendisi seçer (`--session-id`). MCP varsayılan olarak kapalıdır (`--strict-mcp-config`). Görev isterse hepsi açılır. Tek tek seçim ilk sürümde yok.
 
-İlk mesaj önceden onaylananların ve verilen kararların tam metnini taşır. `gorev.md`, `liste.md` ve önceki bölümün iki notunun yolu da mesajdadır. Mesajdaki kurallar:
+İlk mesajın ilk satırı `[uzun-gorev bölüm N]` işaretidir. Mesaj önceden onaylananların ve verilen kararların tam metnini taşır. `gorev.md`, `liste.md` ve not yazabilmiş son bölümün iki notunun yolu da mesajdadır. O bölümden sonra not yazamadan kesilen bölümler varsa mesaj onların transcript dökümlerini de gösterir. Mesajdaki kurallar:
 
 1. İlk açık işten başla. İş yarım kalmış olabilir. Önce ne kadarının yapıldığına bak.
 2. Bulguyu bulduğun anda `bulgular/` altına yaz. Sonraki bölüm yalnız dosyaları görür.
 3. Soru sorma, cevap verecek kimse yok. Karar gereken işi `[?]` yap ve sıradakine geç.
 4. Derinliği düşürme. İşi kısaltarak kapatma.
 5. Geniş okumayı alt agent'lara ver. Alt agent sonucu dosyaya yazar ve kısa özet döner.
+6. Denenmemiş bir şüpheyi bulgu gibi yazma. Yarım işte onu "doğrulanmadı" diye işaretle.
 
 Bölümü tek kanal yönetir: `istekler/` klasörü. Bölüm hook'u iki olayda çalışır:
 
 - `PostToolBatch`: bekleyen isteği ana oturumun bağlamına ekler ve iletildi olarak işaretler. Alt agent'ın olaylarını atlar (`agent_id` dolu).
 - `Stop`: açık iş varken ve durma isteği yokken biten cevabı geri gönderir. Durma isteği varsa iki notun yazıldığına ve sekiz başlığın tam olduğuna bakar. Eksikse cevabı bir kez geri gönderir.
 
-Durma isteği şunu söyler: işi bitir, listeyi güncelle, devir notunu ve detay notunu verilen yollara yaz, dur. Limit yüzünden gelen istek işi bitirmeyi beklemez. O istekte bölüm yarım işin durumunu yazar ve durur.
+Durma isteği şunu söyler: listedeki ilk açık işi bitir, başladığın diğer işleri bırak, listeyi güncelle, devir notunu ve detay notunu verilen yollara yaz, dur. Yarım bırakılan işin satırına nerede kaldığı yazılır. Denemede bölüm aynı anda iki iş yürütüyordu ve "elindeki işi bitir" cümlesini iki iş için de geçerli saydı. Limit yüzünden gelen istek işi bitirmeyi beklemez. O istekte bölüm yarım işin durumunu yazar ve durur.
+
+İstek, bölümün o anki araç çağrıları bitince ulaşır. Bölüm istekten sonra notları yazarken de büyür: denemede 80K'da istenen durma 117K'da bitti.
 
 Yürütücü her olaydan ana oturumun bağlamını hesaplar:
 
@@ -179,13 +187,15 @@ Model penceresi 1M token değilse sınırlar pencerenin %60, %75 ve %85'i olur.
 
 ### 5. Bölüm bitince
 
-Yürütücü transcript dökümünü `handoff-dump.py` ile yazar. Bölüm nasıl biterse bitsin döküm vardır. Sonra sırayla kontrol eder. İlk uyan satır geçerlidir.
+Yürütücü transcript dökümünü `handoff-dump.py` ile yazar. Bölüm nasıl biterse bitsin döküm vardır. Bölümün hatalı bitip bitmediğine `result` olayından karar verir (`is_error`). Çıkış koduna güvenmez, çünkü kesilen süreç de 0 döndürür. Sürecin kesilme nedenini yürütücü kendisi kaydeder: bağlam sınırı, limit, kullanıcı veya sessizlik. `result` olayı hiç gelmediyse bölüm hatalıdır.
+
+Sonra sırayla kontrol eder. İlk uyan satır geçerlidir.
 
 | Durum | Yapılan |
 |---|---|
 | Kullanıcı duraklattı veya iptal etti | `duraklatildi` veya `iptal` |
 | Ücretli ek kullanım görüldü | `durdu` |
-| Bölüm hatayla bitti | Bekler ve yeniden dener (bkz. "Hata durumları") |
+| Bölüm hatayla bitti ve onu yürütücü kesmedi, veya sessizlik yüzünden kesti | Bekler ve yeniden dener (bkz. "Hata durumları") |
 | Açık iş yok | Rapor bölümü. Sonra `[?]` varsa `karar-bekliyor`, yoksa `bitti` |
 | Haftalık limit tavanda | `haftalik-limit`. Rapora açılış saati yazılır |
 | 5 saatlik limit %95 veya üstü | `limit-bekliyor`. Açılıştan 2 dakika sonra yeni bölüm |
@@ -199,7 +209,9 @@ Limit bekledikten sonra da yeni bölüm açılır, eski oturum sürdürülmez. B
 ### 6. Limitler
 
 - Okuma: yürütücü bölüm başlamadan ve bölüm sürerken `claude -p "/usage"` çalıştırır. Aralık 10 dakikadır. Yüzde 75'i geçince 2 dakikaya iner.
-- `/usage` metni okunamazsa yürütücü son `rate_limit_event` değerini kullanır ve bunu log'a yazar.
+- Yürütücü `rate_limit_event` değerlerini de kullanır. İki kaynaktan en yenisi geçerlidir.
+- `/usage` metni okunamazsa yürütücü yalnız `rate_limit_event` ile sürer ve bunu log'a yazar.
+- Ek kullanımı iki işaret gösterir: `isUsingOverage: true` veya `/usage` metninde "using your overages". İkincisi yalnız CLI dosyasında görüldü, canlı görülmedi.
 - 5 saatlik %95: durma isteği gönderilir. Limit açılınca yeni bölüm başlar.
 - Haftalık tavandan 5 puan önce (varsayılan %75): kapsamlı devir notu istenir. Bölüm notu yazar ve çalışmayı sürdürür.
 - Haftalık tavan (varsayılan %80): bölüm notları günceller ve durur. Limit açılınca görev kendisi başlamaz. Kullanıcı `surdur` der.
@@ -207,13 +219,16 @@ Limit bekledikten sonra da yeni bölüm açılır, eski oturum sürdürülmez. B
 - Limit, notlar yazılmadan dolarsa iş kaybolmaz. Liste, bulgular ve döküm disktedir.
 - Ücretli ek kullanım bölüm sürerken görülürse (`isUsingOverage`) yürütücü süreci hemen keser. Notların yazılmasını beklemez.
 
+Tahmini harcama: 300K'lık bir bölüm 5 saatlik limitin en çok %10-14'ü. Bu değer 80K'lık bölümlerden hesaplandı, 300K'da ölçülmedi. Gecenin hızını bağlam değil 5 saatlik limit belirler.
+
 Görev, server'daki CLI girişinin organizasyonundan harcar. Kullanıcı aynı organizasyonla Desktop'ta da çalışıyorsa limit ortaktır. Yürütücü her bölümden önce organizasyona bakar (`claude auth status`). Organizasyon onaylanandan farklıysa görev `durdu` olur.
 
 `usage` modunun dosyası kaynak olarak kullanılmaz. Mod `claude -p` oturumunda yazmıyor ve bir pencere içinde yüzdeyi hiç düşürmüyor. 2026-12-25'te uygulama haftalık %4 gösterirken bu dosyada %61 yazıyordu.
 
 ### 7. İzinler
 
-- Bölümler auto modda çalışır. Onay isteyecek çağrı otomatik reddedilir. `bypassPermissions` kullanılmaz.
+- Bölümler auto modda çalışır. Denemede ilk mesajda yazan onay geçerli oldu. Onay yazmayınca bölüm aynı işi `[?]` yaptı.
+- Onay isteyecek çağrı otomatik reddedilir. `bypassPermissions` kullanılmaz.
 - Kullanıcının `deny` kuralları ve `secret-guard` hook'u bölümlerde de geçerlidir.
 - Onay iki yolla verilir: `baslat` öncesi özet ve `cevap` komutu. Skill onayı yalnız kullanıcının sohbette yazdığı cümleden kaydeder.
 - Onay her bölümün ilk mesajında tam metniyle yazar. Gerekirse komut kalıbı `--allowedTools` ile verilir. Kullanıcı bu kalıbı onaydan önce görür.
@@ -256,7 +271,7 @@ Raporun sırası:
 
 Rapor kullanıcıya Desktop'ta gelir. Skill görevi başlatınca her sabah 08:30 TR için zamanlanmış bir Desktop görevi kurar. O oturum `uzun-gorev rapor` çıktısını gösterir ve açık kararları sorar. Mac kapalıysa oturum uygulamanın ilk açılışında gelir. Görev kapanınca ve rapor bir kez gösterilince zamanlanmış görev kaldırılır.
 
-Zamanlanmış görev yalnız Mac'teki Desktop oturumunda kurulabiliyorsa, server oturumundaki skill bunu söyler. Kullanıcı kurulumu Mac oturumunda bir kez onaylar. Hangi oturumda kurulabildiği denemede bakılacak.
+Zamanlanmış görev aracı server'daki Desktop oturumlarında da var, ama oradan görev kurmak denenmedi. Skill önce aracı dener. Araç hata verirse görev yine başlar. Skill bunu söyler ve kurulum için Mac oturumunda yazılacak cümleyi verir.
 
 ### 10. Runbook
 
@@ -282,13 +297,16 @@ mcp: hayir
 
 ### 11. Mevcut hook'larda değişiklik
 
-Yürütücü her bölüme `UZUN_GOREV=1` ortam değişkenini verir. Üç hook bu değişkeni görünce hiçbir şey yapmadan çıkar:
+Yürütücü her bölüme `UZUN_GOREV=1` ortam değişkenini verir. Dört hook bu değişkeni görünce hiçbir şey yapmadan çıkar:
 
 | Hook | Çıkmazsa ne olur |
 |---|---|
 | `context-pressure.sh` | Bölüm iki farklı kaynaktan talimat alır. 300K'da duran bölümü yeniden işe gönderebilir, notları `.claude/` altına ister |
 | `handoff-load.sh` | Bölüm, kullanıcının temizlediği oturumun notunu tüketebilir |
 | `session-end-mark.sh` | Kullanıcının aynı projede açtığı yeni oturum, bölümün notunu kendi notu sanabilir |
+| `rule-watch.py` | Bölümlerin yanıtları, kullanıcıya giden yanıtların biçim raporuna karışır |
+
+`term_profile.py` ilk satırı `[uzun-gorev bölüm` ile başlayan mesajı saymaz. Yoksa yürütücünün metni kullanıcının sözcükleri sayılır.
 
 `#durma` kuralı Desktop oturumlarında aynen kalır.
 
@@ -304,7 +322,7 @@ Güncelleme sırasında görev çalışıyorsa service bölüm bitene kadar yeni
 |---|---|
 | API veya ağ hatası | 1, 5 ve 15 dakika, sonra 30 dakikada bir yeniden dener. 6 saat aralıksız hatada `durdu` |
 | Server reboot olur veya yürütücü çöker | Service açılır, `durum.json` okunur, yeni bölüm başlar |
-| 45 dakika hiç olay gelmez | Süreç kesilir, hatalı bölüm sayılır. Arka plan bekleme tavanı 30 dakikadır |
+| 45 dakika boyunca `tool_progress` dışında olay gelmez | Süreç kesilir, hatalı bölüm sayılır. Arka plan bekleme tavanı 30 dakikadır |
 | CLI girişi geçersiz veya organizasyon farklı | `durdu`. Rapora ne yapılacağı yazılır |
 | `liste.md` içinde bir satır kaybolur | Bölüm başındaki kopyayla karşılaştırılır. Satırın aynısı yoksa açık olarak geri eklenir |
 | Devir notu yazılamaz | Sonraki bölüm liste, bulgular ve transcript dökümüyle sürer |
@@ -336,7 +354,7 @@ Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazıl�
 
 ### Deneme sonuçları (2026-12-25, 12:41-12:47 TR)
 
-Üç bölüm geçici bir system service içinde çalıştı. Bölüm 1 ve 3 durma isteğiyle, bölüm 2 SIGINT ile bitti. Tasarımın ana metni bu sonuçlarla henüz güncellenmedi.
+Üç bölüm geçici bir system service içinde çalıştı. Bölüm 1 ve 3 durma isteğiyle, bölüm 2 SIGINT ile bitti. Service ve deneme dosyaları silindi.
 
 1. **Hook'lar birlikte çalışıyor.** `--settings` ile verilen hook, kullanıcının hook'larının yanında çalıştı. Hiçbiri hata kodu dönmedi.
 2. **Durma isteğine bölüm uyuyor.** İki notu sekiz başlıkla tam yazdı. İstek, yürütücü yazdıktan sonraki ilk `PostToolBatch` olayında ulaşıyor. İlk bölüm ilk istekten sonra elindeki ikinci işi de sürdürdü ve ikinci istekle durdu: 80K'da istendi, 117K'da bitti.
@@ -348,14 +366,7 @@ Bir cevap tasarımı değiştirirse önce belge güncellenir, sonra plan yazıl�
 8. **Harcama.** Üç bölüm 2,77 dolar, onay denemeleri 1,07 dolar karşılığı. Bu sürede 5 saatlik limit %44'ten %51'e çıktı. Artışta başka oturumların payı da var. Hesap, ölçüm değil: 300K'lık bir bölüm 5-8 dolar, 5 saatlik limitin en çok %10-14'ü.
 9. **Zamanlanmış görev aracı server'daki Desktop oturumlarına veriliyor.** Oluşturma denenmedi.
 
-Tasarımı değiştirecek bulgular:
-
-- `rule-watch.py` bölümlerin yanıtlarını da biçim raporuna yazıyor. `UZUN_GOREV=1` görünce çıkan hook'lara eklenmeli.
-- `term_profile.py` kaynağa (`promptSource: sdk`) bakmıyor. Bölümün ilk mesajı kullanıcının mesajı sayılır.
-- Uzun süren bir komut 30 saniyede bir `tool_progress` olayı üretiyor. "45 dakika hiç olay gelmez" kuralı bu olayları saymamalı.
-- Paralel araç çağrılarıyla bağlam tek adımda 16K büyüyebiliyor.
-- SIGINT ile kesilen bölümden sonra ilk mesaj, not yazmış son bölümün notlarını da göstermeli.
-- Service'in PATH'ine `~/.local/bin` eklenmeli.
+Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PATH'i, ilk mesajın notları, durma isteğinin cümlesi, hata ayrımı, limit kaynakları, `rule-watch.py`, `term_profile.py` ve sessizlik kuralı.
 
 ## Test
 
