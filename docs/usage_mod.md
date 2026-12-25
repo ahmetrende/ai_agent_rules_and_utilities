@@ -129,7 +129,7 @@ Sorun: uzun araç döngüsündeki oturum eski değerini (ör. five_hour %90) yen
 
 Alanlar: `ts` yazma anı olarak kalır (heartbeat, `usage-limit.sh` tazelik için okur). Yeni `mts` değerlerin ölçüldüğü andır. Bu, modülün `changed` listesinde `rateLimits` olan son `session.measure` zamanıdır. Yalnız context veya cache değişince gelen `session.measure` yeni değer getirmez. Birleştirmede `mts = max(kendi mts, eski mts)`. Eski dosyada `mts` yoksa 0 sayılır.
 
-2026-12-25'e kadar aynı pencerede yüzde hiç düşmüyordu. O gün haftalık sayaç aynı `resetsAt` ile %61'den %4'e indi. Dosyada %61 kaldı ve `usage-limit.sh` bu değeri okudu. Kural bu yüzden değişti. Açık oturumlar eski modülü kullanmayı sürdürür. Eski modül eski yüzdeyi geri yazarsa yeni modülün ilk yeni okuması onu düzeltir.
+2026-12-25'e kadar aynı pencerede yüzde hiç düşmüyordu. O gün kullanıcı, Claude'un verdiği ücretsiz sıfırlama hakkıyla haftalık limiti sıfırladı. Sayaç aynı `resetsAt` ile %61'den %4'e indi. Dosyada %61 kaldı ve `usage-limit.sh` bu değeri okudu. Kural bu yüzden değişti. Açık oturumlar eski modülü kullanmayı sürdürür. Eski modül eski yüzdeyi geri yazarsa yeni modülün ilk yeni okuması onu düzeltir.
 
 Sınır: okuma ile yazma arasında atomiklik yoktur. İki oturum aynı anda yazarsa yarış kalır.
 
