@@ -2,6 +2,7 @@
 import json
 import multiprocessing
 import os
+import subprocess
 import unittest
 
 from uzun_gorev.task import Task, TaskError, all_tasks, find, next_queued, slug, submit
@@ -39,6 +40,8 @@ class SubmitTest(TaskCase):
                                          "izinler": []})
 
     def test_given_settings(self):
+        subprocess.run("git init -q && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m x",
+                       shell=True, check=True, cwd=self.project)
         task = submit(self.make_task(worktree="evet", mcp="Evet", model="opus", haftalik_tavan="90 # yüzde",
                                      izinler="Bash(git push origin a, b), Read"))
         self.assertEqual([task.settings[k] for k in ("worktree", "mcp", "model", "haftalik-tavan", "izinler")],

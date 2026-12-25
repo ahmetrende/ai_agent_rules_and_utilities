@@ -239,8 +239,6 @@ class _Watch:
             self.task.log("b%d %s" % (self.n, text))
         if self.stream.reading is not before:
             self.on_reading(self.stream.reading)
-        if self.stream.overage:
-            self._kill("ek-kullanim")
         self.check_context()
 
     def read_output(self) -> None:

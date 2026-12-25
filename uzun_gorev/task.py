@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import time
 import unicodedata
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -275,6 +276,14 @@ class Task:
 # ---------------------------------------------------------------- queue
 
 
+def _head_commit(folder: str) -> str:
+    done = subprocess.run(("git", "-C", folder, "rev-parse", "--verify", "HEAD"), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if done.returncode:
+        raise TaskError("worktree için çalışma klasörü bir git repo'su olmalı: %s" % folder)
+    return done.stdout.decode().strip()
+
+
 def submit(folder: str) -> Task:
     """Check a folder that the skill wrote and put it into the queue."""
     task = Task(folder)
@@ -287,6 +296,7 @@ def submit(folder: str) -> Task:
         raise TaskError("Çalışma klasörü bulunamadı: %s" % settings["klasor"])
     if not os.path.isfile(task.path("liste.md")):
         raise TaskError("Görev klasöründe liste.md yok: %s" % task.folder)
+    commit = _head_commit(settings["klasor"]) if settings["worktree"] else ""
     text = worklist.number_rows(task.list_text())
     if not worklist.counts(text)[worklist.OPEN]:
         raise TaskError("liste.md içinde açık iş yok. Satır biçimi: - [ ] 1. <iş> → bulgular/01-<ad>.md")
@@ -295,7 +305,7 @@ def submit(folder: str) -> Task:
     for name in ("bulgular", "notlar", "istekler"):
         os.makedirs(task.path(name), exist_ok=True)
     task.write_list(text)
-    task.update(durum="kuyrukta", queued_at=time.time(), bolum=0, bolumler=[])
+    task.update(durum="kuyrukta", queued_at=time.time(), bolum=0, bolumler=[], commit=commit)
     task.log("görev kuyruğa girdi")
     return task
 

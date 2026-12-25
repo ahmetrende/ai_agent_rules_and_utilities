@@ -127,7 +127,7 @@ class RunTest(SectionCase):
         self.assertEqual(self.kinds(), [])
 
     def test_a_jump_over_both_limits_gives_only_the_second_request(self):
-        self.run_steps(context(410000), {"wait": "dur-2"}, RESULT)
+        self.run_steps(context(410000), {"wait": "dur-2"}, context(350000), RESULT)
         self.assertEqual(self.kinds(), ["dur-2"])
 
     def test_kill_at_the_top(self):
@@ -178,6 +178,10 @@ class RunTest(SectionCase):
         end = self.run_steps(context(60000), {"batch": True}, {"sleep": 0.2}, RESULT)
         self.assertEqual((end.cause, end.is_error), ("kullanici", False))
         self.assertEqual(self.task.user_stop(), "duraklat")
+
+    def test_a_pause_after_the_last_event_counts(self):
+        end = self.run_steps(RESULT, {"sleep": 0.1}, {"write": [self.task.path("istekler", "1-duraklat.txt"), ""]})
+        self.assertEqual(end.cause, "kullanici")
 
     def test_cancel_and_pause_now_cut_the_section(self):
         for kind in ("iptal", "duraklat-hemen"):
