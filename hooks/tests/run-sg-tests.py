@@ -19,6 +19,10 @@ import tempfile
 
 PASS = 0
 FAIL = 0
+# The Python of macOS keeps its bytecode in ~/Library/Caches. Each test that starts a script gives it
+# a temporary HOME, and "nothing is written below HOME" must see only what the script itself writes.
+# Claude sessions set this variable, a terminal does not: the install stopped there on 2026-12-26.
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def report(ok, name, detail=""):
