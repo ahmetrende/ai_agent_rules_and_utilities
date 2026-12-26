@@ -144,7 +144,8 @@ def _denials(end: SectionEnd) -> List[Dict[str, str]]:
     for call in (end.result or {}).get("permission_denials") or []:
         inputs = call.get("tool_input") or {}
         what = next((str(inputs[field]) for field in WHAT_FIELDS if inputs.get(field)), "")
-        found.append({"arac": str(call.get("tool_name")), "ne": " ".join(what.split())[:200]})
+        row = {"arac": str(call.get("tool_name")), "ne": " ".join(what.split())[:200]}
+        found.append(dict(row, neden=call["reason"]) if call.get("reason") else row)
     return found
 
 

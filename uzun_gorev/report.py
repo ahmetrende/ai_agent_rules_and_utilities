@@ -58,6 +58,11 @@ def _bullet(row: worklist.Row, link: bool = False) -> str:
     return "- " + row.text
 
 
+def _denied(call: Dict[str, str]) -> str:
+    text = ": ".join(part for part in (call.get("arac"), call.get("ne")) if part)
+    return text + (". Neden: " + call["neden"] if call.get("neden") else "")
+
+
 def _duration(seconds: float) -> str:
     minutes = int(seconds) // 60
     hours, minutes = divmod(minutes, 60)
@@ -96,8 +101,7 @@ def short_report(task: Task, now: float) -> str:
     questions = [row for row in rows if row.mark == worklist.QUESTION]
     block("Kararını bekleyenler", [_bullet(row) for row in questions])
     block("Bulgular", [_bullet(row, link=True) for row in rows if row.mark == worklist.DONE])
-    denied = collections.Counter((": ".join(part for part in (call.get("arac"), call.get("ne")) if part))
-                                 for section in sections for call in section.get("retler") or [])
+    denied = collections.Counter(_denied(call) for section in sections for call in section.get("retler") or [])
     block("Yapılamayanlar", [_bullet(row, link=False) for row in rows if row.mark == worklist.FAILED]
           + ["- Reddedilen çağrı. %s (%d kez)" % item for item in denied.items()])
     block("Vazgeçilenler", [_bullet(row) for row in rows if row.mark == worklist.DROPPED])

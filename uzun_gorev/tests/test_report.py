@@ -38,6 +38,12 @@ class ShortReportTest(TaskCase):
         self.assertIn("2026-12-26 00:20 TR", text)
         self.assertNotIn("UTC", text)
 
+    def test_reason_of_a_denied_call(self):
+        denied = [{"arac": "Bash", "ne": "Sil", "neden": "deny kuralı"}, {"arac": "Bash", "ne": "Sil"}]
+        text = self.report(state={"bolumler": [{"no": 1, "tur": "is", "retler": denied + denied[:1]}]})
+        self.assertIn("- Reddedilen çağrı. Bash: Sil. Neden: deny kuralı (2 kez)\n", text)
+        self.assertIn("- Reddedilen çağrı. Bash: Sil (1 kez)\n", text)
+
     def test_a_rounding_difference_is_no_new_window(self):
         # /usage said 24 and the event 23 percent, seconds apart (2026-12-25).
         text = self.report(state={"bolumler": [{"no": 1, "tur": "is", "limit_once": [54, 24], "limit_sonra": [54, 23]},

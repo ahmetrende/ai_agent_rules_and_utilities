@@ -156,6 +156,12 @@ class RunTest(SectionCase):
         self.assertEqual((end.cause, end.reading.five_hour), ("limit-5", 95))
         self.assertEqual(self.kinds(), ["dur-limit"])
 
+    def test_a_full_context_after_the_limit_request_does_not_ask_to_finish_a_job(self):
+        # "dur" allows the first open job. On 2026-12-26 it reached a section that had to stop at the limit.
+        end = self.run_steps(context(290000), {"wait": "dur-limit"}, {"batch": True}, context(305000), {"sleep": 0.3},
+                             context(401000), {"wait": "dur-2"}, RESULT, poll_s=0.05, read_usage=readings((95, 10)))
+        self.assertEqual((end.cause, self.kinds()), ("limit-5", ["dur-limit", "dur-2"]))
+
     def test_limit_event_counts_without_a_usage_text(self):
         event = {"emit": {"type": "rate_limit_event", "rate_limit_info": {
             "isUsingOverage": False, "unifiedWindows": {"five_hour": {"utilization": 0.96, "resetsAt": 9e9}}}}}
@@ -217,6 +223,11 @@ class RunTest(SectionCase):
         end = self.run_steps(context(60000), {"batch": True}, {"sleep": 0.2}, RESULT)
         self.assertEqual((end.cause, end.is_error), ("kullanici", False))
         self.assertEqual(self.task.user_stop(), "duraklat")
+
+    def test_a_full_context_after_a_pause_does_not_ask_to_finish_a_job(self):
+        self.task.add_request("duraklat", "")
+        end = self.run_steps(context(60000), {"batch": True}, context(305000), {"sleep": 0.3}, RESULT)
+        self.assertEqual((end.cause, self.kinds()), ("kullanici", ["duraklat"]))
 
     def test_a_pause_after_the_last_event_counts(self):
         end = self.run_steps(RESULT, {"sleep": 0.1}, {"write": [self.task.path("istekler", "1-duraklat.txt"), ""]})

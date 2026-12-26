@@ -255,6 +255,13 @@ class RunTaskTest(RunnerCase):
         self.assertEqual(task.state()["bolumler"][0]["retler"], [{"arac": "Bash", "ne": "Sil"}])
         self.assertNotIn("SECRET", self.read(task.path("durum.json")))
 
+    def test_the_reason_of_a_denied_call_is_kept(self):
+        task = self.submit(rows="- [ ] 1. a\n")
+        denial = {"tool_name": "Bash", "tool_input": {"description": "Sil"}, "reason": "deny kuralı"}
+        self.script = [{"close": [1], "result": {"permission_denials": [denial]}}]
+        self.runner.run_task(task)
+        self.assertEqual(task.state()["bolumler"][0]["retler"], [{"arac": "Bash", "ne": "Sil", "neden": "deny kuralı"}])
+
     def test_unexpected_error_stops_only_this_task(self):
         task = self.submit()
 

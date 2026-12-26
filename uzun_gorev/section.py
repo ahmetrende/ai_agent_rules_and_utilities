@@ -198,7 +198,8 @@ class _Watch:
         elif self.stream.context >= second:
             self.asked.add("dur")  # the second request holds everything that the first one says
             self._ask("dur-2", "baglam")
-        elif self.stream.context >= first:
+        elif self.stream.context >= first and CAUSES.index(self.cause) <= CAUSES.index("baglam"):
+            # A limit or a pause already said "stop now". This request would allow one more job.
             self._ask("dur", "baglam")
 
     def check_limits(self) -> None:

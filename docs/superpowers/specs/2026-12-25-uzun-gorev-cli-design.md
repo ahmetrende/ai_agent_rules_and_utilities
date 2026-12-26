@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). İlk gerçek görev 2026-12-26'da çalıştı, ölçümleri "İlk gerçek görev" bölümündedir. Kalan: o bölümdeki iki açık sorun ve sabah raporunun Desktop'ta gelmesi.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). İlk gerçek görev 2026-12-26'da çalıştı, ölçümleri "İlk gerçek görev" bölümündedir. Kalan: o bölümdeki açık sorun ve sabah raporunun Desktop'ta gelmesi.
 
 ## Amaç
 
@@ -428,11 +428,11 @@ Görev, var olan bir web uygulamasına yeni bir modülün arka ucunu yazdı. Kul
 - 4. bölüm yaklaşık 18 puan harcadı. Bu bölümde üç Fable incelemesi çalıştı ve bölümün ağırlıklı token'larının üçte ikisi Fable'ındı. Fable incelemesi olan görev, 5 saatlik pencerenin başında başlatılmalı.
 - Rapor bulgu dosyalarına dayandı. Yüzeysel kalan işleri ve denenmemiş varsayımları ayrı bölümde yazdı. Kullanıcı derinliği henüz değerlendirmedi.
 
-Açık sorunlar:
+Bulunan sorunlar:
 
-1. **Limit isteğinden sonra bağlam isteği de gidiyor.** 4. bölüm "işi yarım bırak, notları yaz" isteğini aldı. Hemen ardından bağlam 300K'yı geçti ve "ilk açık işi bitir" isteği geldi. Bölüm ikinci isteğe uydu ve limit %96 iken 3 dakika daha çalıştı. Neden: `check_context`, `dur-limit` veya `duraklat` yazılmış mı diye bakmıyor.
-2. **Çalışan bölüme iletilen karar, yazılı bir sınırı kaldıramadı.** Kullanıcı, "Sınırlar" bölümünde yasak olan bir dosya için değişikliği onayladı. Karar 3. bölüme iletildi. Auto mode değişikliği yine reddetti, iş karar bekleyen duruma döndü. Nedeni doğrulanmadı. İki aday var: "Sınırlar" metni eski hâliyle kalıyor veya auto mode, hook ile iletilen onayı kullanıcı onayı saymıyor. Kabul denemesinde benzer bir karar, sonraki bölümün ilk mesajıyla gidince çalışmıştı.
-3. Rapor dört reddin üçünde nedeni yazamadı. Yürütücü `durum.json` içine yalnız aracı ve kısa açıklamayı kaydediyor.
+1. **Düzeltildi: limit isteğinden sonra bağlam isteği de gidiyordu.** 4. bölüm "işi yarım bırak, notları yaz" isteğini aldı. Hemen ardından bağlam 300K'yı geçti ve "ilk açık işi bitir" isteği geldi. Bölüm ikinci isteğe uydu ve limit %96 iken 3 dakika daha çalıştı. Artık limit veya duraklatma isteğinden sonra `dur` isteği yazılmaz. 400K'daki `dur-2` isteği yine yazılır, çünkü o da işi yarım bıraktırır.
+2. **Açık: çalışan bölüme iletilen karar onay sayılmıyor.** Kullanıcı bir dosya değişikliğini onayladı ve karar 3. bölüme hook ile iletildi. Auto mode değişikliği yine reddetti. Neden aynı gün geçici klasörlerde ölçüldü, her durum Sonnet ile üç kez denendi. Karar hook ile gelince değişiklik 3/3 reddedildi. "Sınırlar" bölümünde o dosya yokken de sonuç 3/3 ret oldu. Karar bölümün ilk mesajında olunca değişiklik 3/3 yapıldı, dosya "Sınırlar" bölümünde yasak olduğu hâlde. Bu ölçüme göre auto mode, hook ile gelen onayı kullanıcı onayı saymıyor. İzin istemeyen kararlar hook ile iletilince işliyor. Çözüm kullanıcıya sorulacak.
+3. **Düzeltildi: rapor dört reddin üçünde nedeni yazamıyordu.** Yürütücü artık her reddin nedenini `durum.json` ve rapora yazar. `deny` kuralının metni komutu içerdiği için yalnız "deny kuralı" yazılır. Nedeni bilinmeyen üç ret `secret-guard` hook'undan gelmişti (`set-dump` kuralı). İlgili işler yine de bitti.
 
 ## Yapana bırakılanlar
 

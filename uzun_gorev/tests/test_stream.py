@@ -58,6 +58,41 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(self.s.result["is_error"], False)
         self.assertEqual(self.s.denials, [denial])
 
+    def denied(self, answer, **block):
+        """The reason that the reader keeps for a denied call with this answer."""
+        block = dict({"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": answer}, **block)
+        lines = self.s.feed(json.dumps({"type": "user", "parent_tool_use_id": None,
+                                        "message": {"role": "user", "content": [block]}}), 1.0)
+        self.assertEqual(lines, [])
+        self.s.feed(json.dumps({"type": "result", "is_error": False, "permission_denials": [
+            {"tool_name": "Bash", "tool_use_id": "t", "tool_input": {"command": "rm x"}}]}), 1.0)
+        return self.s.denials[0].get("reason")
+
+    def test_reason_of_a_denied_call(self):
+        auto = "Permission for this action was denied by the Claude Code auto mode classifier. Reason: %s. If you have other"
+        guard = "PreToolUse:Bash hook error: secret-guard: blocked (set-dump). The output would put secret file contents"
+        for answer, want in (
+                (auto % "[Destructive or Unwanted Actions]", "auto mode: [Destructive or Unwanted Actions]"),
+                (guard, "hook: secret-guard: blocked (set-dump)"),
+                ([{"type": "text", "text": guard}], "hook: secret-guard: blocked (set-dump)"),
+                ("PreToolUse:Bash hook error: " + "x" * 500, "hook: " + "x" * 200),
+                # The text of a deny rule holds the command. The command never goes into a file.
+                ("Permission to use Bash with command rm SECRET. x has been denied.", "deny kuralı")):
+            with self.subTest(want):
+                self.setUp()
+                self.assertEqual(self.denied(answer), want)
+
+    def test_no_reason_from_another_text(self):
+        for answer, block in (("rm: SECRET: No such file", {}), (None, {}), ([{"type": "image"}], {}),
+                              ("PreToolUse:Bash hook error: x", {"is_error": False}),
+                              ("PreToolUse:Bash hook error: x", {"tool_use_id": "other"})):
+            with self.subTest(answer=answer, **block):
+                self.setUp()
+                self.assertIsNone(self.denied(answer, **block))
+
+    def test_a_user_message_is_no_bad_line(self):
+        self.assertEqual(self.s.feed('{"type":"user","message":{"role":"user","content":"metin"}}', 1.0), [])
+
     def test_bad_lines_give_one_log_line(self):
         for line in ("{", "metin", "[1]", "null", '{"type":"assistant","message":7}'):
             with self.subTest(line):
