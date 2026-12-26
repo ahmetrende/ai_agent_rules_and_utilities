@@ -3,8 +3,8 @@
 
 Blocks Bash commands that name a secret path (unless the verb only touches metadata or uses the
 file without printing it) or that dump an environment. Blocks Read/Grep/Glob on secret paths as a
-second layer behind permissions.deny. Pattern list only: a script that opens a secret path itself
-is not caught.
+second layer behind permissions.deny. Pattern list only: a script that opens a secret path, or
+prints the environment, itself is not caught.
 
 A block gives Claude one command for the user. The user runs it in a terminal outside Claude and
 sees the secret there. The secret never reaches the transcript.
@@ -46,13 +46,18 @@ def log(tool, rule):
         pass
 
 
+# The end of a path. A "*", "{", "/" or a further suffix after a public name is not an end, so
+# "config*", "config/../id_rsa" and "config.bak" stay secret.
+PATH_END = r"(?=$|[\s'\"`;|&)<>])"
 # Common secret paths. Machine-specific paths go in the local file (see load_local_paths).
+# The files that hold no key are not secret: the ssh config, known_hosts, authorized_keys, public
+# keys and the AWS config. Their folders are.
 SECRET_PATHS = [
     ("pgpass", r"\.pgpass"),
     ("hcloud", r"/\.hcloud(/|\b)"),
     ("gh-config", r"/\.config/gh(/|\b)"),
-    ("ssh", r"/\.ssh(/|\b)"),
-    ("aws", r"/\.aws(/|\b)"),
+    ("ssh", r"/\.ssh(?!/(?:config|known_hosts(?:\.old)?|authorized_keys2?|[\w.*-]+\.pub)" + PATH_END + r")(/|\b)"),
+    ("aws", r"/\.aws(?!/config" + PATH_END + r")(/|\b)"),
     ("claude-json", r"/\.claude\.json\b"),
     ("agent-credentials", r"/\.claude/\.credentials\.json\b"),
     ("codex-auth", r"/\.codex/auth\.json\b"),
@@ -415,6 +420,400 @@ def find_action_ahead(segs, delims, k):
     return False
 
 
+# Programs that read code or text of their own and never run their arguments or input as shell
+# commands. With FILE_READERS they are the only commands whose quoted text counts as data. Any
+# other command (ssh, bash, eval, find -exec, an unknown tool) can give the text to a shell.
+CODE_VERB_RX = re.compile(r"^(python[\d.]*|node|psql|gh|curl|egrep|fgrep|gawk)$")
+# FILE_READERS that are not data readers here: ssh options run commands, and jq has an "env" filter.
+NOT_DATA_VERBS = {"scp", "sftp", "jq", "="}
+GIT_DATA = {"commit", "log", "grep", "show", "diff", "tag", "notes", "merge", "stash", "status", "blame", "add"}
+GH_DATA = {"pr", "issue", "release", "api", "repo", "run", "search", "workflow", "gist", "label"}
+SHELLS = (NAME_READERS - {"while"}) | {"$SHELL", "${SHELL}", "$BASH", "${BASH}"}
+CODE_FILE_RX = re.compile(r"\.(py|js|mjs|cjs|jsx|ts|tsx|sql|md|json|html|css)$")
+# The strings that program code gives to a shell: system("..."), run(["sh", "-c", "..."]),
+# "..." | getline and print | "..." in awk, and "\\! ..." or "\\o |..." in psql.
+# The lengths are limited so that a long text cannot make the search slow.
+CODE_CALL_RX = re.compile(
+    r"\b\w{0,30}(?:system|popen|run|call|output|exec|spawn|shell|bash|ssh|cmd|remote)\w{0,30}\(\s*(?:\w{1,30}=)?"
+    r"(?:(\[[^\]]{0,2000}\])|[rbfu]{0,2}(\"\"\"|'''|\"|'|`)(.{0,4000}?)\2)", re.S | re.I)
+CODE_STRING_RX = re.compile(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'", re.S)
+CODE_PIPE_RX = re.compile(
+    r"\"([^\"\n]*)\"\s*\|\s*getline|\bprint\b[^|\n}]*\|\s*\"([^\"\n]*)\""
+    r"|\\(?:!|(?:o|g|gx|w)[ \t]*\|)[ \t]*([^\n]*)")
+# The characters without a meaning for the shell, outside and inside a double quote.
+PLAIN_RX = re.compile(r"[^\\'\"`$#(){}\n;&|<>]+")
+QUOTED_PLAIN_RX = re.compile(r"[^\\\"`$]+")
+
+
+class Command:
+    """One simple command, or a group, of a shell text.
+
+    parent is the command around it, via the opener that starts it ("$(", "<(", ">(" or "("), and
+    pipe the list of the commands in its pipeline. raw holds its text without here-documents and
+    comments; "X" stands for a substitution. quotes holds (start, end, whole) of each quoted
+    string, docs (start, end, expands) of each here-document body.
+    """
+
+    def __init__(self, parent=None, via="", pipe=None):
+        self.parent, self.via = parent, via
+        self.pipe = pipe if pipe is not None else []
+        self.pipe.append(self)
+        self.raw, self.quotes, self.docs, self.feeds, self.prefix = [], [], [], False, []
+        self._ws = None
+        self.known = {}  # the answers of args_are_data, input_is_data and written_files
+
+    def text(self):
+        if len(self.raw) > 1:
+            self.raw = ["".join(self.raw)]
+        return self.raw[0] if self.raw else ""
+
+    def words(self):
+        """The words from the verb on, without keywords, wrappers, xargs and assignments.
+
+        prefix gets the words before the verb. A wrapper without a command stays: "sudo -i" is a shell.
+        """
+        if self._ws is None:
+            ws, before = words(self.text()), None
+            full = ws
+            while ws and ws != before:
+                before = ws
+                while ws and ws[0] in SHELL_KEYWORDS:
+                    ws = ws[1:]
+                ws = ws[strip_prefix(ws, strip_env=True)[0]:]
+                if ws and ws[0] == "xargs":
+                    j = 1
+                    while j < len(ws) and ws[j].startswith("-"):
+                        j += 2 if ws[j] in XARGS_VALUE_FLAGS else 1
+                    ws = ws[j:] or ["echo"]
+            self.prefix = full[:len(full) - len(ws)]
+            self._ws = ws or [w for w in full if not ASSIGN_RX.match(w)][:1]
+        return self._ws
+
+    def verb(self):
+        """The base name of the verb. "" when the command only assigns, or is empty."""
+        ws = self.words()
+        return os.path.basename(ws[0]) if ws else ""
+
+
+def parse_commands(text):
+    """Return the Command list of a shell text, or None when the text cannot be parsed for sure.
+
+    None covers an open quote or group, a here-document without an end, "case" patterns, and a
+    substitution inside "${...}".
+    """
+    commands, pending, stack, i = [], [], [], 0
+
+    def start(parent, via, pipe=None):
+        commands.append(Command(parent, via, pipe))
+        return commands[-1]
+
+    cur = start(None, "")
+    while i < len(text):
+        c, two = text[i], text[i:i + 2]
+        closer = stack[-1][0] if stack else ""
+        if closer == '"':
+            chunk = stack[-1][2]
+            m = QUOTED_PLAIN_RX.match(text, i)
+            if m:
+                i = m.end()
+            elif c == "\\":
+                i += 2
+            elif c == '"':
+                cur.quotes.append((chunk, i, not stack[-1][3]))
+                cur.raw.append(text[chunk:i] + '"')
+                stack.pop()
+                i += 1
+            elif c == "`" or two == "$(":
+                cur.quotes.append((chunk, i, False))
+                cur.raw.append(text[chunk:i] + "X")
+                stack[-1][3] = True
+                stack.append(["`" if c == "`" else ")", cur, 0, False])
+                cur = start(cur, "$(")
+                i += 1 if c == "`" else 2
+            else:
+                i += 1
+            continue
+        m = PLAIN_RX.match(text, i)
+        if m:
+            cur.raw.append(m.group(0))
+            i = m.end()
+        elif c == "\\":
+            cur.raw.append(" " if two == "\\\n" else two)
+            i += 2
+        elif c == "'" or two == "$'":
+            begin = i + (1 if c == "'" else 2)
+            m = re.compile(r"[^']*'" if c == "'" else r"(?:[^'\\]|\\.)*'", re.S).match(text, begin)
+            if not m:
+                return None
+            cur.quotes.append((begin, m.end() - 1, True))
+            cur.raw.append("'" + m.group(0))
+            i = m.end()
+        elif c == '"':
+            stack.append(['"', cur, i + 1, False])
+            cur.raw.append('"')
+            i += 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;|&("):
+            end = text.find("\n", i)
+            i = end if end >= 0 else len(text)
+        elif two == "${":
+            end = text.find("}", i)
+            if end < 0 or "$(" in text[i:end] or "`" in text[i:end]:
+                return None
+            cur.raw.append(text[i:end + 1])
+            i = end + 1
+        elif c == "`" and closer == "`":
+            cur = stack.pop()[1]
+            # The rest of a double quote continues after the substitution.
+            if stack and stack[-1][0] == '"':
+                stack[-1][2] = i + 1
+            i += 1
+        elif c in "(`" or two in ("$(", "<(", ">("):
+            cur.feeds = cur.feeds or two == ">("
+            cur.raw.append("X")
+            stack.append(["`" if c == "`" else ")", cur, 0, False])
+            cur = start(cur, "$(" if c == "`" else "(" if c == "(" else two)
+            i += 1 if c in "(`" else 2
+        elif c == ")":
+            if closer != ")":
+                return None
+            cur = stack.pop()[1]
+            if stack and stack[-1][0] == '"':
+                stack[-1][2] = i + 1
+            i += 1
+        elif c == "{" and not cur.text().strip() and text[i + 1:i + 2].isspace():
+            stack.append(["}", cur, 0, False])
+            cur = start(cur, "(")
+            i += 1
+        elif c == "}" and closer == "}" and not cur.text().strip():
+            cur = stack.pop()[1]
+            i += 1
+        elif c == "\n":
+            i += 1
+            for owner, m in pending:
+                dash, slash, quote, word = m.groups()
+                end = re.compile(r"^{}{}[ \t]*$".format(r"\t*" if dash else "", re.escape(word)), re.M).search(text, i)
+                if not end:
+                    return None
+                body = text[i:end.start()]
+                owner.docs.append((i, end.start(), not (slash or quote) and ("$(" in body or "`" in body)))
+                i = end.end()
+            if not pending:
+                cur = start(cur.parent, cur.via)
+            pending = []
+        elif two == "<<" and text[i:i + 3] != "<<<":
+            m = DOC_OPEN_RX.match(text, i)
+            if not m:
+                return None
+            pending.append((cur, m))
+            cur.raw.append(" ")
+            i = m.end()
+        elif two == "<<":
+            cur.raw.append(" ")
+            i += 3
+        elif c in ";&|" and not (c in "&|" and text[i - 1:i] in ("<", ">")) and two != "&>":
+            cur = start(cur.parent, cur.via, cur.pipe if c == "|" and two != "||" else None)
+            i += 2 if two in ("&&", "||", ";;", "|&") else 1
+        else:
+            cur.raw.append(c)
+            i += 1
+    return None if stack or pending else commands
+
+
+def once(func):
+    """Keep the answer of a function in its Command. Call it only after the text is parsed."""
+    def answer(command):
+        if func.__name__ not in command.known:
+            command.known[func.__name__] = func(command)
+        return command.known[func.__name__]
+    return answer
+
+
+@once
+def args_are_data(command):
+    """True when the command never runs the text of its arguments as shell commands."""
+    ws, verb = command.words(), command.verb()
+    if any(ASSIGN_RX.match(w) and SPLIT_RX.search(w) for w in command.prefix):
+        return False  # PAGER="..." git log
+    if verb == "git":
+        rest = ws[1:]
+        while rest and rest[0].startswith("-") and rest[0] != "-c":
+            rest = rest[2 if rest[0] == "-C" else 1:]
+        return bool(rest) and rest[0] in GIT_DATA and not any(w.startswith(("-O", "--open")) for w in rest)
+    if verb == "gh":
+        return len(ws) > 1 and ws[1] in GH_DATA
+    if verb == "find":
+        after = [os.path.basename(b) for a, b in zip(ws, ws[1:]) if a in FIND_ACTIONS]
+        return all(v in FILE_READERS - NOT_DATA_VERBS - {"git"} or v in ("egrep", "fgrep") for v in after)
+    return verb in FILE_READERS - NOT_DATA_VERBS or bool(CODE_VERB_RX.match(verb))
+
+
+@once
+def names_shell(command):
+    """True when a word of the command, or a word inside a quoted word, is a shell."""
+    return any(os.path.basename(t) in SHELLS for w in command.words() for t in words(w))
+
+
+@once
+def input_is_data(command):
+    """True when the command never runs its input as shell commands."""
+    ws, verb = command.words(), command.verb()
+    if verb == "ssh":
+        j = 1
+        while j < len(ws) and ws[j].startswith("-"):
+            j += 2 if len(ws[j]) == 2 and ws[j][1] in "BbcDEeFIiJLlmOoPpQRSWw" else 1
+        remote = parse_commands(" ".join(ws[j + 1:]))
+        # Without a remote command the login shell reads the input.
+        return bool(ws[j + 1:]) and remote is not None and all(not r.verb() or input_is_data(r) for r in remote)
+    if verb in ("docker", "podman", "kubectl", "su"):
+        return not names_shell(command) and any(CODE_VERB_RX.match(os.path.basename(t)) for w in ws for t in words(w))
+    return args_are_data(command)
+
+
+@once
+def written_files(command):
+    """The base names of the files that the command, or its remote command, writes."""
+    flat = [t for w in command.words() for t in words(w)]
+    paths = REDIRECT_RX.findall(command.text())
+    if "tee" in flat:
+        paths += [w for w in flat[flat.index("tee") + 1:] if not w.startswith("-")]
+    return {os.path.basename(p.strip("\"'")) for p in paths} - {"", "null"}
+
+
+def pipe_is_data(command):
+    """True when no later command of the pipeline runs its input as shell commands."""
+    return all(input_is_data(c) for c in command.pipe[command.pipe.index(command) + 1:])
+
+
+def output_is_data(command, commands, content):
+    """True when no shell gets the output of the command through a pipe or a file.
+
+    A file can be run by a name that the text does not show (make, a copy, a login shell). So a
+    written file is data only when each other command is a known data reader. A file with the name
+    of program code is a command only when a shell runs it, or when it is started directly without
+    a "#!" line of its program. content is the text that the file can hold.
+    """
+    if not pipe_is_data(command):
+        return False
+    top = content.lstrip().split("\n", 1)[0]
+    program_top = top.startswith("#!") and not any(os.path.basename(t) in SHELLS for t in top[2:].split())
+    for writer in command.pipe[command.pipe.index(command):]:
+        for name in written_files(writer):
+            code = bool(CODE_FILE_RX.search(name)) and (program_top or not top.startswith("#!"))
+            for other in commands:
+                if other is writer:
+                    continue
+                if not code:
+                    if other.verb() not in ASSIGNERS and not args_are_data(other):
+                        return False
+                elif name in other.text() and (names_shell(other) or other.verb() in ("eval", "source", ".")
+                                               or not pipe_is_data(other) or (other.verb() == name and not program_top)):
+                    return False
+    return True
+
+
+def stays_data(command, commands, content):
+    """True when no shell gets the text that the command prints, at any level around it."""
+    while True:
+        if not output_is_data(command, commands, content):
+            return False
+        parent, via = command.parent, command.via
+        if parent is None:
+            return True
+        if via == "$(" and parent.verb() in ASSIGNERS:
+            if any_runner(commands):
+                return False
+        elif (via == "$(" and not args_are_data(parent)) or (via == "<(" and not input_is_data(parent)):
+            return False
+        command = parent
+
+
+# Commands that only keep text in a variable. A later command can run it.
+ASSIGNERS = {"", "for", "export", "local", "declare", "readonly"}
+
+
+def any_runner(commands):
+    """True when a command of the text can run what a variable or a function gives it."""
+    return any(c.verb() not in ASSIGNERS and not args_are_data(c) for c in commands)
+
+
+def code_commands(code):
+    """The strings that program code gives to a shell, one on each line."""
+    found = []
+    for m in CODE_CALL_RX.finditer(code):
+        if m.group(1):
+            parts = ["".join(p) for p in CODE_STRING_RX.findall(m.group(1))]
+            found += [p for p in parts if re.search(r"\s", p)]
+        else:
+            found.append(m.group(3))
+    found += ["".join(m) for m in CODE_PIPE_RX.findall(code)]
+    return "".join("\n" + f for f in found)
+
+
+def drop_code_text(text, depth=0):
+    """Return text without the parts that no shell reads. Only the environment rules use the result.
+
+    "set" and "env" are common words in program code, in search patterns and in commit messages.
+    Read as commands they caused about half of the blocks in the 30 days before 2026-12-26. Two
+    kinds of text go: a here-document body and a quoted string, each one only when the command
+    that gets it is a known data reader (args_are_data, input_is_data) and no shell gets its
+    output (stays_data). In a string that a shell does run, the same is done one level down.
+    The strings that program code gives to a shell stay, as lines at the end.
+    When the text cannot be parsed it comes back as it is, so the rules read all of it.
+    """
+    commands = parse_commands(text) if depth < 4 else None
+    if commands is None:
+        return text
+    runners = any_runner(commands)
+    if any(c.feeds for c in commands) or (runners and re.search(r"\(\)\s*\{|\b(?:function|coproc)\s", text)):
+        return text  # ">(...)", a function or a coprocess can give the text to a shell
+    for c in commands:
+        # The output of a loop or an "if" leaves at its last word.
+        if c.verb() in ("done", "fi", "esac") and not output_is_data(c, commands, ""):
+            return text
+    edits, extra = [], ""
+    for c in commands:
+        for begin, end, expands in c.docs:
+            body = text[begin:end]
+            if not expands and input_is_data(c) and stays_data(c, commands, body):
+                edits.append((begin, end, ""))
+                names = written_files(c) if c.verb() in DOC_WRITERS else ()
+                if c.verb() not in DOC_WRITERS or any(n in o.text() for n in names for o in commands if o is not c):
+                    extra += code_commands(body)  # a program can run it: a note cannot
+        for begin, end, whole in c.quotes:
+            body = text[begin:end]
+            if not SPLIT_RX.search(re.sub(r"\$\{[^}]*\}", "", body)):
+                continue  # it cannot look like a command of its own
+            assigns = c.verb() in ASSIGNERS and not runners
+            if (assigns or args_are_data(c)) and stays_data(c, commands, body):
+                edits.append((begin, end, "Q"))
+                extra += code_commands(body)
+            elif whole and c.verb() not in ASSIGNERS and stays_data(c, commands, body):
+                inner = re.sub(r"\\([\"\\$`])", r"\1", body) if text[begin - 1] == '"' else body
+                shorter = drop_code_text(inner, depth + 1)
+                if shorter != inner:
+                    edits.append((begin, end, shorter))
+    out, pos = [], 0
+    for begin, end, new in sorted(edits):
+        out += [text[pos:begin], new]
+        pos = end
+    return "".join(out) + text[pos:] + extra
+
+
+def env_hit(cmd):
+    """Return (rule, words, verb index) of the first command that dumps an environment, or None."""
+    try:
+        text = drop_code_text(cmd)
+    except Exception:
+        text = cmd  # the parser must never open the guard
+    for seg in split_segments(drop_document_data(text))[0]:
+        ws = words(seg)
+        i = strip_prefix(ws, strip_env=False)[0]
+        rule = env_dump(ws, i)
+        if rule:
+            return rule, ws, i
+    return None
+
+
 def bash_hit(cmd, cwd=None):
     """Return (rule, kept words, verb index, cwd, all words) of the first blocked segment, or None.
 
@@ -427,11 +826,17 @@ def bash_hit(cmd, cwd=None):
     (a safe verb, or find without an action) is blocked when another command reads the names it
     prints: $(...) or backticks inside a command that is not quiet, or a pipe into xargs, a shell
     or a while loop.
+
+    The environment rules read only the text that a shell reads (see drop_code_text). The path
+    rules read all text except the here-documents that are only stored.
     """
     text = drop_document_data(normalize(cmd))
     if "/proc/" in text and "environ" in text:
         return "proc-environ", [], 0, cwd, []
     cwd = cwd or None
+    hit = env_hit(normalize(cmd))
+    if hit:
+        return hit[0], hit[1], hit[2], cwd, hit[1]
     subshell = "(" in text or "`" in text
     segs, delims = split_segments(text)
     # Backticks are text, not a substitution, after a here-document operator (Markdown in a note),
@@ -448,10 +853,6 @@ def bash_hit(cmd, cwd=None):
             listing = None
         if seg.strip():
             ws = words(seg)
-            i0 = strip_prefix(ws, strip_env=False)[0]
-            hit = env_dump(ws, i0)
-            if hit:
-                return hit, ws, i0, cwd, ws
             i, safe_assign = strip_prefix(ws, strip_env=True)
             verb = os.path.basename(ws[i]) if i < len(ws) else ""
             kept = [w for w in ws if w not in safe_assign]

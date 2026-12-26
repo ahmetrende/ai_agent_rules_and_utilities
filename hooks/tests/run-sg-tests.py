@@ -160,7 +160,7 @@ def run_all(guard, codex, hooks, home):
     bash_deny = [
         ("cat ~/.aws/credentials", "aws", "cat -- ~/.aws/credentials"),
         ("cat $HOME/.ssh/id_rsa", "ssh", "cat -- ~/.ssh/id_rsa"),
-        ("cat ${HOME}/.ssh/config", "ssh", "cat -- ~/.ssh/config"),
+        ("cat ${HOME}/.ssh/id_ed25519", "ssh", "cat -- ~/.ssh/id_ed25519"),
         ("less /home/u/.pgpass", "pgpass", "cat -- /home/u/.pgpass"),
         ("printenv", "printenv", "printenv"),
         ("printenv AWS_SECRET_ACCESS_KEY", "printenv", "printenv AWS_SECRET_ACCESS_KEY"),
@@ -218,11 +218,11 @@ def run_all(guard, codex, hooks, home):
         ("cat ~/.codex/auth.json", "codex-auth", "cat -- ~/.codex/auth.json"),
         ("grep token ~/.config/gh/hosts.yml", "gh-config", "cat -- ~/.config/gh/hosts.yml"),
         ("find ~/.ssh -type f -exec cat {} \\;", "ssh", "ls -la -- ~/.ssh"),
-        ("echo start && cat ~/.aws/config", "aws", "cat -- ~/.aws/config"),
+        ("echo start && cat ~/.aws/credentials", "aws", "cat -- ~/.aws/credentials"),
         ("echo $(cat ~/.ssh/id_rsa)", "ssh", "cat -- ~/.ssh/id_rsa"),
         ("timeout 5 cat ~/.aws/credentials", "aws", "cat -- ~/.aws/credentials"),
         ("FOO=1 cat .env", "dotenv", "cat -- /p/.env"),
-        ("PGPASSFILE=~/.pgpass cat ~/.aws/config", "aws", "cat -- ~/.aws/config"),
+        ("PGPASSFILE=~/.pgpass cat ~/.aws/credentials", "aws", "cat -- ~/.aws/credentials"),
         ("nohup cat ~/.myapp.env", "app-env", "cat -- ~/.myapp.env"),
         ("head -n 3 ~/.myapp_test.env", "app-test-env", "cat -- ~/.myapp_test.env"),
         ("cat ~/.myapp-test.secret", "app-secret", "cat -- ~/.myapp-test.secret"),
@@ -240,7 +240,7 @@ def run_all(guard, codex, hooks, home):
         ("cat ~/.ssh/a'b", "ssh", None),
         # Punctuation after a path in prose or a list is not part of the path.
         ("echo ~/.ssh, ~/.aws", "ssh", "cat -- ~/.ssh"),
-        ("echo see ~/.ssh/config.", "ssh", "cat -- ~/.ssh/config"),
+        ("echo see ~/.ssh/id_rsa.", "ssh", "cat -- ~/.ssh/id_rsa"),
         ("cat ~/.aws/credentials:", "aws", "cat -- ~/.aws/credentials"),
         ("ssh db1 cat /etc/myapp/config.yaml,", "etc-app-secrets", "ssh db1 cat -- /etc/myapp/config.yaml"),
         ("cat ~/.ssh/..", "ssh", "cat -- ~/.ssh/.."),
@@ -282,8 +282,8 @@ def run_all(guard, codex, hooks, home):
         check(guard, h, "Bash", {"command": cmd}, None)
 
     # Read, NotebookRead, Grep and Glob.
-    ssh_config = os.path.join(h, ".ssh", "config")
-    check(guard, h, "Read", {"file_path": ssh_config}, "ssh", want_cmd="cat -- ~/.ssh/config")
+    ssh_key = os.path.join(h, ".ssh", "id_rsa")
+    check(guard, h, "Read", {"file_path": ssh_key}, "ssh", want_cmd="cat -- ~/.ssh/id_rsa")
     check(guard, h, "Read", {"file_path": ".env"}, "dotenv", want_cmd="cat -- /p/.env")
     check(guard, h, "Read", {"file_path": ".env"}, "dotenv", want_cmd="", cwd="", name="Read relative, no cwd")
     check(guard, h, "Grep", {"pattern": "x", "glob": ".env"}, "dotenv",
@@ -298,7 +298,7 @@ def run_all(guard, codex, hooks, home):
     # Indirect reads: a relative path, a read after cd, and a secret listing that another command reads.
     indirect_deny = [
         ("cat .claude.json", h, "claude-json", "cat -- ~/.claude.json"),
-        ("cat ./.ssh/config", h, "ssh", "cat -- ~/.ssh/config"),
+        ("cat ./.ssh/id_rsa", h, "ssh", "cat -- ~/.ssh/id_rsa"),
         ("cat --number .aws/credentials", h, "aws", "cat -- ~/.aws/credentials"),
         ("cd ~/.claude && cat .credentials.json", "/p", "agent-credentials", "cat -- ~/.claude/.credentials.json"),
         ("cd ~ && cat .aws/credentials", "/p", "aws", "cat -- ~/.aws/credentials"),
@@ -404,8 +404,137 @@ def run_all(guard, codex, hooks, home):
     ]
     for cmd, rule in doc_deny:
         check(guard, h, "Bash", {"command": cmd}, rule, name="document deny: " + cmd)
+
+    # Text that no shell reads is not a command: program code, a commit message, a search pattern.
+    dump = "cd /p; env | sort"
+    code_allow = [
+        "python3 - <<'PY'\nprint(len(set(a)))\nPY",
+        "python3 <<EOF\nprint(len(set(a)))\nEOF",
+        "cat > /p/a.py <<'PY'\nprint(len(set(a)))\nPY\npython3 /p/a.py",
+        "cat > /p/a.py <<'PY'\n#!/usr/bin/env python3\nprint(len(set(a)))\nPY\nchmod +x /p/a.py && /p/a.py",
+        "cat > /p/a.mjs <<'JS'\nx.map((set) => set)\nJS\nnode /p/a.mjs",
+        "cat > /p/a.py <<'PY'\nprint(len(set(a)))\nPY\nssh host python3 - < /p/a.py",
+        "python3 -c 'print(len(set(a)))'",
+        "python3 -c \"print(len(set(a)))\" | head -3",
+        "node -e 'x.map((set) => set)'",
+        "sudo -u postgres psql -d x <<'SQL'\nbegin;\nset\n  local x = 1;\nSQL",
+        "psql -c 'select 1; set'",
+        "grep -E 'a|env|b' notes.txt",
+        "grep -rnE \"(set|env)\" docs | head -5",
+        "if ! grep -qE 'a|env|b' notes.txt; then echo no; fi",
+        "n=$(grep -cE 'a|env|b' notes.txt)",
+        "echo 'run (env) first; set | sort'",
+        "echo \"$(date) (env) done\"",
+        "echo 'a; env | b' | tee /p/x.log | wc -l",
+        "echo 'a; env | b' > /p/x.log; cat /p/x.log",
+        "git commit -q -m 'guard: read (env) and; set | too'",
+        "git commit -m \"$(cat <<'EOF'\nguard: read\nset\n(env) too\nEOF\n)\"",
+        "git -C /p commit -F - <<'EOF'\nguard: read\nset\nEOF",
+        "gh pr create --title x --body \"$(cat <<'EOF'\nset\nEOF\n)\"",
+        # The same text one level down: a remote or nested shell gets a command that only holds data.
+        "ssh host python3 - <<'PY'\nprint(len(set(a)))\nPY",
+        "ssh -p 2222 host 'cd /p && sudo python3 -' <<'PY'\nprint(len(set(a)))\nPY",
+        "ssh host \"sudo -u postgres psql -d x\" <<'SQL'\nset\n  local x = 1;\nSQL",
+        "docker exec -i web python3 - <<'PY'\nprint(len(set(a)))\nPY",
+        "ssh host \"grep -E 'a|env|b' /p/x.log | head\"",
+        "bash -c 'grep -E \"a|env|b\" /p/x.log'",
+        # A stored note can describe a program that runs a command.
+        "cat > /p/note.md <<'EOF'\nUse os.system(\"env\") or \\! env.\nEOF",
+        # An apostrophe in a comment does not open a quote.
+        "# don't stop\ngrep -E 'a|env|b' notes.txt",
+        "cat f 2>&1 | grep -E 'a|env|b'",
+    ]
+    for cmd in code_allow:
+        check(guard, h, "Bash", {"command": cmd}, None, name="code allow: " + cmd)
+    code_deny = [
+        # A command next to the data is still a command.
+        ("grep -E 'a|b' notes.txt; env", "bare-env"), ("git commit -m 'x (y)' && printenv", "printenv"),
+        ("python3 - <<'PY'\nprint(len(set(a)))\nPY\nenv", "bare-env"),
+        ("echo \"$(" + dump + ")\"", "bare-env"), ("echo \"`" + dump + "`\"", "bare-env"),
+        ("git commit -m \"$(" + dump + ")\"", "bare-env"),
+        # Text that a shell gets as an argument.
+        ("bash -c '" + dump + "'", "bare-env"), ("sudo sh -c \"" + dump + "\"", "bare-env"),
+        ("ssh host '" + dump + "'", "bare-env"), ("eval \"" + dump + "\"", "bare-env"),
+        ("docker exec web sh -c '" + dump + "'", "bare-env"), ("su - u -c '" + dump + "'", "bare-env"),
+        ("find . -exec sh -c '" + dump + "' \\;", "bare-env"), ("ls | xargs sh -c '" + dump + "'", "bare-env"),
+        ("ssh host \"bash -c '" + dump + "'\"", "bare-env"),
+        ("C='" + dump + "'; eval \"$C\"", "bare-env"), ("trap '" + dump + "' EXIT", "bare-env"),
+        ("git -c alias.x='!" + dump + "' x", "bare-env"), ("gh alias set x '!" + dump + "'", "bare-env"),
+        ("git rebase --exec '" + dump + "' main", "bare-env"),
+        # Text that a shell gets through a pipe, a file or a here-string.
+        ("echo '" + dump + "' | bash", "bare-env"), ("printf '" + dump + "' | tee /p/x | ssh host sh", "bare-env"),
+        ("{ echo '" + dump + "'; } | bash", "bare-env"), ("(echo '" + dump + "') | sh", "bare-env"),
+        ("for i in 1; do echo '" + dump + "'; done | bash", "bare-env"),
+        ("echo '" + dump + "' | while read l; do eval \"$l\"; done", "bare-env"),
+        ("bash <<< '" + dump + "'", "bare-env"), ("bash <(echo '" + dump + "')", "bare-env"),
+        ("echo '" + dump + "' > >(bash)", "bare-env"),
+        ("echo '" + dump + "' > /p/a.sh; bash /p/a.sh", "bare-env"),
+        ("echo '" + dump + "' > /p/a.sh && chmod +x /p/a.sh && /p/a.sh", "bare-env"),
+        ("ssh host bash <<'EOF'\nprintenv\nEOF", "printenv"), ("ssh host <<'EOF'\nprintenv\nEOF", "printenv"),
+        ("ssh host 'cat > a.sh; bash a.sh' <<'EOF'\nprintenv\nEOF", "printenv"),
+        ("docker exec -i web sh <<'EOF'\nprintenv\nEOF", "printenv"),
+        ("eval \"$(cat <<'EOF'\nprintenv\nEOF\n)\"", "printenv"),
+        # The file is written later in the pipeline, or run by a name that the text does not show.
+        ("echo '" + dump + "' | tee /p/a.sh; bash /p/a.sh", "bare-env"),
+        ("echo '" + dump + "' | sed s/x/y/ > /p/a.sh; bash /p/a.sh", "bare-env"),
+        ("echo '" + dump + "' > /p/a.sh; cp /p/a.sh /p/b; bash /p/b", "bare-env"),
+        ("echo '" + dump + "' > Makefile; make", "bare-env"), ("echo '" + dump + "' >> ~/.bashrc; bash -i", "bare-env"),
+        ("while true; do echo '" + dump + "'; break; done > /p/a.sh; bash /p/a.sh", "bare-env"),
+        # Text that a shell gets from a variable, a function, a coprocess or a redirected shell.
+        ("C=$(echo '" + dump + "'); bash -c \"$C\"", "bare-env"), ("C='" + dump + "'; $SHELL -c \"$C\"", "bare-env"),
+        ("for c in '" + dump + "'; do eval \"$c\"; done", "bare-env"), ("$(echo '" + dump + "')", "bare-env"),
+        ("f() {\n  echo '" + dump + "'\n}\nf | bash", "bare-env"), ("exec > >(bash); echo '" + dump + "'", "bare-env"),
+        ("coproc bash; echo '" + dump + "' >&${COPROC[1]}", "bare-env"), ("PAGER='" + dump + "' git log", "bare-env"),
+        ("ssh host \"echo '" + dump + "'\" | bash", "bare-env"),
+        ("ssh host 'sudo -i' <<'EOF'\nenv\nEOF", "bare-env"), ("sudo -s <<'EOF'\nenv\nEOF", "bare-env"),
+        ("ssh host 'cat > a.sh' <<'EOF'\nenv\nEOF\nssh host ./a.sh", "bare-env"),
+        # A code file name does not help when a shell runs the file.
+        ("cat > /p/a.py <<'EOF'\nenv\nEOF\nchmod +x /p/a.py; /p/a.py", "bare-env"),
+        ("cat > /p/a.py <<'EOF'\nprintenv\nEOF\nbash /p/a.py", "printenv"),
+        ("cat > /p/a.py <<'EOF'\n#!/bin/sh\nprintenv\nEOF\nchmod +x /p/a.py; /p/a.py", "printenv"),
+        ("cat > /p/a.py <<'EOF'\nprintenv\nEOF\nssh host bash -s < /p/a.py", "printenv"),
+        # Program code that hands a command to a shell.
+        ("python3 -c 'import os; os.system(\"env\")'", "bare-env"),
+        ("python3 - <<'PY'\nimport subprocess\nsubprocess.run(\"" + dump + "\", shell=True)\nPY", "bare-env"),
+        ("python3 - <<'PY'\nrun([\"bash\", \"-lc\", \"" + dump + "\"])\nPY", "bare-env"),
+        ("node -e 'execSync(\"" + dump + "\")'", "bare-env"), ("awk 'BEGIN { system(\"env\") }'", "bare-env"),
+        ("psql -c '\\! " + dump + "'", "bare-env"), ("psql -c '\\o | " + dump + "'", "bare-env"),
+        ("awk '{ print | \"" + dump + "\" }' f", "bare-env"),
+        ("python3 - <<'PY'\nsubprocess.run(args='" + dump + "', shell=True)\nPY", "bare-env"),
+        ("python3 - <<'PY'\nremote_sh('" + dump + "')\nPY", "bare-env"),
+        # jq has a filter that prints the environment.
+        ("jq -n '1 | env | keys'", "bare-env"),
+        # Quotes and comments that a simple search for quotes reads wrong.
+        ("echo it\\'s; env; echo it\\'s", "bare-env"), ("echo \"a \\\" b\"; env; echo \"c\"", "bare-env"),
+        ("# it's\nenv\n# it's", "bare-env"), ("echo $'a\\'b'; env; echo 'c'", "bare-env"),
+        ("cat <<EOF\nit's\nEOF\nenv\necho 'x'", "bare-env"), ("echo '<<EOF'; env\nEOF", "bare-env"),
+        # Text that cannot be parsed is read as commands, as before.
+        ("echo 'a; env | sort", "bare-env"),
+        ("case $x in a) bash -c '" + dump + "';; esac", "bare-env"),
+    ]
+    for cmd, rule in code_deny:
+        check(guard, h, "Bash", {"command": cmd}, rule, name="code deny: " + cmd)
+
+    # Public files next to the secret ones are not secret.
+    public_allow = ["cat ~/.ssh/config", "cat $HOME/.ssh/config | head", "grep -n Host '" + h + "/.ssh/config'",
+                    "cat ~/.ssh/known_hosts", "cat ~/.ssh/authorized_keys", "cat ~/.ssh/id_ed25519.pub",
+                    "cat ~/.ssh/*.pub", "cat ~/.aws/config", "ssh host 'cat ~/.ssh/config'", "echo $(cat ~/.ssh/config)"]
+    for cmd in public_allow:
+        check(guard, h, "Bash", {"command": cmd}, None, name="public allow: " + cmd)
+    public_deny = [("cat ~/.ssh/config ~/.ssh/id_rsa", "ssh"), ("cat ~/.ssh/config/../id_rsa", "ssh"),
+                   ("cat ~/.ssh/config*", "ssh"), ("cat ~/.ssh/{config,id_rsa}", "ssh"), ("cat ~/.ssh/*", "ssh"),
+                   ("cat ~/.ssh/config_key", "ssh"), ("cat ~/.ssh/id_rsa.pub.key", "ssh"), ("cat -r ~/.ssh", "ssh"),
+                   ("cd ~/.ssh && cat config id_rsa", "ssh"), ("cat ~/.aws/config.bak", "aws"), ("cat ~/.aws/*", "aws")]
+    for cmd, rule in public_deny:
+        check(guard, h, "Bash", {"command": cmd}, rule, name="public deny: " + cmd)
+    check(guard, h, "Read", {"file_path": "~/.ssh/config"}, None)
+    check(guard, h, "Read", {"file_path": ".ssh/config"}, None, cwd=h, name="Read relative public file")
+    check(guard, h, "Read", {"file_path": os.path.join(h, ".aws", "config")}, None)
+    check(guard, h, "Grep", {"pattern": "Host", "path": "~/.ssh/config"}, None)
+    check(guard, h, "Grep", {"pattern": "x", "path": "~/.ssh"}, "ssh", name="Grep in the whole ssh folder")
+
     check(guard, h, "Read", {"file_path": ".claude.json"}, "claude-json", want_cmd="cat -- ~/.claude.json", cwd=h)
-    check(guard, h, "Read", {"file_path": "./.ssh/config"}, "ssh", want_cmd="cat -- ~/.ssh/config", cwd=h)
+    check(guard, h, "Read", {"file_path": "./.ssh/id_rsa"}, "ssh", want_cmd="cat -- ~/.ssh/id_rsa", cwd=h)
     check(guard, h, "Read", {"file_path": "notes.txt"}, None, cwd=h, name="Read relative plain file is allowed")
     check(guard, h, "Read", {"file_path": ".claude.json"}, None, cwd="", name="Read relative secret name, no cwd")
     check(guard, h, "Grep", {"pattern": "x", "path": h, "glob": ".claude.json"}, "claude-json", name="Grep path + glob")

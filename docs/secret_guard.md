@@ -21,7 +21,7 @@ Read, Grep ve Glob'da engellenen: yolu gizli bir yolla eşleşen çağrı.
 
 Gizli yollar (repo'daki genel liste):
 
-- `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.hcloud`
+- `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.hcloud`. İçlerindeki şu dosyalar serbesttir (2026-12-26): `~/.ssh/config`, `known_hosts`, `authorized_keys`, `*.pub` ve `~/.aws/config`. `config*` gibi bir desen ve klasörün kendisi serbest değildir.
 - `~/.pgpass`
 - `~/.claude.json`, `~/.claude/.credentials.json`, `~/.codex/auth.json`
 - Her `.env` ve `.env.<ad>` dosyası. `.env.example`, `.env.sample`, `.env.template` ve `.env.dist` serbesttir.
@@ -34,6 +34,18 @@ Dolaylı okuma da engellenir (2026-12-22):
 - Gizli yolu yalnız listeleyen bir komutun çıktısını başka bir komut okuyorsa komut engellenir. Örnek: `find ~/.aws -type f | xargs cat`, `cat $(ls ~/.ssh/id_rsa)`, `ls ... | while read f; do cat "$f"; done`.
 - Listeleme şu durumlarda serbest kalır: `ls ~/.ssh | grep id_`, `echo "$(ls ~/.ssh)"`, `n=$(ls ~/.ssh | wc -l)`, `find ... | xargs ls -la`.
 - Parantezli `find ... \( ... \) -exec` içindeki `-exec` görülür.
+
+Ortam değişkeni kuralları yalnız shell'in okuduğu metne bakar (2026-12-26). `set` ve `env` sözcükleri program kodunda, arama deseninde ve commit mesajında sık geçer. Son 30 günde engellerin yarıya yakını bu yüzdendi.
+
+- Atlanan metin: here-document gövdesi ve tırnaklı metin. Koşul: metni alan komut bilinen bir okuyucudur. Örnek: `python3`, `node`, `psql`, `grep`, `echo`, `git commit`, `gh pr`. Uzak komut da aynı ölçüte göre okunur. Örnek: `ssh host python3 -`.
+- Metin bir shell'e gidiyorsa kurallar uygulanır. Yollar: `bash -c`, `ssh host '...'`, `eval`, pipe, yazılıp çalıştırılan dosya, değişken, fonksiyon.
+- Program kodunun shell'e verdiği metin de okunur. Örnek: `os.system("...")`, `subprocess.run("...")`, awk'ta `system("...")`, psql'de `\!`.
+- Hook'un tanımadığı bir komutun metni komut sayılır. Ayrıştırılamayan metin de komut sayılır.
+- Gizli yol kuralları değişmedi. Program kodunda geçen gizli yol yine engellenir.
+
+Sınır: ortam değişkenlerini kendi koduyla yazdıran veya komutu bir değişkende kuran program yakalanmaz. Örnek: `c = "..."; os.system(c)`.
+
+`~/.aws/config` dosyasına anahtar yazma. AWS buna izin verir, ama hook bu dosyayı artık korumaz. Anahtarın yeri `~/.aws/credentials` dosyasıdır.
 
 ## Makineye özel gizli yollar
 
