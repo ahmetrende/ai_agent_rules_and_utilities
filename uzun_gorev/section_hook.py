@@ -44,7 +44,7 @@ class SectionHook:
             if kind == "mesaj":
                 text = prompts.user_message(text)
             elif kind == "karar":
-                text = prompts.decision_message(text)
+                text = prompts.decision_message(text, self.report)
             elif kind == "duraklat":
                 text = prompts.stop_request(self.task, self.section, kind, self.report)
             if kind in prompts.STOP_KINDS:
@@ -86,13 +86,19 @@ class SectionHook:
                    if not isinstance(work, dict) or work.get("status") not in ENDED_WORK]
         if running:  # the end of the background work wakes the section again
             return ""
+        # The next section gets these decisions in its first message and does what was denied here.
+        waiting = [row.key for row in self.task.decided_rows()]
+        still_open -= len(waiting)
+        if not still_open:
+            return ""
         last = self.memory["acik"]
         blocks = 0 if last is None or still_open < last else self.memory["acik_geri"]
         if blocks >= MAX_OPEN_BLOCKS:
             return ""
         self._save(acik_geri=blocks + 1, acik=still_open)
-        return ("Listede %d açık iş var. Durma isteği gelmedi. İlk açık işten sür. "
-                "Listeyi ve bulgu dosyalarını güncel tut." % still_open)
+        skip = " İzin sisteminin reddettiği işleri atla: %s." % ", ".join(waiting) if waiting else ""
+        return ("Listede %d açık iş var. Durma isteği gelmedi. İlk açık işten sür.%s "
+                "Listeyi ve bulgu dosyalarını güncel tut." % (still_open, skip))
 
     def _missing_notes(self):
         handoff, detail, _ = prompts.note_paths(self.task, self.section)

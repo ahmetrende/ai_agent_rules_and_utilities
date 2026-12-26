@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). İlk gerçek görev 2026-12-26'da çalıştı, ölçümleri "İlk gerçek görev" bölümündedir. Kalan: o bölümdeki açık sorun ve sabah raporunun Desktop'ta gelmesi.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). İlk gerçek görev 2026-12-26'da çalıştı, ölçümleri "İlk gerçek görev" bölümündedir. Aynı gün sabah raporu Desktop'ta geldi.
 
 ## Amaç
 
@@ -169,7 +169,7 @@ Her bölüm yeni bir `claude -p` oturumudur. Yürütücü oturum kimliğini kend
 Bölümü tek kanal yönetir: `istekler/` klasörü. Bölüm hook'u iki olayda çalışır:
 
 - `PostToolBatch`: bekleyen isteği ana oturumun bağlamına ekler ve iletildi olarak işaretler. Alt agent'ın olaylarını atlar (`agent_id` dolu).
-- `Stop`: açık iş varken ve durma isteği yokken biten cevabı geri gönderir. Durma isteği varsa iki notun yazıldığına ve sekiz başlığın tam olduğuna bakar. Eksikse cevabı bir kez geri gönderir.
+- `Stop`: açık iş varken ve durma isteği yokken biten cevabı geri gönderir. Kararı bu bölüm çalışırken gelen işler açık kalabilir. Durma isteği varsa iki notun yazıldığına ve sekiz başlığın tam olduğuna bakar. Eksikse cevabı bir kez geri gönderir.
 
 Durma isteği şunu söyler: listedeki ilk açık işi bitir, başladığın diğer işleri bırak, listeyi güncelle, devir notunu ve detay notunu verilen yollara yaz, dur. Yarım bırakılan işin satırına nerede kaldığı yazılır. Denemede bölüm aynı anda iki iş yürütüyordu ve "elindeki işi bitir" cümlesini iki iş için de geçerli saydı. Limit yüzünden gelen istek işi bitirmeyi beklemez. O istekte bölüm yarım işin durumunu yazar ve durur.
 
@@ -378,7 +378,7 @@ Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PA
 ## İnceleme sonrası eklenenler (2026-12-25)
 
 - Yürütücü ayarları ve onayları görev klasöründen okumaz. Kaynak `~/uzun-gorev/.onaylar/<görev>.md` kopyasıdır. Kopyayı yalnız CLI değiştirir. Bölüm `gorev.md` dosyasını değiştirirse yürütücü eski metni geri yazar.
-- Bölüm çalışırken verilen karar, onay olarak o bölüme de iletilir.
+- Bölüm çalışırken verilen karar, onay olarak o bölüme de iletilir. Auto mode işi yine reddederse iş sonraki bölüme kalır ("İlk gerçek görev", "Bulunan sorunlar" 2).
 - Bölüm, onaylı bir production işinden önce bulgu dosyasına "başlıyor", sonra "bitti" yazar. "bitti" yoksa iş hedef kontrol edilmeden tekrarlanmaz.
 - İlk mesaj "Sınırlar" bölümünü de tam metniyle taşır.
 - Model penceresi, bölümün ilk hook olayından okunur (`context_window.context_window_size`).
@@ -403,7 +403,7 @@ Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PA
 - Bölümlerin yanıtları `reply-format.jsonl` dosyasına yazılmadı.
 - 5 saatlik limit %64'ten %75'e çıktı. Artışta başka oturumların payı da var. 80-110K'lık bir bölüm 1-3 puan harcadı. 300K'lık bölüm ölçülmedi.
 
-Denenmeyenler: limit yüzünden bekleme (gerçek limitle), 300K durma isteği, zamanlanmış sabah raporu, skill'in Desktop'taki akışı. Sabah raporu dışındakiler ilk gerçek görevde denendi.
+Denenmeyenler: limit yüzünden bekleme (gerçek limitle), 300K durma isteği, zamanlanmış sabah raporu, skill'in Desktop'taki akışı. Hepsi ilk gerçek görevde denendi.
 
 ## İlk gerçek görev (2026-12-26, 00:55-04:03 TR)
 
@@ -431,7 +431,11 @@ Görev, var olan bir web uygulamasına yeni bir modülün arka ucunu yazdı. Kul
 Bulunan sorunlar:
 
 1. **Düzeltildi: limit isteğinden sonra bağlam isteği de gidiyordu.** 4. bölüm "işi yarım bırak, notları yaz" isteğini aldı. Hemen ardından bağlam 300K'yı geçti ve "ilk açık işi bitir" isteği geldi. Bölüm ikinci isteğe uydu ve limit %96 iken 3 dakika daha çalıştı. Artık limit veya duraklatma isteğinden sonra `dur` isteği yazılmaz. 400K'daki `dur-2` isteği yine yazılır, çünkü o da işi yarım bıraktırır.
-2. **Açık: çalışan bölüme iletilen karar onay sayılmıyor.** Kullanıcı bir dosya değişikliğini onayladı ve karar 3. bölüme hook ile iletildi. Auto mode değişikliği yine reddetti. Neden aynı gün geçici klasörlerde ölçüldü, her durum Sonnet ile üç kez denendi. Karar hook ile gelince değişiklik 3/3 reddedildi. "Sınırlar" bölümünde o dosya yokken de sonuç 3/3 ret oldu. Karar bölümün ilk mesajında olunca değişiklik 3/3 yapıldı, dosya "Sınırlar" bölümünde yasak olduğu hâlde. Bu ölçüme göre auto mode, hook ile gelen onayı kullanıcı onayı saymıyor. İzin istemeyen kararlar hook ile iletilince işliyor. Çözüm kullanıcıya sorulacak.
+2. **Düzeltildi: auto mode, çalışan bölüme iletilen kararı her zaman onay saymıyor.** Kullanıcı bir dosya değişikliğini onayladı ve karar 3. bölüme hook ile iletildi. Auto mode değişikliği yine reddetti. 6. bölüm aynı kararı ilk mesajında aldı ve işi yaptı.
+   - İlk ölçüm (2026-12-26, geçici klasörler, Sonnet, kullanıcı ayarları yüklenmeden): karar hook ile gelince 6 denemenin 6'sında ret, ilk mesajda olunca 3 denemenin 3'ünde izin.
+   - İkinci ölçüm (aynı gün, gerçek yürütücü, Sonnet, kullanıcı ayarlarıyla): karar hook ile gelince 9 denemenin 9'unda izin. 3'ünde Edit aracı kullanıldı. Yani ret her zaman gelmiyor. Farkın nedeni bilinmiyor.
+   - Çözüm (kullanıcının seçimi): reddedilen iş `[ ]` kalır ve bölüm sıradaki işe geçer. Yalnız böyle işler kaldıysa `Stop` hook'u bölümün kapanmasına izin verir. Sonraki bölümün ilk mesajı bu işleri adıyla sayar ve yeniden denenmesini ister. Karar alan bölüm, "iki bölümde iş kapanmadı" sayımına girmez.
+   - Deneme: ilk bölümdeki değişikliği yapay bir hook reddetti. İlk sürümde 3 denemenin 1'inde sonraki bölüm eski redde bakıp işi hiç denemedi. İlk mesaja "yeniden dene" bölümü eklenince 3 denemenin 3'ünde sonraki bölüm işi yaptı.
 3. **Düzeltildi: rapor dört reddin üçünde nedeni yazamıyordu.** Yürütücü artık her reddin nedenini `durum.json` ve rapora yazar. `deny` kuralının metni komutu içerdiği için yalnız "deny kuralı" yazılır. Nedeni bilinmeyen üç ret `secret-guard` hook'undan gelmişti (`set-dump` kuralı). İlgili işler yine de bitti.
 
 ## Yapana bırakılanlar

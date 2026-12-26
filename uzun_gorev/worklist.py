@@ -32,7 +32,7 @@ def _number(text: str) -> Optional[str]:
     return (match.group(1) or match.group(2)) if match else None
 
 
-def _key(text: str) -> str:
+def row_key(text: str) -> str:
     return _number(text) or text.split(" → ")[0].split(" (")[0].strip()
 
 
@@ -43,7 +43,7 @@ def parse(text: str) -> List[Row]:
         if match:
             body = match.group(3).strip()
             mark = match.group(2).lower()
-            rows.append(Row(index, mark if mark in MARKS else OPEN, _key(body), body))
+            rows.append(Row(index, mark if mark in MARKS else OPEN, row_key(body), body))
     return rows
 
 

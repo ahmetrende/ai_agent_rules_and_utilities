@@ -146,6 +146,43 @@ class StopTest(SectionHookTest):
         self.task.write_list("- [x] 1. A\n- [ ] 2. B\n- [x] 3. C\n")
         self.assertIn("1 açık iş", self.call("Stop")["reason"])
 
+    def decide(self, *numbers):
+        for number in numbers:
+            self.task.add_request("karar", "%s. x Karar: Evet" % number)
+
+    def test_jobs_with_a_decision_of_this_section_may_stay_open(self):
+        self.decide(1, 2)
+        self.call("PostToolBatch")
+        self.assertIsNone(self.call("Stop"))
+
+    def test_a_decision_that_comes_with_the_stop_may_stay_open_too(self):
+        self.task.write_list("- [x] 1. A\n- [ ] 2. B\n- [x] 3. C\n")
+        self.decide(2)
+        self.assertIn("2. x Karar: Evet", self.call("Stop")["reason"])
+        self.assertIsNone(self.call("Stop"))
+
+    def test_the_other_open_jobs_still_go_back(self):
+        self.decide(1)
+        self.call("PostToolBatch")
+        reason = self.call("Stop")["reason"]
+        self.assertIn("1 açık iş", reason)
+        self.assertIn("atla: 1.", reason)
+
+    def test_without_a_decision_no_job_is_skipped(self):
+        self.assertNotIn("atla", self.call("Stop")["reason"])
+
+    def test_a_decision_of_an_earlier_section_is_no_reason_to_end(self):
+        self.decide(1, 2)
+        self.call("PostToolBatch")
+        self.task.close_decisions()
+        self.assertIn("2 açık iş", self.call("Stop")["reason"])
+
+    def test_a_stop_request_needs_the_notes_for_jobs_with_a_decision_too(self):
+        self.decide(1, 2)
+        self.task.add_request("dur", "x")
+        self.call("PostToolBatch")
+        self.assertIn(note_paths(self.task, 2)[0], self.call("Stop")["reason"])
+
     def test_running_background_work_is_no_early_end(self):
         self.assertIsNone(self.call("Stop", background_tasks=[{"id": "b1", "status": "running"}]))
         self.assertIsNotNone(self.call("Stop", background_tasks=[{"id": "b1", "status": "completed"}]))
@@ -176,6 +213,13 @@ class ReportStopTest(SectionHookTest):
         self.assertEqual(out["decision"], "block")
         self.assertIn(self.task.path("rapor.md"), out["reason"])
         self.assertIsNone(self.call("Stop"))
+
+    def test_report_section_does_not_start_a_job_with_a_new_decision(self):
+        self.task.add_request("karar", "4. Push edilsin mi? Karar: Evet")
+        text = self.call("PostToolBatch")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("4. Push edilsin mi? Karar: Evet", text)
+        self.assertIn("Bu işe başlama", text)
+        self.assertNotIn("Sıradaki açık işe geç", text)
 
     def test_report_section_with_a_new_report_passes(self):
         self.times(start=100, report=200)

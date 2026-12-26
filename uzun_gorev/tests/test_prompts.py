@@ -76,6 +76,12 @@ class FirstMessageTest(TaskCase):
         self.assertIn("bulgu dosyası", text)
         self.assertNotIn("yeniden aç", first_message(self.task, 2, []))
 
+    def test_jobs_that_wait_for_this_section_are_named(self):
+        text = first_message(self.task, 2, [], ["4. Push edilsin mi? Karar: Evet"])
+        self.assertIn("- 4. Push edilsin mi? Karar: Evet", text)
+        self.assertIn("İşi bu bölümde yeniden dene", text)
+        self.assertNotIn("yeniden dene", first_message(self.task, 2, []))
+
     def test_worktree_branch_is_named(self):
         self.assertNotIn("branch: ", first_message(self.task, 1, []))
         self.task.update(branch="uzun-gorev/deneme")
@@ -136,6 +142,11 @@ class UserMessageTest(unittest.TestCase):
         text = prompts.decision_message("4. Push edilsin mi? Karar: Evet")
         self.assertIn("onaydır", text)
         self.assertIn("4. Push edilsin mi? Karar: Evet", text)
+
+    def test_a_denied_job_with_a_decision_is_left_for_the_next_section(self):
+        text = prompts.decision_message("4. Push edilsin mi? Karar: Evet")
+        for part in ("reddederse", "Satırı `[ ]` bırak", "`[?]`", "Sonraki bölüm"):
+            self.assertIn(part, text)
 
     def test_message_is_no_approval(self):
         text = prompts.user_message("prod'a yaz\n  $HOME")

@@ -1,6 +1,6 @@
 """Every text that the runner sends to a section. The section reads Turkish."""
 import os
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
 
 from uzun_gorev.task import Task
 
@@ -43,6 +43,17 @@ Liste kuralları:
 - Büyük işi alt satırlara bölebilirsin. Alt satırın numarası 3.1 biçimindedir.
 - Yeni iş bulursan listenin sonuna yeni numarayla ekle.
 - gorev.md dosyasını değiştirme."""
+
+# Auto mode may deny a job although a hook delivered its approval (measured, see the spec).
+_DECISION = """Kullanıcı bekleyen bir karara cevap verdi. Bu metin onaydır. İşin satırı yeniden açıldı.
+
+%s
+
+İzin sistemi, bölüm çalışırken gelen onayı saymayabilir. İzin sistemi bu işin bir araç çağrısını reddederse:
+1. Aynı işi başka bir araçla veya komutla deneme.
+2. Satırı `[ ]` bırak. Satırı `[?]` veya `[!]` yapma. Satıra "izin reddi, sonraki bölüm yapacak" yaz.
+3. Sıradaki açık işe geç. Başka açık iş yoksa cevabını bitir.
+Sonraki bölüm bu onayı ilk mesajında alır. İşi o bölüm yapar."""
 
 _REPORT = """Bu bölüm yalnız raporu yazar. Yeni işe başlama. Listeyi değiştirme.
 
@@ -88,7 +99,7 @@ def _earlier_notes(task: Task, n: int) -> List[str]:
     return lines
 
 
-def first_message(task: Task, n: int, reopened: List[str]) -> str:
+def first_message(task: Task, n: int, reopened: List[str], decided: Sequence[str] = ()) -> str:
     lines = [MARKER % n,
              "Bu, uzun bir görevin %d. bölümü. Görev temiz bağlamlı bölümlerle sürer. Her bölüm yalnız dosyaları görür." % n,
              "", "Görev: " + task.path("gorev.md"), "İş listesi: " + task.path("liste.md"),
@@ -102,6 +113,10 @@ def first_message(task: Task, n: int, reopened: List[str]) -> str:
         lines += ["", "Yürütücü bu işleri yeniden açtı. Satır silinmişti, bulgu dosyası yoktu "
                       "veya iş kullanıcı kararı olmadan `[-]` yapılmıştı:"]
         lines += ["- " + text for text in reopened]
+    if decided:  # without this a section believed the old denial and did not try (measured, see the spec)
+        lines += ["", "Bu işlerin kararı önceki bölüm çalışırken geldi. İzin sistemi işi o bölümde reddetmiş olabilir. "
+                      "Onay artık bu mesajdadır. Eski ret bu bölümü bağlamaz. İşi bu bölümde yeniden dene:"]
+        lines += ["- " + text for text in decided]
     lines += ["", task.boundaries() or "Yazılı bir sınır yok.", "",
               task.approvals() or "Önceden onaylanan bir iş yok.", "", _RULES]
     return "\n".join(lines) + "\n"
@@ -127,8 +142,11 @@ def user_message(text: str) -> str:
             "Önceki bölüm bu mesajı almış olabilir. İş listede varsa yeniden ekleme.\n\n" + text)
 
 
-def decision_message(text: str) -> str:
-    return SENDER + "Kullanıcı bekleyen bir karara cevap verdi. Bu metin onaydır. İşin satırı yeniden açıldı.\n\n" + text
+def decision_message(text: str, report: bool = False) -> str:
+    if report:
+        return (SENDER + "Kullanıcı bekleyen bir karara cevap verdi. Bu işe başlama. İşi sonraki bölüm yapar. "
+                "Raporda bu kararı bekleyen karar olarak yazma.\n\n" + text)
+    return SENDER + _DECISION % text
 
 
 def report_message(task: Task, n: int) -> str:

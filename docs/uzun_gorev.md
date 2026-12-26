@@ -61,7 +61,7 @@ Bölümler `baslat`, `mesaj`, `cevap`, `duraklat`, `surdur` ve `iptal` komutlar�
 
 Limit yüzünden durma isteği alan bölümün notlarını yazmak için 15 dakikası vardır. Süre dolarsa, 5 saatlik limit %98'e çıkarsa veya haftalık kullanım tavanı 3 puan aşarsa yürütücü bölümü keser. Sonraki bölüm transcript dökümünden sürer.
 
-`durdu` nedenleri: üst üste iki bölümde hiçbir iş kapanmadı, 6 saat boyunca her bölüm hata verdi, hesap ücretli ek kullanıma geçti, CLI girişi yok veya başka bir organizasyonda, diskte 2 GB'tan az yer var.
+`durdu` nedenleri: üst üste iki bölümde hiçbir iş kapanmadı (çalışırken karar alan bölüm sayılmaz), 6 saat boyunca her bölüm hata verdi, hesap ücretli ek kullanıma geçti, CLI girişi yok veya başka bir organizasyonda, diskte 2 GB'tan az yer var.
 
 ## Dosyalar
 
@@ -111,6 +111,8 @@ Görev bitince klasörü ve worktree'yi kimse silmez. Branch'i merge ettikten so
 Bölümler auto modda çalışır. Onay isteyen araç çağrısı reddedilir, çünkü gece cevap verecek kimse yoktur. Senin `deny` kuralların ve `secret-guard` hook'u bölümlerde de geçerlidir.
 
 Onay iki yolla verilir: başlatmadan önceki özet ve `cevap` komutu. Onay metni `gorev.md` dosyasına yazılır ve her bölümün ilk mesajında aynen yer alır. Bölüm çalışırken verilen karar o bölüme de iletilir.
+
+Auto mode, çalışan bölüme iletilen kararı onay saymayabilir ve işi yine reddedebilir. Reddedilen iş açık kalır ve bölüm sıradaki işe geçer. Başka açık iş kalmayınca bölüm kapanır. Sonraki bölüm kararı ilk mesajında alır ve işi yeniden dener. Ret olmazsa çalışan bölüm işi kendisi yapar.
 
 Yürütücü ayarları ve onayları `~/uzun-gorev/.onaylar/` altındaki kopyadan okur. Bir bölüm `gorev.md` dosyasını değiştirirse değişiklik geçerli olmaz ve sonraki bölümden önce eski metin geri yazılır. Bu yüzden dosyayı elle değiştirmek de işe yaramaz.
 

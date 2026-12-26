@@ -110,8 +110,8 @@ def after_section(task: Task, end: SectionEnd, open_jobs: int, closed: int) -> s
     idle = task.state().get("ilerlemesiz", 0)
     if closed:
         idle = 0
-    elif end.cause in FULL_CAUSES and not failed:
-        idle += 1
+    elif end.cause in FULL_CAUSES and not failed and not task.delivered_decisions():
+        idle += 1  # a job with a new decision may wait for the next section, see decision_message()
     task.update(ilerlemesiz=idle)
     verdict = limits.decide(end.reading, task.settings["haftalik-tavan"])
     user = _user_state(task, end.cause)
@@ -355,8 +355,10 @@ class Runner:
         state = task.state()
         n = state.get("bolum", 0) + 1
         write_text(task.start_copy(n), task.list_text())
+        decided = [row.text for row in task.decided_rows()]
+        task.close_decisions()  # before the message is built: a decision that comes now is in both
         message = prompts.report_message(task, n) if kind == "rapor" else prompts.first_message(
-            task, n, state.get("yeniden_acilan") or [])
+            task, n, state.get("yeniden_acilan") or [], decided)
         known = limits.from_state(state)
         row = {"no": n, "tur": kind, "basla": self.cfg.now(), "limit_once": _percents(known)}
         if kind == "is":  # new work: the full report of an earlier round is old now

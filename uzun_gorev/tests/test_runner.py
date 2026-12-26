@@ -129,6 +129,16 @@ class AfterSectionTest(RunnerCase):
         self.assertEqual([after_section(task, end, 1, closed) for closed in (0, 1, 0, 0)],
                          ["yeni", "yeni", "yeni", "durdu"])
 
+    def test_a_section_that_got_a_decision_is_not_idle(self):
+        task = self.submit()
+        end = SectionEnd("kendi", False, {}, None, 0, "s")
+        self.assertEqual(after_section(task, end, 1, 0), "yeni")
+        task.add_request("karar", "1. A Karar: evet")
+        task.take_requests()
+        self.assertEqual(after_section(task, end, 1, 0), "yeni")
+        task.close_decisions()
+        self.assertEqual(after_section(task, end, 1, 0), "durdu")
+
 
 class RunTaskTest(RunnerCase):
     def test_sections_until_the_list_is_closed_then_the_report(self):
@@ -191,6 +201,33 @@ class RunTaskTest(RunnerCase):
         self.script = [{"cause": "baglam-kesildi", "error": True, "close": [1], "do": take}, {"close": [2, 3], "do": take}]
         self.assertEqual(self.runner.run_task(task), "bitti")
         self.assertEqual(taken, [[("mesaj", "şunu da ekle")]] * 2)
+
+    def test_a_decision_is_in_the_first_message_of_the_next_section_and_not_sent_again(self):
+        task = self.submit(rows="- [ ] 1. a\n")
+        waiting = []
+
+        def decide(t):  # one that the hook delivered, one that no batch took
+            for text in ("1. a Karar: evet", "1. a Karar: hemen"):
+                t.add_decision("- " + text)
+                t.add_request("karar", text)
+                if not waiting:
+                    waiting.append(t.take_requests())
+        self.script = [{"do": decide}, {"close": [1], "do": lambda t: waiting.append(t.take_requests())}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertIn("- 1. a Karar: evet\n- 1. a Karar: hemen", self.calls[1].message)
+        self.assertIn("yeniden dene", self.calls[1].message)
+        self.assertEqual(waiting, [[("karar", "1. a Karar: evet")], []])
+        self.assertEqual(task.delivered_decisions(), [])
+
+    def test_a_decision_that_the_section_carried_out_is_not_asked_again(self):
+        task = self.submit(rows="- [ ] 1. a\n- [ ] 2. b\n")
+
+        def decide(t):
+            t.add_request("karar", "1. a Karar: evet")
+            t.take_requests()
+        self.script = [{"close": [1], "do": decide}, {"close": [2]}]
+        self.assertEqual(self.runner.run_task(task), "bitti")
+        self.assertNotIn("yeniden dene", self.calls[1].message)
 
     def test_job_dropped_without_the_user_is_opened(self):
         task = self.submit()

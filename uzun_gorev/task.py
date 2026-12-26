@@ -338,6 +338,23 @@ class Task:
             if kind == "mesaj":
                 self._move_request(name, "txt" if lost else "kapandi")
 
+    def delivered_decisions(self) -> List[str]:
+        """The decisions that the hook gave to the running section. Its first message does not
+        hold them, and auto mode may not count a text from a hook as an approval."""
+        return [read_text(self.path("istekler", name)) for name, kind in self._requests(("iletildi",))
+                if kind == "karar"]
+
+    def decided_rows(self) -> List[worklist.Row]:
+        """The open rows whose decision came while the section was running."""
+        keys = {worklist.row_key(text) for text in self.delivered_decisions()}
+        return [row for row in worklist.parse(self.list_text()) if row.mark == worklist.OPEN and row.key in keys]
+
+    def close_decisions(self) -> None:
+        """Before a section: its first message holds every decision, so no request is needed."""
+        for name, kind in self._requests(("txt", "iletildi")):
+            if kind == "karar":
+                self._move_request(name, "kapandi")
+
     def had_message(self) -> bool:
         return any(kind == "mesaj" for _, kind in self._requests(("txt", "iletildi", "kapandi")))
 

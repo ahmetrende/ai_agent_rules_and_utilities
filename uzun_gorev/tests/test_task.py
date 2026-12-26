@@ -234,6 +234,17 @@ class RequestTest(TaskCase):
         self.assertEqual(self.task.pending_requests(), [])
         self.assertTrue(self.task.had_message())
 
+    def test_delivered_decisions_belong_to_the_running_section(self):
+        self.task.add_request("karar", "4. Karar: evet")
+        self.assertEqual(self.task.delivered_decisions(), [])
+        self.task.take_requests()
+        self.task.add_request("mesaj", "bir")
+        self.task.add_request("karar", "5. Karar: hayır")
+        self.assertEqual(self.task.delivered_decisions(), ["4. Karar: evet"])
+        self.task.close_decisions()
+        self.assertEqual(self.task.delivered_decisions(), [])
+        self.assertEqual(self.task.pending_requests(), [("mesaj", "bir")])
+
     def test_had_message(self):
         self.task.add_request("duraklat", "")
         self.assertFalse(self.task.had_message())
