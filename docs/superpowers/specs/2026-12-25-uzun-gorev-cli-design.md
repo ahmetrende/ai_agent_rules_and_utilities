@@ -1,6 +1,6 @@
 # Uzun görev CLI'ı: kendini yenileyen görevler
 
-Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). Kalan: gerçek bir gece görevi, 300K'lık bölümün ölçümü ve sabah raporunun Desktop'ta gelmesi.
+Tarih: 2026-12-25. Durum: kullanıcı belgeyi onayladı (2026-12-25). Üç bölümlük deneme yapıldı ve belge sonuçlarla güncellendi (2026-12-25). Kod yazıldı ve bağımsız incelemeden geçti (2026-12-25). İncelemenin eklediği davranışlar "İnceleme sonrası eklenenler" bölümündedir. Service kuruldu ve kısa kabul denemesi geçti (2026-12-25). İlk gerçek görev 2026-12-26'da çalıştı, ölçümleri "İlk gerçek görev" bölümündedir. Kalan: o bölümdeki iki açık sorun ve sabah raporunun Desktop'ta gelmesi.
 
 ## Amaç
 
@@ -403,7 +403,36 @@ Tasarımı değiştiren bulgular yukarıdaki bölümlere işlendi: service'in PA
 - Bölümlerin yanıtları `reply-format.jsonl` dosyasına yazılmadı.
 - 5 saatlik limit %64'ten %75'e çıktı. Artışta başka oturumların payı da var. 80-110K'lık bir bölüm 1-3 puan harcadı. 300K'lık bölüm ölçülmedi.
 
-Denenmeyenler: limit yüzünden bekleme (gerçek limitle), 300K durma isteği, zamanlanmış sabah raporu, skill'in Desktop'taki akışı.
+Denenmeyenler: limit yüzünden bekleme (gerçek limitle), 300K durma isteği, zamanlanmış sabah raporu, skill'in Desktop'taki akışı. Sabah raporu dışındakiler ilk gerçek görevde denendi.
+
+## İlk gerçek görev (2026-12-26, 00:55-04:03 TR)
+
+Görev, var olan bir web uygulamasına yeni bir modülün arka ucunu yazdı. Kullanıcı görevi Desktop'ta skill ile hazırladı ve bir kez onayladı. Görev 15 işle başladı. Bölümler ve kullanıcı kararları listeyi 24 işe çıkardı. Sonunda 21 iş bitti, 3 iş karar bekledi. Bölümler toplam 1 saat 31 dakika çalıştı.
+
+| Bölüm | Süre | Son bağlam | Kapanan iş | 5 saatlik limit | Bitiş nedeni |
+|---|---|---|---|---|---|
+| 1 | 20 dk | 317K | 9 | %49 → %60 | bağlam |
+| 2 | 18 dk | 320K | 6 | %60 → %67 | bağlam |
+| 3 | 12 dk | 325K | 10 | %67 → %71 | bağlam |
+| 4 | 40 dk | 345K | 4 | %72 → %96 | 5 saatlik limit |
+| 5 (rapor) | 1 dk | 126K | 0 | %0 → %0 | kendi bitti |
+
+"Kapanan iş" sütunu, karar bekleyen duruma geçen işleri de sayar.
+
+- Bölümler yaklaşık 55K bağlamla açıldı. Aynı hesabın Desktop oturumları 98-117K ile açılıyor.
+- 300K durma isteği üç bölümde de çalıştı. İstek 2-55 saniyede ulaştı. Bölümler sonraki 47-107 saniyede notlarını yazdı ve kapandı. Yeni bölüm 3 saniye sonra başladı.
+- Limitte bekleme çalıştı. Limit %95'e gelince istek yazıldı ve bölüm 7 dakika sonra kapandı. İstek, alt agent'ın çalıştığı araç çağrısı bitene kadar bekledi (3 dakika 40 saniye). Limit 04:00'da açıldı, görev 04:02'de sürdü.
+- Haftalık limit 6 puan arttı (%43 → %49).
+- Yukarıdaki limit artışlarına aynı hesabın başka oturumları da girer. İki makinedeki transcript'lere göre bu sürede ağırlıklı token'ların %35'i görevindi. Ağırlıklar bir varsayımdır: input 1, cache yazma 2, cache okuma 0,1, output 5. Modeller arasındaki fark hesaba katılmadı.
+- Bu paya göre 320K'lık bir bölüm 5 saatlik limitten 1-2 puan harcadı. Denemedeki hesap en çok 10-14 puandı.
+- 4. bölüm yaklaşık 18 puan harcadı. Bu bölümde üç Fable incelemesi çalıştı ve bölümün ağırlıklı token'larının üçte ikisi Fable'ındı. Fable incelemesi olan görev, 5 saatlik pencerenin başında başlatılmalı.
+- Rapor bulgu dosyalarına dayandı. Yüzeysel kalan işleri ve denenmemiş varsayımları ayrı bölümde yazdı. Kullanıcı derinliği henüz değerlendirmedi.
+
+Açık sorunlar:
+
+1. **Limit isteğinden sonra bağlam isteği de gidiyor.** 4. bölüm "işi yarım bırak, notları yaz" isteğini aldı. Hemen ardından bağlam 300K'yı geçti ve "ilk açık işi bitir" isteği geldi. Bölüm ikinci isteğe uydu ve limit %96 iken 3 dakika daha çalıştı. Neden: `check_context`, `dur-limit` veya `duraklat` yazılmış mı diye bakmıyor.
+2. **Çalışan bölüme iletilen karar, yazılı bir sınırı kaldıramadı.** Kullanıcı, "Sınırlar" bölümünde yasak olan bir dosya için değişikliği onayladı. Karar 3. bölüme iletildi. Auto mode değişikliği yine reddetti, iş karar bekleyen duruma döndü. Nedeni doğrulanmadı. İki aday var: "Sınırlar" metni eski hâliyle kalıyor veya auto mode, hook ile iletilen onayı kullanıcı onayı saymıyor. Kabul denemesinde benzer bir karar, sonraki bölümün ilk mesajıyla gidince çalışmıştı.
+3. Rapor dört reddin üçünde nedeni yazamadı. Yürütücü `durum.json` içine yalnız aracı ve kısa açıklamayı kaydediyor.
 
 ## Yapana bırakılanlar
 
