@@ -48,6 +48,9 @@ READ_FIRST_JSON = 200
 # machine is an error row: before 2026-12-27 it was 120 s and the pane lost every machine.
 SSH_TIMEOUT = 120
 LIST_SSH_TIMEOUT = 75
+# Seconds to wait for the connection to a machine. A machine that is off holds up every /oturum
+# this long (10 s before 2026-12-27, user decision). A machine that is on answered in 0.1 s.
+CONNECT_TIMEOUT = 3
 MACHINE_PATTERN = re.compile(r"^- (.+): `ssh ([^`]+)`, repo yolu `([^`]+)`")
 
 CUSTOM_TITLE = re.compile(rb'"customTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
@@ -713,7 +716,7 @@ def run_remote(machine, args, timeout=SSH_TIMEOUT):
     last output line that starts with "{", decoded, or None with a short error."""
     name, ssh_args, repo_path = machine
     command = "cd %s && python3 local-mods/oturum/bin/sessions.py %s" % (remote_cd_path(repo_path), args)
-    argv = ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    argv = ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT]
     argv += shlex.split(ssh_args)
     argv.append(command)
     try:

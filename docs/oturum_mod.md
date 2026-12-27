@@ -75,7 +75,7 @@ Kurallar:
 
 Sonuç kartında başlık, `makine · hesap · son eşleşme · N eşleşme · kaynaklar` satırı, alıntı ve kopyalama düğmeleri vardır. Transcript eşleşmesinde hesap, eşleşmenin olduğu andaki hesaptır. Satır yalnız notta eşleştiyse hesap, transcript'teki son hesaptır. Klasörü o makinede olmayan oturumda makine adından sonra "klasör bu makinede yok" yazar. Bu satır Desktop'un bir SSH oturumundan tuttuğu kopya olabilir. Bazen SSH makinesinde transcript silinir ama devir notu kalır. Bu durumda iki satır birleşir. Satır SSH makinesinde kalır, hesap ve transcript eşleşmeleri kopyadan gelir. En yeni eşleşme üsttedir. Panel en çok 30 sonuç, komut cevabı en çok 15 sonuç gösterir. "Aramayı kapat" sonuç bölümünü gizler.
 
-Alıntı, komut veya SQL içinden gizli bilgi gösterebilir. `/oturum ara <sorgu>` cevabı çalışan oturumun transcript'ine girer. Panel kutusundaki arama transcript'e girmez.
+Alıntıda bilinen gizli bilgi biçimleri `***` olur (2026-12-27, kullanıcı kararı): `password=...`, `--password ...`, `IDENTIFIED BY '...'`, URL içindeki şifre, Bearer değeri, private key, AWS, GitHub, Slack, GitLab ve Google anahtarları, JWT. Bu biçimlere uymayan bir gizli bilgi yine görünebilir. `/oturum ara <sorgu>` cevabı çalışan oturumun transcript'ine girer. Panel kutusundaki arama transcript'e girmez.
 
 ## Toplu devir notu
 
@@ -211,10 +211,10 @@ Repo klasörü şu sırayla bulunur:
 
 ## SSH gereksinimi
 
-Her uzak makine için script şu komutu çalıştırır. Bu makine ve uzak makineler aynı anda taranır. Kapalı bir makine listeyi yaklaşık 10 sn bekletir (`ConnectTimeout`).
+Her uzak makine için script şu komutu çalıştırır. Bu makine ve uzak makineler aynı anda taranır. Kapalı bir makine listeyi yaklaşık 3 sn bekletir (`ConnectTimeout`). 2026-12-27'ye kadar 10 sn idi. 3 sn'de bağlantı kurmayan açık makine o okumada hata satırı olur, Yenile yeniden dener.
 
 ```
-ssh -n -o BatchMode=yes -o ConnectTimeout=10 <argümanlar> 'cd <repo yolu> && python3 local-mods/oturum/bin/sessions.py --json --days N'
+ssh -n -o BatchMode=yes -o ConnectTimeout=3 <argümanlar> 'cd <repo yolu> && python3 local-mods/oturum/bin/sessions.py --json --days N'
 ```
 
 - `BatchMode=yes` olduğu için şifre sorulmaz. Anahtarla giriş (ssh-agent veya parolasız anahtar) hazır olmalı.

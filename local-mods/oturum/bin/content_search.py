@@ -132,11 +132,63 @@ def record_time(record):
         return None
 
 
+# Secrets in an excerpt (2026-12-27, user decision): a command or SQL text of a transcript can hold
+# one, and /oturum ara writes the excerpt into the transcript of the session that asks. The known
+# forms are masked, any other secret still shows. A number limits each repeat, so that a long text
+# takes no long time.
+MASK = "***"
+_VALUE = r"""(\\?"[^"]*"?|\\?'[^']*'?|[^\s"',;&)}\]]+)"""
+_SEP = r"""[\w.-]{0,40}\\?["']?\s{0,3}[:=]\s{0,3}"""
+# (pattern, what stays before the mask: a group number or 0, the group of the value or 0).
+MASK_RULES = [
+    (re.compile(pattern, re.IGNORECASE | re.DOTALL if ignore else re.DOTALL), keep, value)
+    for pattern, keep, value, ignore in (
+        # A private key, also when its end is missing.
+        (r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|\Z)", 0, 0, False),
+        # A password in a URL: scheme://user:password@host.
+        (r"(://[^\s:/@]{0,100}:)[^\s@/]{1,200}(?=@)", 1, 0, False),
+        (r"(\bbearer\s{1,3})[A-Za-z0-9._~+/=-]{16,}", 1, 0, True),
+        (r"""(\bauthorization["']?\s{0,3}:\s{0,3}["']?basic\s{1,3})[A-Za-z0-9+/=]{6,}""", 1, 0, True),
+        # name=value and name: value.
+        (r"((?:pass(?:word|wd|phrase)|pwd|secret|(?:api|access|private)[_-]?key|şifre|parola)" + _SEP + ")" + _VALUE, 1, 2, True),
+        # "token: 5000" is a count: a value of 8 characters with a digit is masked.
+        (r"((?:token|credential)" + _SEP + r""")(?=[^\s"']{0,200}\d)([^\s"',;&)}\]]{8,})""", 1, 0, True),
+        (r"((?:token|credential)" + _SEP + r""")(\\?"[^"]{8,}"?|\\?'[^']{8,}'?)""", 1, 2, True),
+        # A command line option: --password value.
+        (r"(--[\w-]{0,20}(?:password|passwd|secret|token|api-?key)[\w-]{0,20}\s{1,3})(?!-)" + _VALUE, 1, 2, True),
+        # SQL: PASSWORD 'value', IDENTIFIED BY 'value'.
+        (r"""(\b(?:password|identified\s[^'"]{0,60}?by)\s{1,3})('[^']*'?|"[^"]*"?)""", 1, 2, True),
+        # Tokens known by their form: AWS, GitHub, Slack, sk-, GitLab, Google, JWT.
+        (
+            r"\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}\b|gh[pousr]_\w{20,}|github_pat_\w{20,}|xox[abeprs]-[\w-]{10,}"
+            r"|sk-[\w-]{20,}|glpat-[\w-]{20,}|AIza[\w-]{30,}|eyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?)",
+            0, 0, False,
+        ),
+    )
+]
+
+
+def mask(text):
+    """text with the known forms of secrets replaced by MASK. A quoted value keeps its quotes."""
+    for pattern, keep, value in MASK_RULES:
+
+        def put(found):
+            quote = ""
+            if value:
+                opening = re.match(r"""\\?["']""", found.group(value))
+                quote = opening.group(0) if opening else ""
+            return (found.group(keep) if keep else "") + quote + MASK + quote
+
+        text = pattern.sub(put, text)
+    return text
+
+
 def excerpt(text, word, limit=EXCERPT_CHARS):
-    """At most limit characters of text on one line, around the first place of word.
+    """At most limit characters of text on one line, around the first place of word. Secrets are
+    masked before the cut (mask): a cut could hide the name that shows a value is one.
     fold() keeps the length of almost every letter, so the place in the folded text is the
     place in the text."""
-    flat = " ".join(text.split())
+    flat = mask(" ".join(text.split()))
     if len(flat) <= limit:
         return flat
     at = max(0, fold(flat).find(word))

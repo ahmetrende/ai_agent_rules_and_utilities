@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -116,6 +117,65 @@ class RecordTests(unittest.TestCase):
         self.assertTrue(out.startswith("…"))
         self.assertTrue(out.endswith("…"))
         self.assertEqual(cs.excerpt("kısa\n  metin", "kisa"), "kısa metin")
+
+
+class MaskTests(unittest.TestCase):
+    """The values are put together here, so that no secret scanner takes this file for a leak."""
+
+    def test_a_value_after_a_secret_name_is_masked(self):
+        value = "hunter" + "2x"
+        for text, want in (
+            ("password=%s ile bağlan", "password=*** ile bağlan"),
+            ("PGPASSWORD=%s psql", "PGPASSWORD=*** psql"),
+            ('{"db_password": "%s", "port": 1}', '{"db_password": "***", "port": 1}'),
+            ("api-key: %s", "api-key: ***"),
+            ("Şifre: %s", "Şifre: ***"),
+            ("mysql --password %s -h db", "mysql --password *** -h db"),
+            ("ALTER USER a PASSWORD '%s';", "ALTER USER a PASSWORD '***';"),
+            ("create user a identified by '%s'", "create user a identified by '***'"),
+            ("https://u:%s@host/x", "https://u:***@host/x"),
+        ):
+            self.assertEqual(cs.mask(text % value), want)
+
+    def test_a_quoted_value_with_spaces_is_masked_as_a_whole(self):
+        self.assertEqual(cs.mask('password = "iki söz cük" son'), 'password = "***" son')
+
+    def test_a_known_token_form_is_masked_without_a_name(self):
+        tail = "Ab3" * 12
+        for token in (
+            "AK" + "IA" + "Q" * 16, "gh" + "p_" + tail, "github" + "_pat_" + tail, "xo" + "xb-" + tail,
+            "s" + "k-" + tail, "gl" + "pat-" + tail, "AI" + "za" + tail,
+            "ey" + "J" + tail + "." + tail + "." + tail,
+        ):
+            self.assertEqual(cs.mask("önce %s sonra" % token), "önce *** sonra")
+        self.assertEqual(cs.mask("Authorization: Bearer " + tail), "Authorization: Bearer ***")
+
+    def test_a_private_key_is_masked_also_when_its_end_is_missing(self):
+        head = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        end = "-----END RSA " + "PRIVATE KEY-----"
+        self.assertEqual(cs.mask("a %s MIIabc def %s b" % (head, end)), "a *** b")
+        self.assertEqual(cs.mask("a %s MIIabc def" % head), "a ***")
+
+    def test_plain_text_stays_as_it_is(self):
+        for text in (
+            "Token sayısı 300K, token: 5000", "şifre değişti mi?", "password alanı boş", "secret-guard hook'u",
+            "bearer token kullan", "https://host:8080/x", "sk-1 ve task-list", "kart akışı kararı",
+        ):
+            self.assertEqual(cs.mask(text), text)
+
+    def test_a_long_text_takes_no_long_time(self):
+        for text in ("password " * 60000, "a:" * 200000, "x" * 500000, "https://" * 60000):
+            started = time.time()
+            cs.mask(text)
+            self.assertLess(time.time() - started, 2, text[:12])
+
+    def test_the_excerpt_is_masked_before_it_is_cut(self):
+        value = "Zx9" * 100
+        out = cs.excerpt("kart " + "x " * 60 + "password=" + value + " y" * 200, "kart")
+        self.assertNotIn("Zx9", out)
+        self.assertLessEqual(len(out), 160)
+        # A match inside the masked value: the excerpt is the start of the text.
+        self.assertTrue(cs.excerpt("baş password=" + value + " son", "zx9").startswith("baş password=***"))
 
 
 class TranscriptTests(Temp):

@@ -468,7 +468,7 @@ class MachinesTests(Base):
         with mock.patch.object(sessions.subprocess, "run", return_value=done) as run:
             result = sessions.fetch_remote(("box", "-p 22 u@h", "~/repo"), 5)
         argv = run.call_args[0][0]
-        self.assertEqual(argv[:6], ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+        self.assertEqual(argv[:6], ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3"])
         self.assertEqual(argv[6:9], ["-p", "22", "u@h"])
         self.assertIn('cd "$HOME"/repo && python3 local-mods/oturum/bin/sessions.py --json --days 5', argv[-1])
         self.assertTrue(result["ok"])
