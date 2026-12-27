@@ -1950,6 +1950,7 @@ rj() { jq -r "$1" "$(ready)" 2>/dev/null; }
 good_env() { # handoff age_s, turn start age_s: notes complete
     new_env; mk_tr "${3:-350000}"; cp_run; HF=$(mk_handoff "$SID" "$1"); mk_detail "$HF" >/dev/null; set_mtime "${HF%.md}.detay.md" $(( $(now) - $1 - 5 )); turn_at "$2"
 }
+cron_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = [] | .session_crons = [{id:"c1"}]')"; }
 bg_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = [{id:"a1"}]')"; }
 
 good_env 10 60; stop_run "$(tline "$HF")"
@@ -1961,11 +1962,7 @@ t_true "ready: time of the flag" test "$(( $(now) - $(rj .ts) ))" -lt 60
 t_eq "ready: no temporary file left" "$(ls "$S" | grep -c 'ready.tmp')" "0"
 run context-pressure.sh "$(cp_batch_json "" a1)"
 t_true "ready: a subagent batch keeps it" test -f "$(ready)"
-run context-pressure.sh "$(cp_prompt_json "/devam")"
-t_true "ready: /devam keeps it" test -f "$(ready)"
-run context-pressure.sh "$(cp_prompt_json "/devamke")"
-t_false "ready: another command removes it" test -e "$(ready)"
-stop_run "$(tline "$HF")"; cp_run
+cp_run
 t_false "ready: a prompt removes it" test -e "$(ready)"
 stop_run "$(tline "$HF")"; run context-pressure.sh "$(cp_batch_json)"
 t_false "ready: a tool batch removes it" test -e "$(ready)"
@@ -1983,6 +1980,9 @@ t_false "COMPACT line: not ready" test -e "$(ready)"
 good_env 10 60; bg_stop "$(tline "$HF")"
 t_eq "background work and CLEAR: silent" "$OUT" ""
 t_false "background work: not ready" test -e "$(ready)"
+good_env 10 60; cron_stop "$(tline "$HF")"
+t_eq "scheduled wake-up and CLEAR: silent" "$OUT" ""
+t_false "scheduled wake-up: not ready" test -e "$(ready)"
 
 # The second end after a reply that was sent back: no second block, the notes decide.
 good_env 10 60; stop_run "$(tline "$HF")" true
@@ -2018,6 +2018,31 @@ t_has "good notes but no line: the notes are named current" "$(reason_of)" "The 
 
 work_env; bg_stop "Ajan çalışıyor."
 t_eq "work without the line, background work: silent" "$OUT" ""
+work_env; cron_stop "Bir sonraki kontrol 20 dakika sonra."
+t_eq "work without the line, scheduled wake-up: silent" "$OUT" ""
+# Work that the notes need not name (a read-only command): the model may leave the notes, and
+# the line in the second end says that they are current.
+good_env 300 60; turec $(( $(now) - 30 )) Bash '{"command":"git log -1"}' >> "$TR"; stop_run "Son commit b84e512."
+t_eq "read-only work without the line: block" "$(dec_of)" "block"
+t_has "read-only work without the line: the notes may stay" "$(reason_of)" "If this turn brought nothing that the notes should say, leave the notes as they are"
+t_has "read-only work without the line: time of the notes" "$(reason_of)" "last written at $(tr_hm "$(file_mt "$HF")") Turkey time"
+stop_run "Tamam." true
+t_false "notes left, second end without the line: not ready" test -e "$(ready)"
+stop_run "$(tline "$HF")" true
+t_eq "notes left, second end with the line: silent" "$OUT" ""
+t_true "notes left, second end with the line: ready" test -f "$(ready)"
+stop_run "Son commit b84e512."; turec $(( $(now) + 5 )) Bash '{"command":"make"}' >> "$TR"; stop_run "$(tline "$HF")" true
+t_false "more work after the reply was sent back: not ready" test -e "$(ready)"
+good_env 30 60; turec $(( $(now) - 10 )) Bash '{"command":"git status"}' >> "$TR"; stop_run "$(tline "$HF")"
+t_eq "old notes with the line: block" "$(dec_of)" "block"
+stop_run "$(tline "$HF")" true
+t_true "old notes with the line, left as they are: ready" test -f "$(ready)"
+good_env 300 60; turec $(( $(now) - 30 )) Bash '{"command":"make"}' >> "$TR"; stop_run "$CLEARLINE"
+t_has "handoff older than the turn: must be written" "$(reason_of)" "Update the handoff now"
+stop_run "$(tline "$HF")" true
+t_false "handoff older than the turn, not written: not ready" test -e "$(ready)"
+work_env; stop_run "x"
+t_no "no notes yet: no offer to leave them" "$(reason_of)" "leave the notes as they are"
 work_env; stop_run "Auto mode notu reddetti. Şunu yaz: Devir notlarını yaz"
 t_eq "work without the line, denied note: silent" "$OUT" ""
 work_env; HF=$(mk_handoff "$SID"); mk_detail "$HF" >/dev/null; stop_run "Auto mode notu reddetti. Şunu yaz: Devir notlarını yaz"
@@ -2039,6 +2064,22 @@ t_true "no work, current notes: ready" test -f "$(ready)"
 good_env 300 60; turec $(( $(now) - 100 )) Bash '{"command":"make"}' >> "$TR"; stop_run "Evet, öyle."
 t_eq "no work in this turn, old notes: silent" "$OUT" ""
 t_false "no work in this turn, old notes: not ready" test -e "$(ready)"
+# A turn that an event started (the result of background work) brings news without a call.
+event_at() { urec $(( $(now) - $1 )) "<task-notification>agent done</task-notification>" >> "$TR"; }
+good_env 300 100; event_at 60; stop_run "Agent bitti, sonuç şu."
+t_eq "event turn, older notes: block" "$(dec_of)" "block"
+t_has "event turn: why" "$(reason_of)" "an event started this turn"
+stop_run "Agent bitti." true
+t_false "event turn, second end without the line and with old notes: not ready" test -e "$(ready)"
+stop_run "$(tline "$HF")" true
+t_true "event turn, second end with the line: ready" test -f "$(ready)"
+new_env; mk_tr 350000; cp_run; event_at 60; stop_run "Agent bitti."
+t_eq "event turn, no notes: block" "$(dec_of)" "block"
+good_env 30 100; event_at 60; stop_run "Agent bitti."
+t_eq "event turn, notes written in it: silent" "$OUT" ""
+t_true "event turn, notes written in it: ready" test -f "$(ready)"
+good_env 300 100; event_at 60; bg_stop "Bir agent daha çalışıyor."
+t_eq "event turn, more background work: silent" "$OUT" ""
 new_env; mk_tr 350000; cp_run; turn_at 60; stop_run "Evet, öyle."
 t_eq "no work, no notes: silent" "$OUT" ""
 t_false "no work, no notes: not ready" test -e "$(ready)"

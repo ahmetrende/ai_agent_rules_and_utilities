@@ -279,6 +279,13 @@ test('/devam: registered, clears and goes on', async ($, on) => {
   expect(w.calls).toEqual(['register devam', 'clear', 'prompt devam (kullanıcı /devam yazdı)'])
 })
 
+test('/devam with a text: the text goes along', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.command.run({ command: 'devam', args: '  önce testleri çalıştır ' } as never)
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual(['clear', 'prompt devam (kullanıcı /devam yazdı). Kullanıcının eklediği metin: önce testleri çalıştır'])
+})
+
 test('/devam twice: one clear, one message', async ($, on) => {
   const w = world($, on, { flag: READY })
   await $.command.run({ command: 'devam', args: '' } as never)

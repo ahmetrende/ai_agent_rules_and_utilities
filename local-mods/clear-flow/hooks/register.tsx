@@ -182,10 +182,15 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'devam' }, async $ => ({
-    text: (await start($, FROM_DEVAM)) ? 'Oturum temizleniyor. İş devir notundan sürecek.' : NOT_READY,
-    isTextDisplayOnly: true as const,
-  }))
+  on('command.run', { command: 'devam' }, async ($, e) => {
+    // The words after /devam are the user's own: the new session must get them.
+    const added = String(e.args ?? '').trim()
+    const text = added ? `${FROM_DEVAM}. Kullanıcının eklediği metin: ${added}` : FROM_DEVAM
+    return {
+      text: (await start($, text)) ? 'Oturum temizleniyor. İş devir notundan sürecek.' : NOT_READY,
+      isTextDisplayOnly: true as const,
+    }
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const value = await read($, ready)

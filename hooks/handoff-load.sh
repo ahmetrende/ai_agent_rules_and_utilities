@@ -563,7 +563,7 @@ ${body}
 
         if jq -n -c --arg ctx "$ctx" --arg sys "$sys" \
             '{systemMessage: $sys, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'; then
-            rm -f "$dir/$sid" "$dir/$sid.offered" "$STATE_DIR/$sid.turn" "$STATE_DIR/$sid.hnote" "${STATE_DIR:?}/${sid:?}.ready"
+            rm -f "$dir/$sid" "$dir/$sid.offered" "$STATE_DIR/$sid.turn" "$STATE_DIR/$sid.hnote" "${STATE_DIR:?}/${sid:?}.ready" "${STATE_DIR:?}/${sid:?}.asked"
             [ -n "$old" ] && rm -f "$dir/$old" "$dir/$old.offered"
             rmdir "$dir" 2>/dev/null
         else

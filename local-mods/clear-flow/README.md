@@ -7,14 +7,14 @@ Bir tur bittiğinde devir notları hazırsa mesaj kutusunun üstünde bir satır
 - **Clear yap ve devam et:** oturumu temizler. Sonra `devam (...)` mesajını gönderir ve iş nottan sürer.
 - **Clear yap, bekle:** yalnız temizler.
 
-`/devam` yazmak ilk düğmeyle aynı işi yapar. Not hazır değilse mod temizlemez ve "clear'a hazırlan" yazmanı ister.
+`/devam` yazmak ilk düğmeyle aynı işi yapar. Arkasına metin yazarsan metin de yeni oturuma gider. Örnek: `/devam önce testleri çalıştır`. Not hazır değilse mod temizlemez ve "clear'a hazırlan" yazmanı ister.
 
 Mod kendiliğinden temizlemez. Temizlemeden hemen önce notun hâlâ hazır olduğunu yeniden denetler.
 
 ## Satır ne zaman çıkmaz
 
 - Not yok, eksik veya son işten eski.
-- Arka planda iş sürüyor. O iş temizlikten sonra da sürerdi.
+- Arka planda iş sürüyor veya zamanlanmış bir uyanma var (`/loop`). O iş temizlikten sonra da sürerdi.
 - Tur sürüyor.
 
 Notun hazır olduğunu `hooks/context-pressure.sh` belirler. Hook, tur biterken `~/.claude/hooks/state/<session_id>.ready` dosyasını yazar. Oturumdaki sonraki olay dosyayı siler.
