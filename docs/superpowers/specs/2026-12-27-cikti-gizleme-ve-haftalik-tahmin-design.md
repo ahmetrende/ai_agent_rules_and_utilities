@@ -1,6 +1,6 @@
 # Komut çıktısında şifre gizleme ve haftalık limit tahmini
 
-Tarih: 2026-12-27. Durum: kullanıcı iki tasarımı da onayladı. Code yazıldı.
+Tarih: 2026-12-27. Durum: kullanıcı iki tasarımı da onayladı. Code yazıldı ve iki makineye kuruldu.
 
 İki özellik birbirinden bağımsızdır. Her biri ayrı commit olur. Biri onaylanmazsa öteki yine yapılabilir.
 
@@ -217,12 +217,19 @@ Tahmin yoksa satır bugünkü gibi kalır. `usage-limit.sh` değişmez. Tahmin h
 
 Kabul denemesi: kurulumdan 12 saat sonra, haftalık hız yüksekse satırda tahmin görünür.
 
+# Kabul denemesi
+
+2026-12-27, Linux makinesi, Claude Code 2.1.354, `claude -p`, kurulu mod, sahte token:
+
+- Başarılı ve hatalı komutta Claude `[hidden: github]` gördü. Hatalı komut hatalı kaldı.
+- Alt agent'ın Bash sonucu da gizlendi.
+- Üç transcript'in hiçbirinde özgün değer yoktu.
+
 # Doğrulanmayanlar
 
-- Mod'un alt agent'ların Bash sonuçlarını da değiştirdiği. Tip dosyası `tool.call` olayının alt agent çağrılarında da geldiğini söylüyor, denenmedi.
-- Kurulu mod'un `claude -p` oturumunda yüklendiği. Deneme `--plugin-dir` ile yapıldı.
 - Gizlenmiş çıktının Desktop ekranında nasıl göründüğü. Transcript'e bakıldı, ekrana bakılmadı.
 - Tahminli satırın SSH oturumunda kesilip kesilmediği.
+- Tahminin canlı oturumda göründüğü. Nokta dosyası kurulumda boştur, ilk tahmin en erken 12 saat sonra gelir.
 
 # Kapsam dışı
 

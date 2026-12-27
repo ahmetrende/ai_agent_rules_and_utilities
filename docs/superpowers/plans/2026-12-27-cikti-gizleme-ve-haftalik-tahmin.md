@@ -34,11 +34,11 @@
 - `dayPart(at: number, nowS: number): string` (`Pzt`, `Pzt sabah`, `bugün akşam`, `bu gece`)
 - Dosya: `<config>/usage-feed/week-<org>_<hesap>.jsonl`, en çok 48 satır, saatte en çok bir satır
 
-- [ ] Testleri yaz: sabit hız, sıfırlanmadan önce dolmama, kısa geçmiş, düşüş, başka pencere, gün bölümü sınırları, bozuk satır, saatte tek satır, `WEEK_STOP2_PCT` okuma, yeniden yükleme
-- [ ] `claude plugin test local-mods/usage` yeni testlerde fail eder
-- [ ] Code'u yaz
-- [ ] Testler geçer, `claude plugin validate` hata vermez
-- [ ] Commit
+- [x] Testleri yaz: sabit hız, sıfırlanmadan önce dolmama, kısa geçmiş, düşüş, başka pencere, gün bölümü sınırları, bozuk satır, saatte tek satır, `WEEK_STOP2_PCT` okuma, yeniden yükleme
+- [x] `claude plugin test local-mods/usage` yeni testlerde fail eder
+- [x] Code'u yaz
+- [x] Testler geçer, `claude plugin validate` hata vermez
+- [x] Commit
 
 ### Task 2: secret-mask mod'u
 
@@ -49,16 +49,16 @@
 - `mask(text: string): { text: string; names: string[] }`
 - `note(names: readonly string[]): string`
 
-- [ ] Testleri yaz: her biçim, bilerek gizlenmeyenler, değişmeyen çıktı, hatalı komut, öteki araçlar, kural hatası, Review Focus 1-3
-- [ ] Testler fail eder, code yazılır, testler geçer
-- [ ] Commit
+- [x] Testleri yaz: her biçim, bilerek gizlenmeyenler, değişmeyen çıktı, hatalı komut, öteki araçlar, kural hatası, Review Focus 1-3
+- [x] Testler fail eder, code yazılır, testler geçer
+- [x] Commit
 
 ### Task 3: kurulum ve dokümanlar
 
 **Files:** Modify `scripts/install_hooks.sh`, `scripts/hooks_settings.py`, `scripts/verify.sh`, `scripts/tests/test_install_hooks.py`, `docs/secret_guard.md`, `docs/usage_mod.md`, `README.md`.
 
-- [ ] `MOD_FILES`, `MOD_DIRS`, `MOD_PLUGINS`, `PLUGIN_IDS`, `EXPECT_MOD_SECRET_MASK` üçüncü mod'u tanır
-- [ ] Kurallar 14 günlük çıktıda yeniden sayılır: oran en çok %0,1
-- [ ] `verify_parallel.sh` bütün takımlarda geçer
-- [ ] Commit, push, iki makinede kurulum ve `--check`
-- [ ] Kabul denemesi: yeni oturumda sahte token gizlenir
+- [x] `MOD_FILES`, `MOD_DIRS`, `MOD_PLUGINS`, `PLUGIN_IDS`, `EXPECT_MOD_SECRET_MASK` üçüncü mod'u tanır
+- [x] Kurallar 14 günlük çıktıda yeniden sayılır: oran en çok %0,1
+- [x] `verify_parallel.sh` bütün takımlarda geçer
+- [x] Commit, push, iki makinede kurulum ve `--check`
+- [x] Kabul denemesi: yeni oturumda sahte token gizlenir
