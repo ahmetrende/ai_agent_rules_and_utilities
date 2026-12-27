@@ -276,7 +276,7 @@ def test_reply_log(src):
     env = Env(src)
     try:
         rc, out, _ = env.event("Stop", last_assistant_message=short_answer(), stop_hook_active=False)
-        report(rc == 0 and out == "", "stop: exit 0, no output (log only)", (rc, out))
+        report(rc == 0 and out == "", "stop: a good answer, exit 0, no output", (rc, out))
         env.event("Stop", last_assistant_message="Bitti, testler geçti.")
         interim = "Testler çalışıyor.\n\n```\n⏳ Arka planda devam ediyor.\n```"
         env.event("Stop", last_assistant_message=interim)
@@ -304,6 +304,69 @@ def test_reply_log(src):
         rc, out, _ = env.event("Stop", last_assistant_message=short_answer())
         report(rc == 0 and out == "", "stop: missing rule_check.py, exit 0")
         report(os.path.isfile(os.path.join(env.state, "rule-watch.log")), "stop: missing rule_check.py logged")
+    finally:
+        env.close()
+
+
+def long_answer(count, tail=""):
+    """A short-format answer with count lines between the rule line and "Senden:"."""
+    body = ["🎯 Sonuç cümlesi."] + ["Satır %d." % number for number in range(2, count + 1)]
+    return "\n".join([RULE] + body + ["", "Senden: bir şey beklenmiyor."]) + tail
+
+
+def reason_of(stdout):
+    """Return the reason of a Stop answer with decision "block", "" for empty output, None when bad."""
+    if not stdout.strip():
+        return ""
+    try:
+        out = json.loads(stdout)
+    except ValueError:
+        return None
+    return out.get("reason") if out.get("decision") == "block" else None
+
+
+def test_send_back(src):
+    env = Env(src)
+    try:
+        def stop(text, session="s1", active=False):
+            rc, out, _ = env.event("Stop", session=session, last_assistant_message=text, stop_hook_active=active)
+            return reason_of(out) if rc == 0 else None
+
+        reason = stop(long_answer(11))
+        report(reason and "11 lines" in reason and "CLEAR" in reason, "send back: 11 lines, the reason has the count", reason)
+        report(env.lines("reply-format.jsonl")[-1].get("sent_back") is True, "send back: logged as sent_back")
+        report(stop(long_answer(11), active=True) == "", "send back: at most once in a turn")
+        last = env.lines("reply-format.jsonl")[-1]
+        report(last.get("again") is True and "sent_back" not in last, "send back: the next answer is logged as again", last)
+        report(stop(long_answer(10)) == "", "send back: 10 lines stay")
+        report("sent_back" not in env.lines("reply-format.jsonl")[-1], "send back: a kept answer has no sent_back")
+        clear = "\n\nCLEAR · ~350K tokens · iş bitti · handoff 14:32 · /p/x-handoff.md"
+        report(stop(long_answer(11, clear)), "send back: a CLEAR line at the end changes nothing")
+
+        block = "\n".join([RULE, "Script aşağıda.", "", "```"] + ["line"] * 40 + ["```", "", "Senden: bir şey beklenmiyor."])
+        report(stop(block) == "", "send back: lines in a code block do not count")
+        report(stop(long_answer(11).replace("Satır 3.", "## Neden")) == "", "send back: a detailed answer stays")
+        report(stop("\n".join(["Satır."] * 20)) == "", "send back: an answer without the rule line stays")
+        report(stop("Handoff yüklendi: x-handoff.md (0 dk önce yazılmış)\n" + long_answer(15)) == "",
+               "send back: the first answer after a handoff stays")
+
+        for prompt in ("detay ver", "Bunu açıkla", "AÇIKLA", "adım adım anlat", "DETAYLI yaz"):
+            env.event("UserPromptSubmit", session="d1", cwd=env.root, prompt=prompt)
+            report(stop(long_answer(20), session="d1") == "", "send back: the user asked for details: %s" % prompt)
+        report(stop(long_answer(20)), "send back: details in one session do not count for another")
+        env.event("UserPromptSubmit", session="d1", cwd=env.root, prompt="devam")
+        report(stop(long_answer(20), session="d1"), "send back: the next prompt ends the request for details")
+
+        env.event("UserPromptSubmit", session="d2", cwd=env.root, prompt="detay")
+        marks = [name for name in os.listdir(os.path.join(env.state, "rule-watch")) if name.startswith("d2.")]
+        for name in marks:
+            os.utime(os.path.join(env.state, "rule-watch", name), (1, 1))
+        env.event("SessionStart", session="s9", cwd=env.root)
+        left = [name for name in os.listdir(os.path.join(env.state, "rule-watch")) if name.startswith("d2.")]
+        report(len(marks) == 2 and not left, "send back: old marks are removed", (marks, left))
+
+        rc, out, _ = env.run(raw="", args=["--report"])
+        report("sent back: 4, too long again: 1" in out, "report: sent back count", out)
     finally:
         env.close()
 
@@ -387,7 +450,7 @@ def main():
         return 2
     src, label = sys.argv[1], sys.argv[2]
     for test in (test_rule_change, test_imports, test_edges, test_skill_log, test_reply_log,
-                 test_trim_and_report, test_direct, test_long_task_section):
+                 test_send_back, test_trim_and_report, test_direct, test_long_task_section):
         try:
             test(src)
         except Exception as error:  # Count a crash as one failure and go on.
