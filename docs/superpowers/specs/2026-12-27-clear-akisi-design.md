@@ -54,9 +54,9 @@ Terminalde ve arka planda iş varken `/clear` process'in içinde çalışır. Mo
 
 - Eşik metni değişir. Bugün "Only at a natural stopping point" der. Yeni metin, eşiği geçen ilk biten turda notları ve CLEAR satırını ister.
 - Eşik üstünde iş yapılan bir tur CLEAR satırı olmadan biterse Stop denetimi yanıtı bir kez geri gönderir.
-- İstisna: uzun görev ve arka planda süren iş.
+- İstisna: uzun görev, arka planda süren iş ve auto mode'un not yazımını reddettiği tur.
 - Bekleyen bir soru istisna değildir. Soru nota yazılır, yeni oturum soruyu tekrar sorar.
-- İş yapılmayan turda (yalnız soru ve cevap) not yeniden yazılmaz.
+- İş yapılmayan turda (yalnız soru ve cevap) not yeniden yazılmaz. Not eski değilse düğmeler yine çıkar.
 - `clear_session` çağrısı artık iş sayılmaz (`JQ_WORK`). Bugün bu çağrı yanıtın gereksiz yere geri gönderilmesine yol açıyor.
 
 ### 2. Hazır bayrağı
