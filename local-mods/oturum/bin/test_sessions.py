@@ -1,10 +1,12 @@
 import calendar
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -211,6 +213,16 @@ class ScanTests(Base):
         self.assertEqual(item["lastRecord"], 1795903200)
         self.assertGreater(item["lastActivity"], item["lastRecord"])
 
+    def test_last_record_is_the_newest_time_when_the_last_line_holds_an_older_one(self):
+        self.session_file(
+            "s1",
+            {"cwd": "/x", "timestamp": "2026-11-28T21:57:19.000Z"},
+            {"type": "user", "timestamp": "2026-11-28T22:00:00.000Z"},
+            {"type": "file-history-snapshot", "snapshot": {"timestamp": "2026-11-28T21:58:00.000Z"}},
+        )
+        item = sessions.collect_local(FIXED_DATE_DAYS)["sessions"][0]
+        self.assertEqual(item["lastRecord"], 1795903200)
+
     def test_the_window_uses_the_last_record(self):
         old = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - 10 * 86400))
         self.session_file("stale", {"cwd": "/x", "timestamp": old + ".000Z"}, {"type": "cost-state"})
@@ -224,6 +236,113 @@ class ScanTests(Base):
         self.assertEqual(
             [s["sessionId"] for s in sessions.collect_local(7)["sessions"]], ["newer", "older"]
         )
+
+
+class CacheTests(Base):
+    """The scan of an unchanged transcript comes from <config>/oturum-cache.json."""
+
+    def setUp(self):
+        super().setUp()
+        self.path = os.path.join(self.cfg, "oturum-cache.json")
+
+    def collect(self, days=3):
+        """(the session rows, the number of transcripts that were read)."""
+        with mock.patch.object(sessions, "scan_transcript", wraps=sessions.scan_transcript) as scan:
+            rows = sessions.collect_local(days)["sessions"]
+        return rows, scan.call_count
+
+    def test_an_unchanged_transcript_is_read_once(self):
+        self.session_file("s1", {"cwd": "/x", "aiTitle": "Bir"}, say("ilk mesaj", "2026-11-28T22:00:00Z"))
+        first, reads = self.collect(FIXED_DATE_DAYS)
+        self.assertEqual(reads, 1)
+        again, reads = self.collect(FIXED_DATE_DAYS)
+        self.assertEqual(reads, 0)
+        self.assertEqual(again, first)
+        self.assertEqual(again[0]["lastPrompts"], ["ilk mesaj"])
+
+    def test_a_transcript_that_changed_is_read_again(self):
+        path = self.session_file("s1", {"cwd": "/x", "aiTitle": "Bir"})
+        self.collect()
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(transcript({"aiTitle": "İki"}))
+        rows, reads = self.collect()
+        self.assertEqual(reads, 1)
+        self.assertEqual(rows[0]["title"], "İki")
+
+    def test_the_same_size_with_a_new_time_is_read_again(self):
+        path = self.session_file("s1", {"cwd": "/x", "aiTitle": "Bir"})
+        self.collect()
+        write(path, transcript({"cwd": "/x", "aiTitle": "Two"}), mtime=time.time() - 60)
+        rows, reads = self.collect()
+        self.assertEqual((reads, rows[0]["title"]), (1, "Two"))
+
+    def test_the_handoff_is_looked_up_on_every_read(self):
+        self.session_file("s1", {"cwd": self.work})
+        # is_dir keeps its answers while the script runs, so the folder is there from the start.
+        os.makedirs(os.path.join(self.work, ".claude"))
+        self.assertIsNone(self.collect()[0][0]["handoff"])
+        write(os.path.join(self.work, ".claude", "x-handoff-s1.md"), "# Not\n")
+        rows, reads = self.collect()
+        self.assertEqual(reads, 0)
+        self.assertTrue(rows[0]["handoff"]["path"].endswith("x-handoff-s1.md"))
+
+    def test_a_bot_is_counted_without_a_second_look_at_its_file(self):
+        self.session_file("bot", {"cwd": "/b", "entrypoint": "sdk-py"})
+        self.assertEqual(sessions.collect_local(3)["botsHidden"], 1)
+        with mock.patch.object(sessions, "is_bot", side_effect=AssertionError("read again")):
+            self.assertEqual(sessions.collect_local(3)["botsHidden"], 1)
+
+    def test_only_the_user_can_read_the_file(self):
+        self.session_file("s1", {"cwd": "/x"})
+        self.collect()
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        self.assertEqual([n for n in os.listdir(self.cfg) if n.startswith("oturum-cache")], ["oturum-cache.json"])
+
+    def test_a_deleted_or_old_transcript_leaves_the_file(self):
+        gone = self.session_file("gone", {"cwd": "/x"})
+        old = self.session_file("old", {"cwd": "/x"}, mtime=time.time() - 40 * 86400)
+        kept = self.session_file("kept", {"cwd": "/x"}, mtime=time.time() - 20 * 86400)
+        self.collect(60)
+        os.remove(gone)
+        self.session_file("new", {"cwd": "/x"})
+        self.collect(3)
+        with open(self.path, encoding="utf-8") as handle:
+            names = {os.path.basename(path) for path in json.load(handle)["files"]}
+        self.assertNotIn(os.path.basename(old), names)
+        self.assertEqual(names, {os.path.basename(kept), "new.jsonl"})
+
+    def test_a_cache_of_another_script_version_or_a_broken_one_is_not_used(self):
+        self.session_file("s1", {"cwd": "/x", "aiTitle": "Bir"})
+        self.collect()
+        with open(self.path, encoding="utf-8") as handle:
+            good = json.load(handle)
+        entry = next(iter(good["files"]))
+        for bad in (
+            json.dumps(dict(good, script="another")),
+            "not json",
+            "[]",
+            json.dumps(dict(good, files=[])),
+            json.dumps(dict(good, files={entry: "x"})),
+            json.dumps(dict(good, files={entry: good["files"][entry][:2] + [["short"]]})),
+        ):
+            write(self.path, bad)
+            rows, reads = self.collect()
+            self.assertEqual((reads, rows[0]["title"]), (1, "Bir"), bad[:60])
+
+    def test_a_folder_that_cannot_be_written_does_not_stop_the_list(self):
+        self.session_file("s1", {"cwd": "/x"})
+        with mock.patch.object(sessions.os, "replace", side_effect=OSError("read-only")):
+            rows, _ = self.collect()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual([n for n in os.listdir(self.cfg) if n.startswith("oturum-cache")], [])
+
+    def test_nothing_is_written_when_nothing_changed(self):
+        self.session_file("s1", {"cwd": "/x"})
+        self.collect()
+        before = os.stat(self.path).st_mtime_ns
+        with mock.patch.object(sessions.os, "replace", side_effect=AssertionError("written")):
+            self.collect()
+        self.assertEqual(os.stat(self.path).st_mtime_ns, before)
 
 
 class BotTests(Base):
@@ -356,6 +475,39 @@ class MachinesTests(Base):
         self.assertEqual(result["sessions"], [{"sessionId": "a"}])
         # An older script on the other machine sends no count.
         self.assertEqual(result["botsHidden"], 0)
+
+    def test_a_slow_machine_ends_before_the_pane_stops_the_script(self):
+        # register.tsx stops the list after TIMEOUT_MS: a slow machine must be an error row by then.
+        with open(os.path.join(HERE, "..", "hooks", "register.tsx"), encoding="utf-8") as handle:
+            pane = int(re.search(r"^const TIMEOUT_MS = ([\d_]+)$", handle.read(), re.M).group(1)) / 1000
+        slow = subprocess.TimeoutExpired("ssh", 1)
+        with mock.patch.object(sessions.subprocess, "run", side_effect=slow) as run:
+            result = sessions.fetch_remote(("box", "u@h", "~/repo"), 3)
+        limit = run.call_args[1]["timeout"]
+        self.assertLessEqual(limit, pane - 10)
+        self.assertEqual(result["error"], "ssh timeout (%d s)" % limit)
+        with mock.patch.object(sessions.subprocess, "run", side_effect=slow) as run:
+            sessions.fetch_remote_search(("box", "u@h", "~/repo"), "kart")
+        self.assertEqual(run.call_args[1]["timeout"], 120)
+
+    def test_the_other_machines_are_read_while_this_one_is_scanned(self):
+        write(
+            os.path.join(self.root, "repo", "local", "machines.md"), "- one: `ssh a@b`, repo yolu `~/r`\n",
+        )
+        asked = threading.Event()
+
+        def fake_fetch(machine, days):
+            asked.set()
+            return {"name": machine[0], "host": None, "ok": True, "error": None, "sessions": [], "botsHidden": 0}
+
+        def slow_scan(days):
+            self.assertTrue(asked.wait(5), "the SSH read waited for the local scan")
+            return {"host": "me", "generated": 1, "sessions": [], "botsHidden": 0}
+
+        with mock.patch.object(sessions, "fetch_remote", side_effect=fake_fetch), \
+                mock.patch.object(sessions, "collect_local", side_effect=slow_scan):
+            data = sessions.collect_all(3)
+        self.assertEqual([m["ok"] for m in data["machines"]], [True, True])
 
     def test_fetch_remote_keeps_the_bot_count(self):
         payload = json.dumps({"host": "box", "generated": 1, "sessions": [], "botsHidden": 4})

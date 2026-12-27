@@ -203,6 +203,13 @@ class TranscriptTests(Temp):
         # The pool gave every result: the serial fallback did not run.
         self.assertEqual(pooled, [3])
 
+    def test_scan_many_starts_its_processes_without_a_fork(self):
+        # The SSH threads of a search run at this time: a fork of a process with threads can lock.
+        paths = [self.file("a.jsonl", jsonl(say("kart a"))), self.file("b.jsonl", jsonl(say("kart b")))]
+        with mock.patch.object(cs.concurrent.futures, "ProcessPoolExecutor", side_effect=OSError) as pool:
+            cs.scan_many(paths, ["kart"], workers=2)
+        self.assertEqual(pool.call_args[1]["mp_context"].get_start_method(), "spawn")
+
     def test_transcript_meta_and_first_cwd(self):
         path = self.file("t.jsonl", jsonl(
             {"type": "user", "cwd": "/w/a"}, {"aiTitle": "Başlık"}, org("aaaaaaaa-1111"), {"cwd": "/w/b"},
@@ -256,6 +263,16 @@ class TextFileTests(Temp):
         found = cs.find_notes([home], cfg, [os.path.join(self.root, "srv", ".claude")])
         self.assertEqual({path: kind for kind, path, _ in found}, keep)
         self.assertEqual(sorted(sid for _, _, sid in found), ["s1", "s1", "s4", "s7", "s8"])
+
+    def test_a_session_name_that_holds_handoff_does_not_change_the_session_id(self):
+        home = os.path.join(self.root, "home")
+        folder = os.path.join(home, "p", ".claude")
+        for name in ("x-handoff-summary-handoff-s1.md", "x-handoff-summary-handoff-s1.detay.md"):
+            write(os.path.join(folder, name), "x")
+        found = cs.find_notes([home], os.path.join(home, ".claude"))
+        self.assertEqual([(kind, sid) for kind, _, sid in found], [("detay", "s1"), ("not", "s1")])
+        dump = self.file("cfg/handoff-dumps/x-handoff-summary-handoff-s1.transcript.md", "x")
+        self.assertEqual(cs.find_dumps(os.path.join(self.root, "cfg")), {"s1": [dump]})
 
     def test_find_notes_survives_locked_folders_and_link_loops(self):
         home = os.path.join(self.root, "home")

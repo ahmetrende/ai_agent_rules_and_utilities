@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """List Claude sessions and the metadata of their last handoff notes.
 
-Python 3 standard library only. Read-only: nothing is written or changed.
+Python 3 standard library only. It changes no session, note or setting. It writes one file: the
+scan results of the transcripts, <config>/oturum-cache.json (see load_cache).
 
 Usage:
   sessions.py --json [--days N]        This machine as JSON (default 3 days).
@@ -21,6 +22,7 @@ import collections
 import concurrent.futures
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -28,6 +30,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 try:
@@ -40,7 +43,11 @@ SCRIPT = os.path.abspath(__file__)
 TR_OFFSET = 10800
 DEFAULT_DAYS = 3
 READ_FIRST_JSON = 200
+# Seconds for one machine. The pane stops a search after 150 s and the list after 90 s
+# (register.tsx SEARCH_TIMEOUT_MS and TIMEOUT_MS). The list limit is lower, so that one slow
+# machine is an error row: before 2026-12-27 it was 120 s and the pane lost every machine.
 SSH_TIMEOUT = 120
+LIST_SSH_TIMEOUT = 75
 MACHINE_PATTERN = re.compile(r"^- (.+): `ssh ([^`]+)`, repo yolu `([^`]+)`")
 
 CUSTOM_TITLE = re.compile(rb'"customTitle"\s*:\s*"((?:[^"\\]|\\.)*)"')
@@ -122,10 +129,14 @@ def decode(raw):
         return None
 
 
+# What scan_transcript answers for a file it cannot read, and for one without records.
+EMPTY_SCAN = [None, None, None, None, None, None, False, None, None, []]
+
+
 def scan_transcript(path):
     """Return (customTitle, aiTitle, cwd, gitBranch, organization id, first activity, has prompt,
     start cwd, last record, last prompts). The first five are the newest value or None. Last record is the
-    epoch of the last record time: a session end or /clear appends a cost record without a time,
+    epoch of the newest record time: a session end or /clear appends a cost record without a time,
     so the file time can be minutes or days later than the last real activity. Start cwd is the first cwd: the
     folder the session was opened in. A session can move to a subfolder (for example .claude),
     and the handoff is still in the start folder. First activity is the epoch of the first
@@ -154,7 +165,7 @@ def scan_transcript(path):
                             stamp = None
                         if stamp is not None:
                             first = first if first is not None else stamp
-                            last = stamp
+                            last = stamp if last is None else max(last, stamp)
                 if b'"customTitle"' in line:
                     match = CUSTOM_TITLE.search(line)
                     if match:
@@ -177,7 +188,7 @@ def scan_transcript(path):
                     if match:
                         org = decode(match.group(1)) or org
     except OSError:
-        return None, None, None, None, None, None, False, None, None, []
+        return tuple(EMPTY_SCAN[:-1]) + ([],)
     return custom, ai, cwd, branch, org, first, prompt, start, last, list(typed)
 
 
@@ -521,12 +532,90 @@ def trusted_live(item, mtime):
     return item
 
 
+# ---------------------------------------------------------------- scan cache
+
+# The pane reads the list every 10 s after a bulk request, and a read of 7 days took 7 s
+# (2026-12-27, 122 sessions), most of it for transcripts that did not change. So the scan result
+# of a transcript is kept with the size and time of its file. The file holds titles, folders and
+# the last prompts (cut), all copied from the transcripts: only the user can read it, and an entry
+# leaves it when its transcript is deleted or older than CACHE_KEEP_S.
+CACHE_NAME = "oturum-cache.json"
+# The widest window of the pane (register.tsx DAY_OPTIONS).
+CACHE_KEEP_S = 30 * 86400
+# The result kept for a bot session (is_bot).
+BOT_MARK = "bot"
+
+
+def script_mark():
+    """A mark of this script's text, or None. A cache of another version is not used: a change of
+    the scan makes the old results wrong."""
+    try:
+        with open(SCRIPT, "rb") as handle:
+            return hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def load_cache(cfg, mark):
+    """{transcript path: [size, time in ns, scan result or BOT_MARK]} from <config>/CACHE_NAME.
+    Empty when there is no such file, it is broken or another version of the script wrote it."""
+    try:
+        with open(os.path.join(cfg, CACHE_NAME), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    if not mark or not isinstance(data, dict) or data.get("script") != mark:
+        return {}
+    files = data.get("files")
+    if not isinstance(files, dict):
+        return {}
+    return {path: entry for path, entry in files.items() if is_cache_entry(entry)}
+
+
+def is_cache_entry(entry):
+    if not isinstance(entry, list) or len(entry) != 3:
+        return False
+    result = entry[2]
+    return result == BOT_MARK or (isinstance(result, list) and len(result) == len(EMPTY_SCAN))
+
+
+def save_cache(cfg, mark, files):
+    """Replace the cache file in one step. A failure costs only the time of the next scan."""
+    if not mark:
+        return
+    temp = None
+    try:
+        # mkstemp makes the file with mode 600.
+        handle, temp = tempfile.mkstemp(prefix=CACHE_NAME + ".", dir=cfg)
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump({"script": mark, "files": files}, out)
+        os.replace(temp, os.path.join(cfg, CACHE_NAME))
+    except OSError:
+        if temp:
+            try:
+                os.unlink(temp)
+            except OSError:
+                pass
+
+
+def scan_entry(path, info, old):
+    """The cache entry of a transcript: old when the file did not change since, else a new scan."""
+    if old and old[0] == info.st_size and old[1] == info.st_mtime_ns:
+        return old
+    result = BOT_MARK if is_bot(path) else list(scan_transcript(path))
+    return [info.st_size, info.st_mtime_ns, result]
+
+
 # ---------------------------------------------------------------- collect
 
 
 def collect_local(days):
     cfg = config_dir()
-    cutoff = time.time() - days * 86400
+    now = time.time()
+    cutoff = now - days * 86400
+    mark = script_mark()
+    cached = load_cache(cfg, mark)
+    keep = {}
     try:
         live = live_sessions(cfg)
     except Exception:
@@ -537,13 +626,19 @@ def collect_local(days):
     for path in glob.glob(os.path.join(glob.escape(cfg), "projects", "*", "*.jsonl")):
         try:
             info = os.stat(path)
+            entry = cached.get(path)
+            if info.st_mtime >= cutoff:
+                entry = scan_entry(path, info, entry)
+            # An empty result can be a file that could not be read this time.
+            if entry and entry[2] != EMPTY_SCAN and info.st_mtime >= now - CACHE_KEEP_S:
+                keep[path] = entry
             if info.st_mtime < cutoff:
                 continue
-            if is_bot(path):
+            if entry[2] == BOT_MARK:
                 bots += 1
                 continue
             session_id = os.path.basename(path)[: -len(".jsonl")]
-            custom, ai, cwd, branch, org, first, prompt, start, last, typed = scan_transcript(path)
+            custom, ai, cwd, branch, org, first, prompt, start, last, typed = entry[2]
             # The window counts the last real activity, not a later cost record.
             if last is not None and last < cutoff:
                 continue
@@ -583,6 +678,8 @@ def collect_local(days):
             )
         except Exception:
             continue
+    if keep != cached:
+        save_cache(cfg, mark, keep)
     sessions.sort(key=lambda item: item["lastActivity"], reverse=True)
     return {"host": short_host(), "generated": int(time.time()), "sessions": sessions, "botsHidden": bots}
 
@@ -611,7 +708,7 @@ def remote_cd_path(path):
     return shlex.quote(path)
 
 
-def run_remote(machine, args):
+def run_remote(machine, args, timeout=SSH_TIMEOUT):
     """Run sessions.py with args on a machine over SSH. Return (data, error): data is the
     last output line that starts with "{", decoded, or None with a short error."""
     name, ssh_args, repo_path = machine
@@ -626,10 +723,10 @@ def run_remote(machine, args):
             capture_output=True,
             text=True,
             errors="replace",
-            timeout=SSH_TIMEOUT,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return None, "ssh timeout (%d s)" % SSH_TIMEOUT
+        return None, "ssh timeout (%d s)" % timeout
     except Exception as error:
         return None, str(error).splitlines()[0] if str(error) else type(error).__name__
     if done.returncode != 0:
@@ -652,7 +749,7 @@ def run_remote(machine, args):
 
 def fetch_remote(machine, days):
     result = {"name": machine[0], "host": None, "ok": False, "error": None, "sessions": [], "botsHidden": 0}
-    data, error = run_remote(machine, "--json --days %d" % days)
+    data, error = run_remote(machine, "--json --days %d" % days, LIST_SSH_TIMEOUT)
     if error is None and not isinstance(data.get("sessions"), list):
         error = "çıktı JSON değil"
     if error:
@@ -714,7 +811,12 @@ def load_machines():
 
 
 def collect_all(days):
-    local = collect_local(days)
+    """This machine and the machines of local/machines.md, at the same time."""
+    machines, notes = load_machines()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(8, len(machines)))) as pool:
+        futures = [pool.submit(fetch_remote, machine, days) for machine in machines]
+        local = collect_local(days)
+        remote = [future.result() for future in futures]
     machines_out = [
         {
             "name": local_name(local["host"]),
@@ -725,10 +827,7 @@ def collect_all(days):
             "botsHidden": local["botsHidden"],
         }
     ]
-    machines, notes = load_machines()
-    if machines:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(machines))) as pool:
-            machines_out.extend(pool.map(lambda item: fetch_remote(item, days), machines))
+    machines_out.extend(remote)
     drop_copies(machines_out)
     return {"generated": local["generated"], "machines": machines_out, "notes": notes}
 

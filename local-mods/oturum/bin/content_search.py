@@ -8,6 +8,7 @@ import calendar
 import concurrent.futures
 import json
 import mmap
+import multiprocessing
 import os
 import re
 import time
@@ -40,8 +41,9 @@ SKIP_MARKS = (b'"tool_result"', b'"type":"attachment"', b'"type":"api-request-bl
 
 NOTE_DEPTH = 6
 SKIP_DIRS = frozenset({"node_modules", ".git", "Library", ".Trash", ".cache", ".npm", "worktrees"})
-NOTE_NAME = re.compile(r"handoff-([^./]+?)(\.detay)?\.md$")
-DUMP_NAME = re.compile(r"handoff-([^./]+?)\.transcript\.md$")
+# The session id follows the last "handoff-": the session name before it can hold the word too.
+NOTE_NAME = re.compile(r".*handoff-([^./]+?)(\.detay)?\.md$")
+DUMP_NAME = re.compile(r".*handoff-([^./]+?)\.transcript\.md$")
 MEMORY_NAME = re.compile(r"^name:\s*(.+?)\s*$", re.MULTILINE)
 
 
@@ -293,12 +295,16 @@ def _job(job):
 
 def scan_many(paths, words, workers=None):
     """scan_transcript_file() for each path, in path order. Worker processes share the work.
-    When the pool cannot start or breaks, this process does all of it."""
+    When the pool cannot start or breaks, this process does all of it. The workers start with
+    "spawn", also on Linux, where the default was a fork until Python 3.14: the SSH threads of the
+    search run now, and a fork of a process with threads can lock."""
     jobs = [(path, words) for path in paths]
     count = workers if workers else min(MAX_WORKERS, os.cpu_count() or 1)
     if count > 1 and len(jobs) > 1:
         try:
-            with concurrent.futures.ProcessPoolExecutor(max_workers=count) as pool:
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=count, mp_context=multiprocessing.get_context("spawn")
+            ) as pool:
                 return list(pool.map(_job, jobs, chunksize=8))
         except Exception:
             pass
