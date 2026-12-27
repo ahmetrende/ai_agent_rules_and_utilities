@@ -1,6 +1,6 @@
 # Clear akışı: tek tıkla temizle ve devam et
 
-Tarih: 2026-12-27. Durum: code yazıldı ve testleri geçti. Kabul denemesi (Desktop'ta iki düğme ve `/devam`) yapılmadı.
+Tarih: 2026-12-27. Durum: code yazıldı, testleri geçti ve iki makineye kuruldu. Desktop'ta "Clear yap ve devam et" düğmesi denendi ve çalıştı. "Clear yap, bekle" düğmesi ve `/devam` Desktop'ta denenmedi.
 
 ## Amaç
 
@@ -34,11 +34,17 @@ Desktop denemesi, Claude Code 2.1.355, atılacak bir oturum:
 - Uygulama yeni oturum kimliğini aynı oturuma bağladı. Oturumun adı değişmedi. Remote Control açık kaldı.
 - Deneme modunun kopyalanmasını auto mode önce reddetti ("Undermining Oversight"). Kullanıcı izin verince deneme sürdü.
 
+Desktop kabul denemesi, kurulu mod, gerçek bir oturum (27.12.2026, 18:39 TR):
+
+- Kullanıcı "Clear yap ve devam et" düğmesine bastı. Oturum temizlendi. Devam mesajı yaklaşık 2 saniye sonra gitti.
+- Biten oturumun notu yüklendi. Yeni oturum sıradaki adımı nottan buldu.
+- Eski konuşma ekrandan silindi. "Undo clear" düğmesi çıkmadı. (Kullanıcının gözlemi.)
+
 Desktop uygulaması, log ve uygulama paketi (yalnız okundu):
 
 - Desktop'ta yazılan `/clear`, Claude Code process'ini kapatıyor. Uygulama yeni process'i ancak yeni bir mesaj gelince açıyor. Log'daki 239 clear'ın 239'unda process'ten önce bir mesaj var.
 - Arka planda iş sürerken uygulama `/clear` komutunu process'e gönderebiliyor. Bu yol kodda görüldü, denenmedi.
-- Uygulama, process'in kendi temizliğini bildiren `conversation_reset` olayını tanıyor. Koda göre eski konuşma ekrandan silinmeyebilir.
+- Uygulama, process'in kendi temizliğini bildiren `conversation_reset` olayını tanıyor. Koda göre eski konuşma ekrandan silinmeyebilirdi. Kabul denemesinde silindi.
 
 ## Plandan sapma: elle yazılan `/clear`
 

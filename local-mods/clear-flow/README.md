@@ -27,8 +27,8 @@ Bunun sonuçları:
 
 - Yeni skill'ler gelir: mod temizlikten sonra `/reload-skills` çalıştırır.
 - Yeni kurulan bir mod gelmez. Claude Code bir modun `/reload-plugins` çalıştırmasını reddeder. Komutu sen yaz. Claude Code güncellemesi için `/clear` yaz.
-- Eski konuşma Desktop ekranında kalabilir. Bağlam yine de sıfırlanır.
-- Uygulamanın "Undo clear" düğmesi çıkmayabilir. (Denenmedi.)
+- Eski konuşma Desktop ekranından silinir.
+- Uygulamanın "Undo clear" düğmesi çıkmaz.
 
 Terminalde `/clear` Claude Code'u kapatmaz. Not hazırsa mod orada `/clear` sonrasında da işi sürdürür.
 
