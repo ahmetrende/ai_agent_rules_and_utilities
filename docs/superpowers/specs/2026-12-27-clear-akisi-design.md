@@ -1,6 +1,6 @@
 # Clear akışı: tek tıkla temizle ve devam et
 
-Tarih: 2026-12-27. Durum: kullanıcı akışı onayladı. Code yazılmadı. Desktop denemesi açık.
+Tarih: 2026-12-27. Durum: kullanıcı akışı onayladı. Motor ve Desktop denemeleri geçti. Code yazılmadı.
 
 ## Amaç
 
@@ -12,7 +12,7 @@ Bağlam 300K token'ı geçince ilk biten turda her şey hazır olur. Kullanıcı
 |---|---|
 | Yer | Mesaj kutusunun üstünde iki düğme: "Clear yap ve devam et", "Clear yap, bekle" |
 | Düğmenin çıkmadığı durum | Not hazır değil veya arka planda iş var |
-| Elle yazılan `/clear` | İş yine kendiliğinden sürsün. Desktop'ta bu yapılamıyor, bkz. "Plandan sapma" |
+| Elle yazılan `/clear` | İş yine kendiliğinden sürsün. Desktop'ta `/clear` ile yapılamıyor. Kullanıcı yerine `/devam` komutunu seçti |
 | Yeni oturum | İstenen veya onaylanan adıma sormadan başlar. Prod, silme ve onaysız adım yine sorulur |
 | Hook'un tanıyacağı sözler | "clear'a hazırlan", "cleara hazırlan" |
 
@@ -28,6 +28,12 @@ Motor denemeleri Linux makinesinde Claude Code 2.1.354 ile, `claude -p` ve strea
 - Mod temizlikten 1 saniye sonra `$.prompt.submit` ile mesaj gönderdi. Yeni tur başladı. İlk yanıt `Handoff yüklendi: …` satırıyla geldi.
 - `asUser` olmadan da çalışıyor. Bu durumda Claude mesajı mod'un adıyla görüyor.
 
+Desktop denemesi, Claude Code 2.1.355, atılacak bir oturum:
+
+- Mod oturumu temizledi ve 1 saniye sonra mesaj gönderdi. Yeni tur kendiliğinden başladı.
+- Uygulama yeni oturum kimliğini aynı oturuma bağladı. Oturumun adı değişmedi. Remote Control açık kaldı.
+- Deneme modunun kopyalanmasını auto mode önce reddetti ("Undermining Oversight"). Kullanıcı izin verince deneme sürdü.
+
 Desktop uygulaması, log ve uygulama paketi (yalnız okundu):
 
 - Desktop'ta yazılan `/clear`, Claude Code process'ini kapatıyor. Uygulama yeni process'i ancak yeni bir mesaj gelince açıyor. Log'daki 239 clear'ın 239'unda process'ten önce bir mesaj var.
@@ -38,10 +44,7 @@ Desktop uygulaması, log ve uygulama paketi (yalnız okundu):
 
 İlk plan şuydu: uygulama `/clear` sonrası Claude Code'u yeniden açar, mod o anda "devam" gönderir. Ölçüm bunu çürüttü. `/clear` sonrası çalışan bir process yok, mod da yok.
 
-Seçenekler:
-
-1. Mod `/devam` komutunu ekler (önerilen). Komut ilk düğmeyle aynı işi yapar: temizler ve sürdürür. `/clear` bugünkü gibi kalır, sonra "devam" yazılır.
-2. Yalnız düğmeler. Elle yazılan yol `/clear` ve "devam" olarak kalır.
+Kullanıcının seçimi: mod `/devam` komutunu ekler. Komut ilk düğmeyle aynı işi yapar: temizler ve sürdürür. `/clear` bugünkü gibi kalır, sonra "devam" yazılır.
 
 Terminalde ve arka planda iş varken `/clear` process'in içinde çalışır. Mod bu durumda işi kendisi sürdürür.
 
@@ -69,6 +72,7 @@ Ayrı mod olmasının nedeni, hatasının öteki modları etkilememesidir.
 - `AbovePrompt` satırı: `~350K · not 14:42` ve iki düğme. Mod satırı yalnız hazır bayrağı varken çizer.
 - "Clear yap ve devam et": mod `clear` çalıştırır, `session.end` olayını bekler, sonra devam mesajını gönderir.
 - "Clear yap, bekle": mod yalnız `clear` çalıştırır.
+- `/devam`: ilk düğmenin aynısı. Bayrak yoksa temizlemez ve nedenini yazar.
 - Mod düğmeye basılınca bayrağı yeniden okur. Bayrak yoksa temizlemez, kısa bir uyarı gösterir.
 - Mod aynı bayrakla iki kez temizlemez.
 - Temizlik hata verirse mod devam mesajını göndermez.
@@ -107,17 +111,15 @@ Mod testleri (`claude plugin test`):
 3. `clear` hata verirse mesaj gitmez.
 4. Çift tıklama tek `clear` üretir.
 5. Kullanıcının kendi mesajı devam mesajını iptal eder.
-6. `reason` değeri `clear` olmayan bitişte mesaj gitmez.
+6. `/devam` bayrak varken temizler ve sürdürür. Bayrak yokken yalnız uyarı yazar.
+7. `reason` değeri `clear` olmayan bitişte mesaj gitmez.
 
-Kabul denemesi: atılacak bir Desktop oturumunda iki düğme.
+Kabul denemesi: atılacak bir Desktop oturumunda iki düğme ve `/devam`.
 
 ## Doğrulanmayanlar
 
-- Mod'un kendi temizliğinin Desktop oturumunda çalıştığı. Deneme oturumu açıldı. Auto mode deneme modunun kopyalanmasını reddetti ("Undermining Oversight"). Kullanıcının izni bekleniyor.
 - Temizlikten sonra eski konuşmanın Desktop ekranında kalıp kalmadığı.
 - Düğmelerin Desktop'ta ve SSH oturumunda görünüşü.
-
-Desktop denemesi başarısız olursa yedek yol: düğme mesaj kutusuna metni hazır yazar, temizliği ve "devam"ı kullanıcı kendisi yapar.
 
 ## Kapsam dışı
 
