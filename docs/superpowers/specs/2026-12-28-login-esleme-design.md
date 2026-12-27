@@ -1,6 +1,6 @@
 # Login eşleme: iki login'de aynı sohbet
 
-Tarih: 2026-12-28. Durum: deneme geçti, kullanıcı kararları verildi. Code yazılmadı.
+Tarih: 2026-12-28. Durum: araç yazıldı (`scripts/login_sync.py`), testler geçti. Gerçek kayıtlarla henüz çalışmadı. Kullanım: [docs/login_esleme.md](../../login_esleme.md).
 
 ## Amaç
 
@@ -52,13 +52,15 @@ Tek script: `scripts/login_sync.py` (yalnız Python standart kütüphanesi, 3.9)
 10. **Koruma:** Kayıtta beklenen alanlar yoksa script yazmaz ve log'a yazar. Uygulama güncellemesi kayıt biçimini bozarsa bu devreye girer.
 11. **Kapatma:** `./install.sh --login-sync off`. Yedekten geri dönme komutu da bulunur.
 
-## Code yazılırken çözülecekler
+## Code yazılırken çözülenler
 
-- SSH makinesinde tur sürerken login değişirse iki süreç aynı sohbete yazabilir. Önce atılacak bir oturumla ölçülecek. Koruma seçenekleri: süren turu öteki login'de göstermemek veya kullanıcıyı uyarmak.
-- Arşivleme: bir login'de arşivlenen oturum ötekinde de arşivlensin mi? Öneri: evet.
-- `/clear` sonrası yeni transcript kimliği taşınır. Bu yol yalnız geçici kopyada denendi.
-- HIPAA işaretli organizasyonun oturumuna dokunulmaz.
-- Üst ve alt oturum bağı (`spawnedFrom`) öteki login'de anlamsızdır. Taşınmaz.
+- **SSH'ta süren tur:** Uygulamanın code'u okundu (19.56994.1). Kayıtta `sshRemoteProcessId` var ama `sshReattach` yoksa uygulama o süreci sonlandırır, sonra yenisini başlatır. Script bu yüzden süreç kimliğini taşır ve `sshReattach` alanını siler. İki süreç aynı sohbete yazmaz. Süren tur, oturum yeni login'de açılınca kesilir. Kullanıcı macOS bildirimiyle uyarılır. Bu yol gerçek bir geçişte henüz denenmedi.
+- Yeni login'de tur çalışmadıysa eski login'deki `sshReattach` kalır. Dönünce uygulama eski sürece yeniden bağlanır.
+- Eşlemeden önce var olan ikinci sohbetin SSH süreci makinede kalabilir. Script onu durdurmaz.
+- Arşivleme öteki login'e geçer. Uygulamanın `archived-sessions.idx` dosyası, arşivden çıkan oturum için güncellenir.
+- Silinen eş yeniden açılmaz.
+- Üst ve alt oturum bağı (`spawnedFrom`) taşınmaz.
+- Ayardaki iki login dışında hiçbir organizasyona dokunulmaz.
 
 ## Kabul
 

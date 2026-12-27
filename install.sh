@@ -33,6 +33,10 @@
 # scripts/install_uzun_gorev.sh and asks before it uses sudo. A normal install only links
 # the skill. See docs/uzun_gorev.md.
 #
+# The login sync is a separate, optional step for a Mac with two logins of the desktop app:
+# "./install.sh --login-sync [plan | status | off | restore]". It installs a launchd service
+# of the user with scripts/install_login_sync.sh. See docs/login_esleme.md.
+#
 # Run it again after you move the repo or after "git pull". It is safe to run
 # more than once.
 #
@@ -63,7 +67,7 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  echo "usage: install.sh [--check | --status [--all] | --preflight | --prune-backups [N] [--delete] | --uzun-gorev [--no-service]]" >&2
+  echo "usage: install.sh [--check | --status [--all] | --preflight | --prune-backups [N] [--delete] | --uzun-gorev [--no-service] | --login-sync [plan | status | off | restore]]" >&2
   exit 2
 }
 if [[ "${1-}" == "--status" ]]; then
@@ -73,6 +77,10 @@ fi
 if [[ "${1-}" == "--uzun-gorev" ]]; then
   shift
   exec "${REPO_DIR}/scripts/install_uzun_gorev.sh" "$@"
+fi
+if [[ "${1-}" == "--login-sync" ]]; then
+  shift
+  exec "${REPO_DIR}/scripts/install_login_sync.sh" "$@"
 fi
 if [[ "${1-}" == "--prune-backups" ]]; then
   shift
@@ -411,6 +419,8 @@ if [[ "${MODE}" == "check" || "${MODE}" == "check-rules" ]]; then
   python3 "${REPO_DIR}/scripts/codex_rules.py" --check "${ALWAYS_ON_SKILLS[@]}" || check_result=1
   echo ""
   "${REPO_DIR}/scripts/install_uzun_gorev.sh" --check || check_result=1
+  echo ""
+  "${REPO_DIR}/scripts/install_login_sync.sh" --check || check_result=1
   echo ""
   # Information only: a missing local file does not change the result.
   "${REPO_DIR}/scripts/local_info.sh" --check || true

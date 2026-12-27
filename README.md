@@ -19,6 +19,7 @@ Claude ile her gün çalışıyorsan bu sorunları tanırsın:
 | Claude her oturumda başka türlü yazıyor. | Hep aynı kurallar: Türkçe, kısa, önce sonuç. |
 | Limit dolunca ya da konuşma uzayınca iş yarım kalıyor. | Claude devir notunu kendisi yazar. Yeni oturum kaldığı yerden devam eder. |
 | Saatler süren iş için bilgisayarın başında beklemek gerekiyor. | [Uzun görev](docs/uzun_gorev.md): iş bir Linux server'da gece boyunca sürer, sabah raporu gelir. İsteğe bağlıdır. |
+| Bir login'in limiti bitince öteki login'de sohbet baştan başlıyor. | [Login eşleme](docs/login_esleme.md): iki login aynı sohbeti gösterir. Yalnız macOS, isteğe bağlıdır. |
 | Hangi oturum nerede, hatırlamıyorsun. | `/oturum`: bütün oturumlar tek panelde. Seç, devir notu yazdır, tek tıkla kopyala. |
 | Bir komut şifreni ekrana basabilir. | Gizli bilgileri döken komutlar engellenir. |
 | Basit bir iş için pahalı model çalışıyor. | Her iş ona uygun modele gider. |
@@ -93,6 +94,8 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `skills/asd-ste100` | İngilizce orijinal. |
 | [`uzun_gorev/`](docs/uzun_gorev.md) | Uzun görev CLI'ı ve yürütücüsü. Saatler süren işi bir Linux server'da temiz bağlamlı bölümlerle bitirir. |
 | `scripts/install_uzun_gorev.sh` | Yürütücüyü system service olarak kurar. `./install.sh --uzun-gorev` bu script'i çalıştırır. |
+| [`scripts/login_sync.py`](docs/login_esleme.md) | macOS'ta iki login'in aynı sohbeti göstermesini sağlayan servis. İsteğe bağlıdır. |
+| `scripts/install_login_sync.sh` | Servisi kurar, durdurur ve kayıtları geri getirir. `./install.sh --login-sync` bu script'i çalıştırır. |
 | `skills/uzun-gorev` | Uzun görevin Desktop'taki arayüzü. Cümleni komuta çevirir. |
 | `runbooks/` | Uzun görevler için hazır soru ve iş listeleri. Kişisel olanlar `local/runbooks/` altındadır. |
 | `skills/oturum-tasi` | `/oturum` panelinin taşıma metnini işler. Oturumları alt oturumlarıyla başka login'e taşır. Var olan oturum temizlenir ve yalnız taşınan notu yükler. |
@@ -177,6 +180,8 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 ### Uzun görev yürütücüsü (isteğe bağlı)
 
 `./install.sh` yalnız `uzun-gorev` skill'ini bağlar. Yürütücü için systemd olan bir Linux server'da `./install.sh --uzun-gorev` çalıştır. Script bir system service kurar ve `sudo` kullanmadan önce sorar. Kurulum, komutlar ve kaldırma: [docs/uzun_gorev.md](docs/uzun_gorev.md).
+
+Mac'te masaüstü uygulamasını iki login ile kullanıyorsan `./install.sh --login-sync` iki login'e aynı sohbetleri gösterir. Önce `./install.sh --login-sync plan` ile listeyi gör. Ayrıntılar: [docs/login_esleme.md](docs/login_esleme.md).
 
 ### Yeni bir makineye kurulum
 
