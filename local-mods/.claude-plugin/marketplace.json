@@ -11,6 +11,11 @@
       "name": "oturum",
       "source": "./oturum",
       "description": "Adds /oturum and a side pane: Claude sessions and the metadata of their last handoff notes, on this machine and over SSH."
+    },
+    {
+      "name": "secret-mask",
+      "source": "./secret-mask",
+      "description": "Hides values that look like secrets (tokens, private keys, passwords in URLs) in the output of Bash commands before Claude reads it."
     }
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Claude Code hooks and the local mods (usage, oturum) of this repo.
+# Install the Claude Code hooks and the local mods (usage, oturum, secret-mask) of this repo.
 #
 # Usage:
 #   install_hooks.sh           Install or update. Safe to run more than once.
@@ -14,7 +14,7 @@
 #   <config>/hooks/       four hook scripts, handoff-next.sh, secret-guard.py and its Codex adapter,
 #                         rule-watch.py with rule_check.py, usage-limit.conf and the
 #                         four test suites
-#   <config>/local-mods/  the local marketplace with the usage and oturum mods
+#   <config>/local-mods/  the local marketplace with the usage, oturum and secret-mask mods
 #   <config>/settings.json  fourteen hook registrations (merged, never replaced)
 #
 # Install steps:
@@ -59,13 +59,13 @@ SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh handoff-next.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py rule-watch.py rule_check.py tests/run-rw-tests.py"
 CONF_FILE="usage-limit.conf"
 LOCAL_RULES_FILE="secret-guard.local.json"  # the user's own rules, not in the repo
-MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
+MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts secret-mask/.claude-plugin/plugin.json secret-mask/hooks/hooks.json secret-mask/hooks/register.ts secret-mask/hooks/register.test.ts secret-mask/README.md"
 
 MARKETPLACE="local-mods"
 PLUGIN_ID="usage@local-mods"
 PLUGIN_NAME="usage"
 # The mods of the local-mods marketplace. Each is validated, tested and registered.
-MOD_PLUGINS="usage oturum"
+MOD_PLUGINS="usage oturum secret-mask"
 # Old names of these mods. The installer uninstalls such a plugin and moves its folder to
 # the backup directory. usage-feed became usage on 2026-12-14: the app writes the plugin
 # name in front of the mod's status line. Its readings stay in <config>/usage-feed.
@@ -85,12 +85,13 @@ EXPECT_SG=604          # tests/run-sg-tests.py, each python3
 EXPECT_RW=70           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=72          # claude plugin test, usage
 EXPECT_MOD_OTURUM=202  # claude plugin test, oturum
+EXPECT_MOD_SECRET_MASK=65 # claude plugin test, secret-mask
 EXPECT_SESSIONS_PY=128 # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
 # "." is the directory itself. Their mode is 755. hooks/state is 700.
 HOOK_DIRS=". tests tests/shims"
-MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types"
+MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types secret-mask secret-mask/.claude-plugin secret-mask/hooks"
 
 # The claude plugin commands run with this setting, so "claude plugin install"
 # does not start the SessionEnd hook that the installer has just registered.
@@ -639,6 +640,7 @@ mod_expect() {
   case "$1" in
     usage) echo "${EXPECT_MOD}" ;;
     oturum) echo "${EXPECT_MOD_OTURUM}" ;;
+    secret-mask) echo "${EXPECT_MOD_SECRET_MASK}" ;;
     *) echo "-1" ;;
   esac
 }

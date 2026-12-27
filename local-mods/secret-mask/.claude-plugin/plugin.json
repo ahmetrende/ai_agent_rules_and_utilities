@@ -1,0 +1,5 @@
+{
+  "name": "secret-mask",
+  "version": "0.1.0",
+  "description": "Hides values that look like secrets (tokens, private keys, passwords in URLs) in the output of Bash commands before Claude reads it."
+}

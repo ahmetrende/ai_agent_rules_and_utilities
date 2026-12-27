@@ -7,6 +7,7 @@ Dosyalar (repo'da):
 - `hooks/secret-guard.py`: kurallar ve Claude Code hook'u.
 - `hooks/secret-guard-codex.py`: aynı kuralları Codex'te uygulayan adapter.
 - `hooks/tests/run-sg-tests.py`: test'ler.
+- `local-mods/secret-mask/`: komutun çıktısındaki gizli değerleri gizleyen mod. Aşağıda "Komut çıktısı: secret-mask modu" bölümü anlatır.
 
 ## Ne engellenir
 
@@ -158,6 +159,49 @@ Engellenen her çağrı `~/.claude/hooks/state/secret-guard.log` dosyasına bir 
 - `cat` veya `tee` komutunun here-document gövdesi veri sayılır, komut gibi okunmaz. Örnek: `cat > not.md <<'EOF'` ile yazılan nottaki "set" veya "printenv" satırı engellenmez. Koşullar: komut bir grup veya substitution içinde değildir, çıktısı pipe'a veya process substitution'a gitmez, kapanış satırı vardır. Sınırlayıcı tırnaksızsa gövdede `$(` ve backtick olmamalıdır. `bash`, `sh` ve `python3` gövdesi eskisi gibi okunur. Yazılan dosyayı aynı komut çalıştırırsa gövde komut gibi okunur. Örnek: `cat > a.sh <<'EOF'` ve ardından `bash a.sh`. Dosyayı yalnız okuyan, kopyalayan veya ölçen komut (`wc`, `grep`, `cp`, `git`) çalıştırma sayılmaz. Listede olmayan her komut çalıştırma sayılır. Sınır: dosyayı sonraki bir araç çağrısı çalıştırırsa guard gövdeyi görmez. Write aracıyla yazılan script için de durum aynıdır.
 - Değişken üzerinden okuma görülmez. Örnek: `f=$(ls ...)` ve sonra `cat $f`.
 - Değişiklikten önce son 30 günün araç çağrıları eski ve yeni sürümden geçirildi. Mac'te 96.822 çağrıda yeni engel çıkmadı.
+
+## Komut çıktısı: secret-mask modu
+
+`secret-guard` komutu çalışmadan önce kontrol eder, çıktıya bakmaz. Tanımadığı bir komut token yazdırırsa token Claude'a gider. `secret-mask` modu bu durum içindir. Bash çıktısındaki tanınan değerleri, Claude görmeden ve transcript'e yazılmadan önce gizler.
+
+| Ad | Tanınan biçim |
+|---|---|
+| `private-key` | `BEGIN ... PRIVATE KEY` başlığı ve en az 60 karakter anahtar verisi |
+| `url-password` | `şema://kullanıcı:şifre@host` içindeki şifre |
+| `bearer` | `Bearer` sözcüğünden sonra en az 20 karakterlik token |
+| `aws-secret` | `aws_secret_access_key` veya `SecretAccessKey` adından sonra 40 karakter |
+| `github`, `gitlab`, `slack`, `google`, `sk` | Servisin bilinen token öneki ve uzunluğu |
+| `jwt` | Üç parçalı JWT |
+
+Bilerek gizlenmeyenler:
+
+- `ad=değer` biçimindeki genel metinler. Böyle bir kural çıktıların %5,2'sini değiştiriyordu.
+- AWS erişim anahtarının kimliği (`AKIA...`, `ASIA...`). Tek başına erişim vermez.
+- `localhost`, `127.*`, `0.0.0.0` ve `[::1]` adresindeki URL şifresi.
+- Kullanıcı adıyla aynı olan URL şifresi. Örnek: `postgres:postgres`.
+- Değişken, desen veya yer tutucu olan değer. Örnekler: `$DB_PASS`, `<password>`, `changeme`.
+
+Claude, değerin yerinde `[hidden: github]` gibi bir metin görür. Çıktının sonunda, değerin gizlendiğini ve bu metni dosyaya yazmaması gerektiğini söyleyen bir not okur. Değeri görmek istersen komutu Claude dışındaki bir terminalde çalıştır.
+
+Ölçüm (2026-12-27, son 14 gün): kurallar Mac'te 38.983 Bash çıktısının 10'unu (%0,026), Linux makinesinde 63.626 çıktının 9'unu (%0,014) değiştirirdi. Çıktı başına ortalama süre 0,01 ms.
+
+Kalan açıklar:
+
+- Uzun çıktı bir dosyaya kaydedilir. Bu dosya özgün değeri tutar. Claude dosyayı Read ile açarsa değer görünür. Bash ile açarsa gizlenir. Arka planda çalışan komutun çıktı dosyası da aynı durumdadır.
+- Bash bir dosyayı değiştirirse Claude Code dosyanın farkını transcript'e yazar. Mod bu farkı değiştirmez. Claude farkı görmez.
+- Read, Grep, MCP ve WebFetch sonuçları gizlenmez.
+- Codex oturumlarında mod yoktur.
+- Mod hata verirse çıktı aynen geçer.
+
+Test: `claude plugin test local-mods/secret-mask`. Beklenen sayı `EXPECT_MOD_SECRET_MASK` değeridir.
+
+Modu kapatmak için şu komutu çalıştır:
+
+```bash
+claude plugin disable secret-mask@local-mods
+```
+
+Açık oturumlar değişikliği `/reload-plugins` ile veya yeniden açılınca alır. Sonraki `./install.sh` modu yeniden açar. Modu tamamen kaldırmak için `claude plugin uninstall secret-mask@local-mods` çalıştır. Sonra `~/.claude/local-mods/secret-mask/` klasörünü sil.
 
 ## Test
 

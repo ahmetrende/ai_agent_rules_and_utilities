@@ -1,6 +1,6 @@
 # Komut çıktısında şifre gizleme ve haftalık limit tahmini
 
-Tarih: 2026-12-27. Durum: kullanıcı iki tasarımı da onayladı.
+Tarih: 2026-12-27. Durum: kullanıcı iki tasarımı da onayladı. Code yazıldı.
 
 İki özellik birbirinden bağımsızdır. Her biri ayrı commit olur. Biri onaylanmazsa öteki yine yapılabilir.
 
@@ -60,12 +60,19 @@ Mod yalnız Bash aracının sonucuna bakar. Read, Grep, MCP ve WebFetch sonuçla
 
 | Ad | Tanınan biçim |
 |---|---|
-| `private-key` | `BEGIN ... PRIVATE KEY` başlığı ve ardından en az 200 karakter anahtar verisi |
+| `private-key` | `BEGIN ... PRIVATE KEY` başlığı ve ardından en az 60 karakter anahtar verisi |
 | `url-password` | `şema://kullanıcı:şifre@host` içindeki şifre |
 | `bearer` | `Bearer` sözcüğünden sonra en az 20 karakterlik token |
 | `aws-secret` | `aws_secret_access_key` veya `SecretAccessKey` adından sonra 40 karakter |
 | `github`, `gitlab`, `slack`, `google`, `sk` | Servisin bilinen token öneki ve uzunluğu |
 | `jwt` | Üç parçalı JWT |
+
+Code yazılırken iki ayrıntı değişti:
+
+- `private-key` sınırı 200 karakterden 60'a indi. Neden: ed25519 anahtarı 64, EC anahtarı 164 karakterdir ve 200 sınırı ikisini de kaçırıyordu. 14 günlük çıktıda 60-199 karakterlik bir eşleşme yoktu.
+- `%40` gibi kodlanmış karakter içeren URL şifresi de gizlenir. `%s` gibi biçim kalıpları gizlenmez.
+
+Gerçek kurallarla sayım: Mac 38.983 çıktının 10'u (%0,026), Linux makinesi 63.626 çıktının 9'u (%0,014). Sınır %0,1 idi.
 
 ### Bilerek gizlenmeyenler
 
@@ -101,6 +108,7 @@ Shell içindeki kullanım etkilenmez. `TOKEN=$(komut)` değeri almaya devam eder
 
 - Uzun çıktının diske kaydedilen dosyası özgün değeri tutar. Claude bu dosyayı Read ile açarsa değer görünür. Bash ile açarsa gizlenir.
 - Arka planda çalışan komutun çıktı dosyası da aynı durumdadır.
+- Bash bir dosyayı değiştirirse Claude Code dosyanın farkını transcript'e yazar. Mod bu farkı değiştirmez. Claude farkı görmez. 14 günde iki makinede 6 fark, tanınan bir değer içeriyordu.
 - Codex oturumları kapsam dışıdır.
 
 ### Kurulum
