@@ -93,11 +93,16 @@ class CodexRulesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("written   AGENTS.md", result.stdout)
         self.assertEqual(self.read_target(), self.run_script("--print", "adhd-tr").stdout)
-        self.assertEqual(oct(os.stat(self.target).st_mode & 0o777), "0o644")
+        self.assertEqual(oct(os.stat(self.target).st_mode & 0o777), "0o600")
         check = self.run_script("--check", "adhd-tr")
         self.assertEqual(check.returncode, 0, check.stdout)
         self.assertIn("ok        AGENTS.md", check.stdout)
         self.assertIn("same      AGENTS.md", self.run_script("--install", "adhd-tr").stdout)
+
+    def test_only_the_user_can_read_the_file(self):
+        """The file holds the text of local/, the personal files."""
+        self.run_script("--install", "adhd-tr")
+        self.assertEqual(os.stat(self.target).st_mode & 0o777, 0o600)
 
     def test_changed_rules_show_as_outdated(self):
         self.run_script("--install", "adhd-tr")

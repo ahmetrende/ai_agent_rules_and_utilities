@@ -58,6 +58,7 @@ SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 # Group A files, group B files, the shared test shims, then the secret guard (group C).
 HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh handoff-next.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py rule-watch.py rule_check.py tests/run-rw-tests.py"
 CONF_FILE="usage-limit.conf"
+LOCAL_RULES_FILE="secret-guard.local.json"  # the user's own rules, not in the repo
 MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts"
 
 MARKETPLACE="local-mods"
@@ -102,6 +103,9 @@ INSTALLER_TOOLS="python3 diff cmp cp mv rm mkdir chmod stat uname dirname ln cat
 # Tools of the fallback test PATH. tac, sha1sum and git are left out on purpose.
 FALLBACK_TOOLS="bash env jq iconv awk sed find sort head tail wc cut tr mktemp date shasum cat rm mv mkdir chmod cp touch sleep dirname basename rmdir grep ls seq id od ln cmp diff true false ps"
 
+# Test suites that run at the same time. More of them slow the hooks of open sessions down.
+MAX_SUITES=4
+
 MODE="install"
 STEP="start"
 WORK=""
@@ -109,6 +113,8 @@ SETTINGS_TEMP=""
 SUMMARY=""
 CHANGES=0
 OUT_OF_SYNC=0
+LISTS_READ=0  # 1: MARKETS_JSON and PLUGINS_JSON are current (read_plugin_lists)
+SUITE_PIDS=()  # the test suites that run in the background
 WARNINGS=0  # problems the installer does not fix (secret-guard local file, old claude on PATH)
 
 # ---------------------------------------------------------------- helpers
@@ -133,6 +139,12 @@ on_error() {
 trap 'on_error "$?" "${LINENO}"' ERR
 
 cleanup() {
+  local pid
+  # Ctrl-C does not reach a background process. Stop the suites before their folder goes.
+  for pid in ${SUITE_PIDS[@]+"${SUITE_PIDS[@]}"}; do
+    kill "${pid}" 2>/dev/null || true
+    wait "${pid}" 2>/dev/null || true
+  done
   if [[ -n "${SETTINGS_TEMP}" && -e "${SETTINGS_TEMP}" ]]; then
     rm -f "${SETTINGS_TEMP}"
   fi
@@ -284,6 +296,7 @@ run_claude() {
 # Run a claude plugin command that changes state. Hooks are off when the CLI
 # accepts the setting (checked in preflight).
 run_claude_change() {
+  LISTS_READ=0
   if [[ "${HOOKS_OFF}" -eq 1 ]]; then
     run_claude --settings "${NO_HOOKS_SETTINGS}" "$@"
   else
@@ -636,25 +649,35 @@ use_plugin() {
   PLUGIN_ID="$1@${MARKETPLACE}"
 }
 
-# Read the marketplace and plugin lists of the claude CLI.
+# Read the marketplace and plugin lists of the claude CLI into MARKETS_JSON and PLUGINS_JSON.
+# Each call starts two claude processes, so the lists are kept until LISTS_READ is 0 again:
+# after a command that changes them and after new mod files.
+read_plugin_lists() {
+  if ! MARKETS_JSON="$(run_claude plugin marketplace list --json 2>"${WORK}/claude.err")"; then
+    sed 's/^/    /' "${WORK}/claude.err" >&2
+    die "\"claude plugin marketplace list --json\" failed."
+  fi
+  if ! PLUGINS_JSON="$(run_claude plugin list --json 2>"${WORK}/claude.err")"; then
+    sed 's/^/    /' "${WORK}/claude.err" >&2
+    die "\"claude plugin list --json\" failed."
+  fi
+  if ! printf '%s' "${MARKETS_JSON}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    die "\"claude plugin marketplace list --json\" did not print a JSON array."
+  fi
+  if ! printf '%s' "${PLUGINS_JSON}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    die "\"claude plugin list --json\" did not print a JSON array."
+  fi
+  LISTS_READ=1
+}
+
+# Look one mod up in the lists of read_plugin_lists.
 # Sets MARKET_STATE (ok, missing, conflict), MARKET_DETAIL, and for the mod that
 # use_plugin chose: PLUGIN_STATE (enabled, disabled, missing), PLUGIN_FOLDER and PLUGIN_OTHER.
 read_plugin_state() {
   local markets plugins source path
-  if ! markets="$(run_claude plugin marketplace list --json 2>"${WORK}/claude.err")"; then
-    sed 's/^/    /' "${WORK}/claude.err" >&2
-    die "\"claude plugin marketplace list --json\" failed."
-  fi
-  if ! plugins="$(run_claude plugin list --json 2>"${WORK}/claude.err")"; then
-    sed 's/^/    /' "${WORK}/claude.err" >&2
-    die "\"claude plugin list --json\" failed."
-  fi
-  if ! printf '%s' "${markets}" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    die "\"claude plugin marketplace list --json\" did not print a JSON array."
-  fi
-  if ! printf '%s' "${plugins}" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    die "\"claude plugin list --json\" did not print a JSON array."
-  fi
+  if [[ "${LISTS_READ}" -ne 1 ]]; then read_plugin_lists; fi
+  markets="${MARKETS_JSON}"
+  plugins="${PLUGINS_JSON}"
 
   MARKET_STATE="missing"
   MARKET_DETAIL=""
@@ -740,6 +763,60 @@ run_suite() {
   TEST_RESULTS="${TEST_RESULTS} ${label} ${pass}/${expected};"
 }
 
+# Print how many of the started suites still run.
+running_suites() {
+  local pid count=0
+  for pid in ${SUITE_PIDS[@]+"${SUITE_PIDS[@]}"}; do
+    if kill -0 "${pid}" 2>/dev/null; then count=$((count + 1)); fi
+  done
+  echo "${count}"
+}
+
+# Start one suite in the background, at most MAX_SUITES at a time.
+# queue_suite LABEL EXPECTED COMMAND... "@HOOKS@" in the command is the hooks directory: a copy
+# of the staging directory for this suite, because a suite may write next to the scripts.
+queue_suite() {
+  local label="$1" expected="$2" arg copy="${WORK}/suites/$1" command=()
+  shift 2
+  while [[ "$(running_suites)" -ge "${MAX_SUITES}" ]]; do sleep 0.2; done
+  mkdir -p "${WORK}/suites"
+  cp -Rp "${STAGING}" "${copy}"
+  for arg in "$@"; do command+=("${arg//@HOOKS@/${copy}}"); done
+  say "  started ${label}"
+  "${command[@]}" > "${WORK}/queued-${label}.log" 2>&1 &
+  SUITE_PIDS+=("$!")
+  SUITE_LABELS+=("${label}")
+  SUITE_EXPECTED+=("${expected}")
+  SUITE_COMMANDS+=("$(printf '%q ' "$@")")
+}
+
+# Wait for the queued suites. A suite that failed next to the others runs once more, alone, in
+# the staging directory: many tests have a time limit, and a busy machine can pass it. That
+# second run decides.
+finish_suites() {
+  local i rc label command
+  for i in "${!SUITE_PIDS[@]}"; do
+    label="${SUITE_LABELS[i]}"
+    rc=0
+    wait "${SUITE_PIDS[i]}" || rc=$?
+    SUITE_RCS[i]="${rc}"
+  done
+  SUITE_PIDS=()
+  for i in "${!SUITE_LABELS[@]}"; do
+    label="${SUITE_LABELS[i]}"
+    if [[ "${SUITE_RCS[i]}" -eq 0 ]] \
+      && grep -q -x "${label}: ${SUITE_EXPECTED[i]} pass, 0 fail" "${WORK}/queued-${label}.log"; then
+      say "  ${label}: ${SUITE_EXPECTED[i]}/${SUITE_EXPECTED[i]} pass"
+      TEST_RESULTS="${TEST_RESULTS} ${label} ${SUITE_EXPECTED[i]}/${SUITE_EXPECTED[i]};"
+      continue
+    fi
+    say "  ${label}: failed next to the other suites. It runs again, alone:"
+    # %q quoted the words, so eval gives the same words back.
+    eval "command=(${SUITE_COMMANDS[i]})"
+    run_suite "${label}" "${SUITE_EXPECTED[i]}" "${command[@]//@HOOKS@/${STAGING}}"
+  done
+}
+
 # Build the fallback tool directory: symlinks to the listed tools only.
 build_fallback_path() {
   local rbin="$1" tool path os
@@ -789,27 +866,33 @@ run_hook_tests() {
   local rbin bash32 path_version system_version before after
   SUITE_FAILED=0
   TEST_RESULTS=""
+  SUITE_PIDS=()
+  SUITE_LABELS=()
+  SUITE_EXPECTED=()
+  SUITE_COMMANDS=()
+  SUITE_RCS=()
   before="$(count_test_lines)"
 
-  say "Tests against the staging directory (several minutes):"
-  run_suite normal-A "${EXPECT_A}" bash "${STAGING}/tests/run-tests.sh" "${STAGING}" normal-A
-  run_suite normal-B "${EXPECT_B}" bash "${STAGING}/tests/run-ul-tests.sh" "${STAGING}" normal-B
-  run_suite normal-SG "${EXPECT_SG}" python3 "${STAGING}/tests/run-sg-tests.py" "${STAGING}" normal-SG
+  # The two long suites start first. The order of the others does not matter.
+  say "Tests against the staging directory (a few minutes, ${MAX_SUITES} suites at a time):"
+  queue_suite normal-A "${EXPECT_A}" bash "@HOOKS@/tests/run-tests.sh" "@HOOKS@" normal-A
+  queue_suite normal-B "${EXPECT_B}" bash "@HOOKS@/tests/run-ul-tests.sh" "@HOOKS@" normal-B
+  queue_suite normal-SG "${EXPECT_SG}" python3 "@HOOKS@/tests/run-sg-tests.py" "@HOOKS@" normal-SG
   # secret-guard.py starts with "#!/usr/bin/env python3". When the python3 on PATH is not
   # /usr/bin/python3, test the system one too: another PATH can start the hook with it.
   if [[ -x /usr/bin/python3 && "$(type -P python3)" != "/usr/bin/python3" ]]; then
-    run_suite system-SG "${EXPECT_SG}" /usr/bin/python3 "${STAGING}/tests/run-sg-tests.py" "${STAGING}" system-SG
+    queue_suite system-SG "${EXPECT_SG}" /usr/bin/python3 "@HOOKS@/tests/run-sg-tests.py" "@HOOKS@" system-SG
   fi
-  run_suite normal-RW "${EXPECT_RW}" python3 "${STAGING}/tests/run-rw-tests.py" "${STAGING}" normal-RW
+  queue_suite normal-RW "${EXPECT_RW}" python3 "@HOOKS@/tests/run-rw-tests.py" "@HOOKS@" normal-RW
   # rule-watch.py has the same "#!/usr/bin/env python3" line: test the system python3 too.
   if [[ -x /usr/bin/python3 && "$(type -P python3)" != "/usr/bin/python3" ]]; then
-    run_suite system-RW "${EXPECT_RW}" /usr/bin/python3 "${STAGING}/tests/run-rw-tests.py" "${STAGING}" system-RW
+    queue_suite system-RW "${EXPECT_RW}" /usr/bin/python3 "@HOOKS@/tests/run-rw-tests.py" "@HOOKS@" system-RW
   fi
 
   rbin="${WORK}/rbin"
   build_fallback_path "${rbin}"
-  run_suite fallback-A "${EXPECT_A_FALLBACK}" env -i HOME="${HOME}" TMPDIR="${TMPDIR:-/tmp}" PATH="${rbin}" "${rbin}/bash" "${STAGING}/tests/run-tests.sh" "${STAGING}" fallback-A
-  run_suite fallback-B "${EXPECT_B_FALLBACK}" env -i HOME="${HOME}" TMPDIR="${TMPDIR:-/tmp}" PATH="${rbin}" "${rbin}/bash" "${STAGING}/tests/run-ul-tests.sh" "${STAGING}" fallback-B
+  queue_suite fallback-A "${EXPECT_A_FALLBACK}" env -i HOME="${HOME}" TMPDIR="${TMPDIR:-/tmp}" PATH="${rbin}" "${rbin}/bash" "@HOOKS@/tests/run-tests.sh" "@HOOKS@" fallback-A
+  queue_suite fallback-B "${EXPECT_B_FALLBACK}" env -i HOME="${HOME}" TMPDIR="${TMPDIR:-/tmp}" PATH="${rbin}" "${rbin}/bash" "@HOOKS@/tests/run-ul-tests.sh" "@HOOKS@" fallback-B
 
   if [[ "$(uname -s)" == "Darwin" ]]; then
     # The hooks start with "#!/usr/bin/env bash", so they run with the bash on PATH.
@@ -822,11 +905,12 @@ run_hook_tests() {
       mkdir -p "${bash32}"
       ln -s /bin/bash "${bash32}/bash"
       say "  The bash on PATH is ${path_version}. One more run with /bin/bash ${system_version} first on PATH:"
-      run_suite bash32-A "${EXPECT_A}" env PATH="${bash32}:${PATH}" bash "${STAGING}/tests/run-tests.sh" "${STAGING}" bash32-A
-      run_suite bash32-B "${EXPECT_B}" env PATH="${bash32}:${PATH}" bash "${STAGING}/tests/run-ul-tests.sh" "${STAGING}" bash32-B
+      queue_suite bash32-A "${EXPECT_A}" env PATH="${bash32}:${PATH}" bash "@HOOKS@/tests/run-tests.sh" "@HOOKS@" bash32-A
+      queue_suite bash32-B "${EXPECT_B}" env PATH="${bash32}:${PATH}" bash "@HOOKS@/tests/run-ul-tests.sh" "@HOOKS@" bash32-B
     fi
   fi
 
+  finish_suites
   if [[ "${SUITE_FAILED}" -ne 0 ]]; then
     die "a test run failed. No installed file was changed. The staging directory is kept: ${STAGING}"
   fi
@@ -1125,12 +1209,17 @@ install_conf() {
       note "hooks/${CONF_FILE}: kept (differs from the repo default; user setting)"
       ;;
   esac
-  mode="$(mode_of "${target}")"
-  if [[ "${mode}" != "600" ]]; then
-    chmod 600 "${target}"
-    say "  mode fixed  hooks/${CONF_FILE} (${mode} -> 600)"
-    changed "hooks/${CONF_FILE}: mode ${mode} -> 600"
-  fi
+  local file
+  for file in "${CONF_FILE}" "${LOCAL_RULES_FILE}"; do
+    # The rule file of secret-guard is optional. It names secret paths: only the user may read it.
+    if [[ ! -f "${HOOKS_DIR}/${file}" || -L "${HOOKS_DIR}/${file}" ]]; then continue; fi
+    mode="$(mode_of "${HOOKS_DIR}/${file}")"
+    if [[ "${mode}" != "600" ]]; then
+      chmod 600 "${HOOKS_DIR}/${file}"
+      say "  mode fixed  hooks/${file} (${mode} -> 600)"
+      changed "hooks/${file}: mode ${mode} -> 600"
+    fi
+  done
   say ""
 }
 
@@ -1205,7 +1294,7 @@ install_settings() {
     if [[ "${SETTINGS_EXISTED}" -eq 1 ]]; then
       mode="$(mode_of "${SETTINGS}")"
     else
-      mode="644"
+      mode="600"
     fi
     chmod "${mode}" "${SETTINGS_TEMP}"
     jq -e . "${SETTINGS_TEMP}" >/dev/null || die "the new settings file is not valid JSON. ${SETTINGS} was not changed."
@@ -1346,6 +1435,7 @@ install_mod_files() {
   fi
   say "  unittest (oturum): ${EXPECT_SESSIONS_PY}/${EXPECT_SESSIONS_PY} OK"
 
+  LISTS_READ=0
   # Install. Backups go to a directory outside the plugin folder: a stray file
   # inside the plugin folder would become part of the plugin.
   for file in ${MOD_FILES}; do
@@ -1626,6 +1716,13 @@ check_mode() {
     mode="$(mode_of "${HOOKS_DIR}/${CONF_FILE}")"
     if [[ "${mode}" != "600" ]]; then
       say "  mode ${mode} (want 600)  hooks/${CONF_FILE}"
+      out_of_sync
+    fi
+  fi
+  if [[ -f "${HOOKS_DIR}/${LOCAL_RULES_FILE}" && ! -L "${HOOKS_DIR}/${LOCAL_RULES_FILE}" ]]; then
+    mode="$(mode_of "${HOOKS_DIR}/${LOCAL_RULES_FILE}")"
+    if [[ "${mode}" != "600" ]]; then
+      say "  mode ${mode} (want 600)  hooks/${LOCAL_RULES_FILE}"
       out_of_sync
     fi
   fi

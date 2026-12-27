@@ -37,7 +37,7 @@ Kullanıcı düzeyinde, bu makinedeki bütün projeler için.
 | `fable-worker` | fable | high | 20 | Read, Grep, Glob, Edit, Write. Bash yok | Yalnız kullanıcı "Fable kullan" derse |
 
 - Repo'daki `reader` dosyası yalnız temel araçları listeler. `local/reader-tools.txt` her satırda bir araç adı tutar. Kurulum bu araçları `tools:` satırının sonuna ekler. Dosya yoksa `reader` yalnız temel araçlarla kurulur. Örnek: `local.example/reader-tools.txt`.
-- Kurulum ek araçların adına bakar. Veri değiştiren sözcük taşıyan ad eklenmez. Okuma sözcüğü taşımayan ad yalnız ` read-only` işaretiyle eklenir. Ayrıntı: `local.example/README.md`.
+- Kurulum ek araçların adına bakar. Veri değiştiren sözcük taşıyan ad eklenmez. Okuma sözcüğü taşımayan ad yalnız ` read-only` işaretiyle eklenir. `query` okuma sözcüğü sayılmaz. Ayrıntı: `local.example/README.md`.
 - Her agent dosyası `DURUM: tamamlandı | kısmi | engellendi` satırıyla biter.
 - Geniş kod keşfi built-in `Explore` ile yapılır. `Explore.md` ve `Plan.md` yazılmaz.
 - `Explore` varsayılan olarak ana oturumun modelini kullanır. Ana model Fable ise bağlantı biçimine göre Opus'ta çalışabilir. Örnek: abonelik, Console veya `ANTHROPIC_BASE_URL` ile gateway kullanılırsa Opus. Bedrock ve benzeri sağlayıcılarda Fable'da kalır. Kaynak: [Claude Code · yerleşik subagent'lar](https://code.claude.com/docs/en/sub-agents#built-in-subagents).- Keşif için belirli bir model gerekiyorsa iki yol var: `Explore` adlı bir custom agent tanımla veya `CLAUDE_CODE_SUBAGENT_MODEL` ile `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` ayarla. Bu repo ikisini de yapmaz. Force açıkken agent dosyalarındaki `model` alanı yok sayılır.

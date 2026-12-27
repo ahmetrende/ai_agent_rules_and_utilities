@@ -49,7 +49,7 @@ Sınır: ortam değişkenlerini kendi koduyla yazdıran veya komutu bir değişk
 
 ## Makineye özel gizli yollar
 
-Şirket servislerinin veya kişisel araçların gizli yolları repo'ya yazılmaz. Bu yollar her makinede `~/.claude/hooks/secret-guard.local.json` dosyasına yazılır. Hook bu dosyayı kendi klasöründen okur. install.sh bu dosyaya dokunmaz.
+Şirket servislerinin veya kişisel araçların gizli yolları repo'ya yazılmaz. Bu yollar her makinede `~/.claude/hooks/secret-guard.local.json` dosyasına yazılır. Hook bu dosyayı kendi klasöründen okur. install.sh dosyanın içeriğini değiştirmez. Yalnız modunu 600 yapar.
 
 Biçim (örnek: `local.example/secret-guard.local.json`):
 

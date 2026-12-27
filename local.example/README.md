@@ -35,7 +35,7 @@ Bir dosya yoksa ilgili kural o bilgi olmadan çalışır. `reader-tools.txt` yok
 `reader` salt okunur kalmalıdır. Kurulum her ek aracın adına bakar:
 
 - Adında veri değiştiren bir sözcük varsa araç eklenmez. Örnek: create, delete, run, update.
-- Adında okuma sözcüğü varsa araç eklenir. Örnek: get, list, query, search.
-- Diğer adlar yalnız satırın sonunda ` read-only` yazıyorsa eklenir. Örnek: `mcp__myserver__vm_top read-only`.
+- Adında okuma sözcüğü varsa araç eklenir. Örnek: get, list, search.
+- Diğer adlar yalnız satırın sonunda ` read-only` yazıyorsa eklenir. Örnek: `mcp__myserver__vm_top read-only`. `query` de bu gruptadır: böyle bir araç her SQL metnini alabilir, veri yazan komutu da.
 - Kurulum eklenen her aracı ayrı satırda gösterir. Atlanan araç için uyarı yazar.
 - Ad yalnız bir işarettir. Aracın gerçekten salt okunur olması MCP server'ın iznine bağlıdır.

@@ -116,26 +116,32 @@ ask_ben() {
 }
 
 ask_reader_tools() {
-  local target="${LOCAL_DIR}/reader-tools.txt" answer tool tools="" count=0 old_ifs
+  local target="${LOCAL_DIR}/reader-tools.txt" answer rest tool mark tools="" count=0
   say ""
   say "local/reader-tools.txt: extra tools of the reader agent, for example the read-only"
   say "tools of an MCP server. The reader always gets Read, Grep, Glob and ToolSearch."
-  answer="$(ask "  Extra tool names, separated by commas (example: mcp__server__tool). Empty: none: ")"
-  old_ifs="${IFS}"
-  IFS=", "
-  # No glob expansion while the answer is split into words.
-  set -f
-  for tool in ${answer}; do
+  say "A name that does not show that the tool only reads needs the mark read-only after it."
+  answer="$(ask "  Extra tool names, separated by commas (example: mcp__server__get_x, mcp__server__query read-only). Empty: none: ")"
+  # Only a comma separates two tools: a space can stand before the mark read-only.
+  rest="${answer},"
+  while [[ -n "${rest}" ]]; do
+    tool="${rest%%,*}"
+    rest="${rest#*,}"
+    tool="${tool#"${tool%%[![:space:]]*}"}"
+    tool="${tool%"${tool##*[![:space:]]}"}"
     if [[ -z "${tool}" ]]; then continue; fi
-    if [[ ! "${tool}" =~ ${TOOL_NAME_RE} ]]; then
+    mark=""
+    if [[ "${tool}" =~ ^([^[:space:]]+)[[:space:]]+read-only$ ]]; then
+      tool="${BASH_REMATCH[1]}"
+      mark=" read-only"
+    fi
+    if [[ ! "${tool}" =~ ${TOOL_NAME_RE} || "${tool}" == "read-only" ]]; then
       say "  WARNING     \"${tool}\" is not a tool name. Skipped."
       continue
     fi
-    tools="${tools}${tool}"$'\n'
+    tools="${tools}${tool}${mark}"$'\n'
     count=$((count + 1))
   done
-  set +f
-  IFS="${old_ifs}"
   if [[ "${count}" -eq 0 ]]; then
     mark_asked "reader-tools.txt"
     say "  No extra tool. local/reader-tools.txt was not written."
@@ -145,6 +151,7 @@ ask_reader_tools() {
   {
     printf '%s\n' "# Extra tools of the reader agent. One tool name per line."
     printf '%s\n' "# scripts/install_subagents.sh adds them to the tools line of agents/reader.md."
+    printf '%s\n' "# \"<tool> read-only\" adds a tool whose name does not show that it only reads."
     printf '%s' "${tools}"
   } > "${TEMP_FILE}"
   install_file "${target}"

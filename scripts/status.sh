@@ -119,11 +119,16 @@ mtime_of() {
   stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || true
 }
 
-# Print the time of the last install.sh run, or "-". install.sh makes one backup
-# folder per run: ~/.claude/backups/ai_agent_rules-<date>-<id>.
+# Print the time of the last install.sh run, or "-". install.sh sets the time of the file
+# ~/.claude/backups/.ai_agent_rules-installed at the end of each run. Older versions had no
+# such file, but made one backup folder per run: ~/.claude/backups/ai_agent_rules-<date>-<id>.
 last_install() {
-  local claude_dir="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" dir time newest=0
-  for dir in "${claude_dir}/backups"/ai_agent_rules-*; do
+  local backups="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/backups" dir time newest=0
+  if [[ -f "${backups}/.ai_agent_rules-installed" ]]; then
+    mtime_of "${backups}/.ai_agent_rules-installed"
+    return
+  fi
+  for dir in "${backups}"/ai_agent_rules-*; do
     if [[ ! -d "${dir}" ]]; then continue; fi
     time="$(mtime_of "${dir}")"
     if [[ "${time}" =~ ^[0-9]+$ && "${time}" -gt "${newest}" ]]; then
@@ -340,8 +345,12 @@ main() {
 
     value="$(value_of "${file}" changes)"
     text="clean"
+    # Only a number may reach -gt: bash evaluates other text there, also "x[$(command)]".
     if [[ "${value}" == "-" ]]; then
       text="no git"
+    elif [[ ! "${value}" =~ ^[0-9]+$ ]]; then
+      text="unknown git state"
+      reason="${reason}, unknown git state"
     elif [[ "${value}" -gt 0 ]]; then
       text="${value} changed"
       reason="${reason}, uncommitted files: ${value}"

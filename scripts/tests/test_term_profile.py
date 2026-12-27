@@ -298,6 +298,40 @@ class TermProfileTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("has version 2", result.stderr)
 
+    def test_import_rejects_a_word_that_could_add_a_line_or_an_import(self):
+        """AGENTS.md imports local/override.md, so one bad word could load another file."""
+        source = os.path.join(self.root, "prefs.json")
+        for word in ("x\n@/tmp/other.md", "x\r@y", "x\u2028y", "@~/other.md", "<b>", "a, b", "x" * 41):
+            data = {"format": "ai_agent_rules term preferences", "version": 1,
+                    "override": {"turkish": ["dosya"], "english": [word]}}
+            self.write(source, json.dumps(data))
+            done = self.run_script("--import", source, "--apply")
+            self.assertEqual(done.returncode, 1, word)
+            self.assertIn("Import failed", done.stderr)
+            self.assertFalse(os.path.exists(os.path.join(self.repo, "local", "override.md")), word)
+
+    def test_import_accepts_the_words_that_people_write(self):
+        source = os.path.join(self.root, "prefs.json")
+        words = ["breaking change", "c++", "ci/cd", "x" * 40]
+        self.write(source, json.dumps({"format": "ai_agent_rules term preferences", "version": 1,
+                                       "override": {"turkish": ["kesme işareti"], "english": words}}))
+        self.run_script("--import", source, "--apply")
+        self.assertIn("İngilizce yaz: " + ", ".join(words), self.read(os.path.join(self.repo, "local", "override.md")))
+
+    def test_a_transcript_that_cannot_be_read_is_skipped_and_read_later(self):
+        self.add_transcript(["bu dosya burada", "bu klasör burada"])
+        self.add_transcript(["bu kod burada"])
+        locked = os.path.join(self.projects, "s2.jsonl")
+        os.chmod(locked, 0)
+        os.mkdir(os.path.join(self.projects, "folder.jsonl"))
+        if os.access(locked, os.R_OK):
+            self.skipTest("this user can read every file")
+        done = self.run_script()
+        self.assertIn("Messages: 2.", done.stdout)
+        self.assertIn("2 transcripts could not be read", done.stdout)
+        os.chmod(locked, 0o600)
+        self.assertIn("Messages: 3.", self.run_script().stdout)
+
     def test_broken_imported_file_is_a_check_warning(self):
         os.makedirs(self.cache_dir, mode=0o700)
         self.write(os.path.join(self.cache_dir, "imported_counts.json"), "{not json")

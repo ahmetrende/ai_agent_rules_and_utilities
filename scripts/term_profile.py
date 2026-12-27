@@ -89,6 +89,7 @@ MIN_TEST_COUNT = 5      # --evaluate: a pair needs this many uses in the test me
 
 EXPORT_FORMAT = "ai_agent_rules term preferences"
 EXPORT_VERSION = 1
+MAX_WORD_CHARS = 40     # --import: the longest word or phrase that goes into local/override.md.
 
 TAG_BLOCK = re.compile(r"<([a-zA-Z][\w-]*)\b[^>]*>.*?</\1>", re.S)
 CODE_FENCE = re.compile(r"```.*?```", re.S)
@@ -271,6 +272,7 @@ def update_cache(pairs):
     cache = load_cache()
     changed = False
     new_texts = []
+    unreadable = []
     for path in glob.glob(TRANSCRIPT_GLOB):
         try:
             stat = os.stat(path)
@@ -279,14 +281,21 @@ def update_cache(pairs):
         signature = [int(stat.st_mtime), stat.st_size]
         if cache["files"].get(path) == signature:
             continue
-        for timestamp, text in read_transcript(path):
-            key = hashlib.sha1(text.encode("utf-8")).hexdigest()
-            known = cache["messages"].get(key)
-            if known is None:
-                new_texts.append(text)
-                cache["messages"][key] = [timestamp, text]
-            elif timestamp and timestamp < known[0]:
-                cache["messages"][key] = [timestamp, text]
+        known_texts = len(new_texts)
+        try:
+            for timestamp, text in read_transcript(path):
+                key = hashlib.sha1(text.encode("utf-8")).hexdigest()
+                known = cache["messages"].get(key)
+                if known is None:
+                    new_texts.append(text)
+                    cache["messages"][key] = [timestamp, text]
+                elif timestamp and timestamp < known[0]:
+                    cache["messages"][key] = [timestamp, text]
+        except OSError as error:
+            # Deleted since the glob, or not readable. Without a signature the next run reads it again.
+            unreadable.append("%s: %s" % (path, error.strerror or type(error).__name__))
+            changed = changed or len(new_texts) > known_texts
+            continue
         cache["files"][path] = signature
         changed = True
     key = pairs_key()
@@ -302,7 +311,9 @@ def update_cache(pairs):
             changed = True
     if changed:
         write_atomic(CACHE_FILE, json.dumps(cache, ensure_ascii=False), private=True)
-    return cache
+    if unreadable:
+        log("%d transcripts could not be read, for example %s" % (len(unreadable), unreadable[0]))
+    return cache, len(unreadable)
 
 
 # --- Pairs and counting ---------------------------------------------------------
@@ -747,6 +758,22 @@ def export_preferences(path, with_counts, pairs, counts, message_count):
     return 0
 
 
+def word_problem(word):
+    """Return why a word of an export file cannot go into local/override.md, or None.
+
+    AGENTS.md imports that file in every session. A line break could add a rule, and
+    "@path" could import another file.
+    """
+    if not word.isprintable():
+        return "has a line break or another control character"
+    for char in ",@<":
+        if char in word:
+            return 'has the character "%s"' % char
+    if len(word.strip()) > MAX_WORD_CHARS:
+        return "is longer than %d characters" % MAX_WORD_CHARS
+    return None
+
+
 def read_export(path):
     """Return the data of an export file. Raise ValueError with the reason when it is not valid."""
     try:
@@ -765,6 +792,11 @@ def read_export(path):
             isinstance(override.get(side), list) and all(isinstance(word, str) and word.strip() for word in override[side])
             for side, _ in LANGUAGES)):
         raise ValueError('%s: "override" must have "turkish" and "english" lists of words' % path)
+    for side, _ in LANGUAGES:
+        for word in override[side]:
+            problem = word_problem(word)
+            if problem:
+                raise ValueError('%s: the word %.60r in "override" %s' % (path, word, problem))
     if "counts" in data:
         problem = imported_problem(data["counts"])
         if problem:
@@ -988,7 +1020,7 @@ def run(args):
             # Another run holds the lock. That run writes the profile.
             return 0
         pairs = load_pairs()
-        cache = update_cache(pairs)
+        cache, unreadable = update_cache(pairs)
         messages = list(cache["messages"].values())
         override_words = load_override_words()
         if args.evaluate:
@@ -1023,6 +1055,8 @@ def run(args):
     if not args.quiet:
         print("Profile: %s" % PROFILE_FILE)
         print("Messages: %d%s. Turkish terms: %d. English terms: %d." % (len(messages), imported_note, turkish, english))
+        if unreadable:
+            print("NOTE: %d transcripts could not be read. The next run tries them again. Details: %s" % (unreadable, LOG_FILE))
     return 0
 
 

@@ -170,7 +170,7 @@ def write_file(path, text):
     temp = path + ".tmp"
     with open(temp, "w", encoding="utf-8") as handle:
         handle.write(text)
-    os.chmod(temp, 0o644)
+    os.chmod(temp, 0o600)   # the text holds the personal files of local/
     os.replace(temp, path)
 
 

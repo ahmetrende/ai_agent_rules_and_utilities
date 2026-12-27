@@ -5,9 +5,11 @@
 #   0. Asks for the personal files in local/ that are missing (local/ben.md and
 #      local/reader-tools.txt) with scripts/local_info.sh. Only when stdin is a
 #      terminal, and only once per file. Every answer is optional.
-#   1. Backs up the current ~/.claude/CLAUDE.md and skill links.
+#   1. Backs up what it is going to change: ~/.claude/CLAUDE.md, settings.json and
+#      skill links. A run that changes none of them makes no backup folder.
 #   2. Writes ~/.claude/CLAUDE.md. The file imports AGENTS.md, the always-on skills
-#      and rules/subagent-routing.md.
+#      and rules/subagent-routing.md. The new text replaces the file in one step, so
+#      an interrupted run leaves the old file or the new one, never half of a file.
 #      AGENTS.md imports local/override.md and generated/term_profile.md.
 #      When local/override.md is missing, install.sh copies the template
 #      terms/override.md there first. --check writes nothing and reports it.
@@ -48,13 +50,20 @@
 # scripts/status.sh. --all adds the machines in local/machines.md (SSH).
 # "./install.sh --preflight" runs the checks that must pass before an install.
 # It changes nothing.
+#
+# "./install.sh --prune-backups [N]" lists the old backups that the installers made. The newest
+# N of each kind stay (10 when N is missing). With --delete it deletes them. See
+# scripts/prune_backups.py.
+#
+# An install from a linked git worktree stops: the imports, the skill links and the
+# hook would point into the worktree, and the rules are gone when it is deleted.
 
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  echo "usage: install.sh [--check | --status [--all] | --preflight | --uzun-gorev [--no-service]]" >&2
+  echo "usage: install.sh [--check | --status [--all] | --preflight | --prune-backups [N] [--delete] | --uzun-gorev [--no-service]]" >&2
   exit 2
 }
 if [[ "${1-}" == "--status" ]]; then
@@ -65,14 +74,48 @@ if [[ "${1-}" == "--uzun-gorev" ]]; then
   shift
   exec "${REPO_DIR}/scripts/install_uzun_gorev.sh" "$@"
 fi
+if [[ "${1-}" == "--prune-backups" ]]; then
+  shift
+  exec python3 "${REPO_DIR}/scripts/prune_backups.py" "$@"
+fi
 if [[ $# -gt 1 ]]; then
   usage
 fi
+
+# Print the main checkout when this repo folder is a linked git worktree. A worktree
+# has a .git file that points to a folder with a "commondir" file. The .git file of a
+# submodule points to a folder without one. git itself is not needed.
+main_checkout() {
+  local git_dir common_dir
+  if [[ ! -f "${REPO_DIR}/.git" ]]; then return 0; fi
+  git_dir="$(sed -n 's/^gitdir: //p' "${REPO_DIR}/.git" | head -n 1)"
+  if [[ "${git_dir}" != /* ]]; then git_dir="${REPO_DIR}/${git_dir}"; fi
+  if [[ ! -f "${git_dir}/commondir" ]]; then return 0; fi
+  common_dir="$(head -n 1 "${git_dir}/commondir")"
+  if [[ "${common_dir}" != /* ]]; then common_dir="${git_dir}/${common_dir}"; fi
+  common_dir="$(cd "${common_dir}" 2>/dev/null && pwd -P || printf '%s' "${common_dir}")"
+  printf '%s\n' "${common_dir%/.git}"
+}
+
+stop_in_worktree() {
+  local main_dir
+  main_dir="$(main_checkout)"
+  if [[ -z "${main_dir}" ]]; then return 0; fi
+  echo "ERROR: ${REPO_DIR} is a linked git worktree. Nothing was installed." >&2
+  echo "       The rules would point into this folder and stop loading when the worktree is deleted." >&2
+  echo "       Run install.sh in the main checkout: ${main_dir}" >&2
+  exit 1
+}
+
 case "${1-}" in
-  "") MODE="install" ;;
+  "")
+    MODE="install"
+    stop_in_worktree
+    ;;
   --check) MODE="check" ;;
   --check-rules) MODE="check-rules" ;;
   --preflight)
+    stop_in_worktree
     "${REPO_DIR}/scripts/install_hooks.sh" --preflight
     echo ""
     "${REPO_DIR}/scripts/install_subagents.sh" --preflight
@@ -132,11 +175,21 @@ done
 settings_file="${CLAUDE_DIR}/settings.json"
 hook_command="python3 '${REPO_DIR}/scripts/term_profile.py' --max-age-days 7 --quiet"
 
+# Make the backup folder of this run when the first backup needs it. Sets backup_dir.
+# mktemp gives a unique folder, so two runs in the same second do not collide.
+backup_dir=""
+need_backup_dir() {
+  if [[ -z "${backup_dir}" ]]; then
+    backup_dir="$(mktemp -d "${CLAUDE_DIR}/backups/ai_agent_rules-$(date +%Y%m%d-%H%M%S)-XXXX")"
+  fi
+}
+
 # Move an existing file, folder, or link to the backup folder.
 backup_path() {
   local path="$1"
   local name="$2"
   if [[ -e "${path}" || -L "${path}" ]]; then
+    need_backup_dir
     mv "${path}" "${backup_dir}/${name}"
   fi
 }
@@ -383,19 +436,44 @@ if ! "${REPO_DIR}/scripts/local_info.sh"; then
 fi
 
 mkdir -p "${CLAUDE_DIR}/backups" "${CLAUDE_DIR}/skills"
-# mktemp gives a unique folder, so two runs in the same second do not collide.
-backup_dir="$(mktemp -d "${CLAUDE_DIR}/backups/ai_agent_rules-$(date +%Y%m%d-%H%M%S)-XXXX")"
 
-# 1-2. Back up and write ~/.claude/CLAUDE.md. Keep the marked blocks of the old file.
-backup_path "${CLAUDE_DIR}/CLAUDE.md" "CLAUDE.md"
-owned_dir="$(mktemp -d "${backup_dir}/owned-blocks-XXXX")"
-render_claude_md "${backup_dir}/CLAUDE.md" "${owned_dir}" > "${CLAUDE_DIR}/CLAUDE.md"
+# 1-2. Build the new ~/.claude/CLAUDE.md next to the old one, with the marked blocks of
+# the old file. Then back up the old file and rename the new one over it.
+claude_md="${CLAUDE_DIR}/CLAUDE.md"
+new_claude_md="${CLAUDE_DIR}/.CLAUDE.md.new.$$"
+temp_root="${TMPDIR:-/tmp}"
+install_tmp="$(mktemp -d "${temp_root%/}/install-rules.XXXXXX")"
+trap 'rm -rf "${install_tmp}"; rm -f "${new_claude_md}"' EXIT
+owned_dir="${install_tmp}/owned"
+old_claude_md="${install_tmp}/old"
+mkdir "${owned_dir}"
+if [[ -f "${claude_md}" ]]; then
+  cp "${claude_md}" "${old_claude_md}"
+  # Start from a copy of the old file: the new file then keeps its mode.
+  cp -p "${claude_md}" "${new_claude_md}"
+  chmod u+w "${new_claude_md}"
+fi
+render_claude_md "${old_claude_md}" "${owned_dir}" > "${new_claude_md}"
+if [[ -f "${claude_md}" && ! -L "${claude_md}" ]] && cmp -s "${claude_md}" "${new_claude_md}"; then
+  rm -f "${new_claude_md}"
+  echo "CLAUDE.md: unchanged"
+else
+  if [[ -f "${claude_md}" ]]; then
+    need_backup_dir
+    cp -p "${claude_md}" "${backup_dir}/CLAUDE.md"
+  else
+    # Not a regular file, for example a folder: mv would put the new file into it.
+    backup_path "${claude_md}" "CLAUDE.md"
+  fi
+  mv -f "${new_claude_md}" "${claude_md}"
+  echo "CLAUDE.md: written"
+fi
 
 # The new file keeps only the generated lines and the marked blocks. Warn about the
 # other lines of the old file: blank lines, an older header and the lines that the
 # new file has again are not reported.
-if [[ -f "${backup_dir}/CLAUDE.md" ]]; then
-  dropped_lines="$(print_unmarked_lines "${backup_dir}/CLAUDE.md" \
+if [[ -f "${old_claude_md}" ]]; then
+  dropped_lines="$(print_unmarked_lines "${old_claude_md}" \
     | grep -v -e '^[[:space:]]*$' -e '^<!-- Generated by ' \
     | grep -v -x -F -f <(printf '%s\n' "${generated_lines[@]}") || true)"
   if [[ -n "${dropped_lines}" ]]; then
@@ -421,7 +499,6 @@ for entry in "${OWNED_BLOCKS[@]}"; do
     fi
   fi
 done
-rm -rf "${owned_dir}"
 
 # 3. Link skills into ~/.claude/skills.
 for skill in "${ALL_SKILLS[@]}"; do
@@ -435,23 +512,28 @@ if [[ -d "${AGENTS_SKILLS_DIR}" ]]; then
   done
 fi
 
-# 5. Build the term profile.
-python3 "${REPO_DIR}/scripts/term_profile.py"
+# 5. Build the term profile. A failure does not stop the install: the old profile stays.
+if ! python3 "${REPO_DIR}/scripts/term_profile.py"; then
+  echo "WARNING: scripts/term_profile.py failed. The term profile was not refreshed." >&2
+fi
 
 # 5b. Write the rules file for Codex. A failure does not stop the install.
 if ! python3 "${REPO_DIR}/scripts/codex_rules.py" --install "${ALWAYS_ON_SKILLS[@]}"; then
   echo "WARNING: scripts/codex_rules.py failed. Codex does not get the new rules." >&2
 fi
 
-# 6. Add the SessionStart hook to ~/.claude/settings.json.
-if [[ -e "${settings_file}" ]]; then
+# 6. Add the SessionStart hook to ~/.claude/settings.json. Back the file up only when
+# it is going to change. A file that cannot be read stops the install in the second call.
+if ! python3 "${REPO_DIR}/scripts/install_hook.py" --check "${settings_file}" "${hook_command}" > /dev/null 2>&1 \
+  && [[ -f "${settings_file}" ]]; then
+  need_backup_dir
   cp -p "${settings_file}" "${backup_dir}/settings.json"
 fi
 # A command substitution inside echo hides the exit code from "set -e". Check it here.
 if ! hook_result="$(python3 "${REPO_DIR}/scripts/install_hook.py" "${settings_file}" "${hook_command}")"; then
   echo "ERROR: scripts/install_hook.py could not add the SessionStart hook to ${settings_file}." >&2
   echo "       The install stops. The term profile is not refreshed at session start." >&2
-  if [[ -f "${backup_dir}/settings.json" ]]; then
+  if [[ -n "${backup_dir}" && -f "${backup_dir}/settings.json" ]]; then
     echo "       The settings.json from before this run is in ${backup_dir}/settings.json." >&2
   fi
   exit 1
@@ -464,6 +546,9 @@ echo "settings.json hook: ${hook_result}"
 # 8. Install the subagent setup. The script makes its own backups.
 "${REPO_DIR}/scripts/install_subagents.sh"
 
+# scripts/status.sh reads the time of the last install from this file.
+touch "${CLAUDE_DIR}/backups/.ai_agent_rules-installed"
+
 echo "Installed from: ${REPO_DIR}"
-echo "Backup folder:  ${backup_dir}"
+echo "Backup folder:  ${backup_dir:-none (nothing to back up)}"
 echo "Start a new Claude Code session to load the rules."

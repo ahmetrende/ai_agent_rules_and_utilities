@@ -67,8 +67,10 @@ READER_TOOLS_FILE="${LOCAL_DIR}/reader-tools.txt"
 TOOL_NAME_RE='^[A-Za-z][A-Za-z0-9_-]*$'
 # Words in the last part of a tool name (after the last "__", split on "_" and
 # "-"). A write word wins over a read word: "query_and_update" is a write tool.
+# "query" is in neither list: such a tool can take any SQL text, also a statement that
+# writes. It needs the " read-only" mark in the file.
 READER_WRITE_WORDS="add apply approve assign cancel close commit create delete deploy disable drop edit enable exec execute grant insert invoke kill merge migrate modify move mutate patch pause post publish purge push put remove rename reset restart restore resume revoke rollback rotate run schedule send set start stop submit sync transfer trigger truncate unpause update upload upsert write"
-READER_READ_WORDS="count describe explain fetch find get inspect labels list logs lookup metadata metrics query read search series show stats status view"
+READER_READ_WORDS="count describe explain fetch find get inspect labels list logs lookup metadata metrics read search series show stats status view"
 # Built-in tools that change files, run commands or start agents.
 READER_WRITE_BUILTINS="Agent Bash Edit KillShell MultiEdit NotebookEdit Task TaskCreate TaskStop TaskUpdate Write"
 

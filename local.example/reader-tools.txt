@@ -2,8 +2,10 @@
 # scripts/install_subagents.sh adds them to the tools line of agents/reader.md.
 # The reader must stay read-only. The installer checks each name:
 # - A name with a word that changes data (create, delete, run, update, ...) is skipped.
-# - A name with a read word (get, list, query, search, ...) is added.
-# - Any other name is added only when the line ends with " read-only".
+# - A name with a read word (get, list, search, ...) is added.
+# - Any other name is added only when the line ends with " read-only". This is also the rule
+#   for "query": such a tool can take any SQL text, also a statement that writes.
 #   Example: mcp__myserver__vm_top read-only
-mcp__myserver__query
-mcp__myserver__query_range
+mcp__myserver__list_metrics
+mcp__myserver__query read-only
+mcp__myserver__query_range read-only

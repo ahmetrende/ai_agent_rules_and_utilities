@@ -71,6 +71,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `agents/` | Subagent dosyaları: `reader`, `coder`, `reviewer`, `opus-worker`, `fable-worker`. |
 | `rules/subagent-routing.md` | Subagent yönlendirme kuralları. `~/.claude/CLAUDE.md` bu dosyayı import eder. |
 | `scripts/install_subagents.sh` | Subagent düzenini kurar. `--check` ile yalnız karşılaştırır. |
+| `scripts/prune_backups.py` | Kurulumların bıraktığı eski yedekleri listeler. `--delete` ile siler. |
 | `scripts/local_info.sh` | Eksik `local/ben.md` ve `local/reader-tools.txt` dosyaları için soru sorar. `--check` ile yalnız durumu gösterir. |
 | `scripts/status.sh` | Kurulumun durumunu tek tabloda gösterir. `./install.sh --status` bu script'i çalıştırır. |
 | [`codex/`](codex/README.md) | Codex kurulumu, hook'lar, oturum araçları ve test'ler. |
@@ -107,8 +108,8 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 `install.sh` şunları yapar:
 
 - Eksik `local/ben.md` ve `local/reader-tools.txt` dosyaları için soru sorar. Her soru isteğe bağlıdır. Terminal yoksa soru sormaz. Ayrıntı: `local.example/README.md`.
-- Mevcut `~/.claude/CLAUDE.md` dosyasını, `~/.claude/settings.json` dosyasını ve skill link'lerini `~/.claude/backups/` altına yedekler.
-- `~/.claude/CLAUDE.md` dosyasını yeniden yazar. Yeni dosya, `AGENTS.md` dosyasını, `adhd-tr` skill'ini ve `rules/subagent-routing.md` dosyasını import eder.
+- Değiştireceği `~/.claude/CLAUDE.md` dosyasını, `~/.claude/settings.json` dosyasını ve skill link'lerini `~/.claude/backups/` altına yedekler. Hiçbiri değişmeyecekse yedek klasörü açmaz.
+- `~/.claude/CLAUDE.md` dosyasını yeniden yazar. Yeni metin eski dosyanın yerine tek adımda geçer. Kurulum yarıda kesilirse dosya yarım kalmaz. Yeni dosya, `AGENTS.md` dosyasını, `adhd-tr` skill'ini ve `rules/subagent-routing.md` dosyasını import eder.
 - Eski `CLAUDE.md` dosyasındaki işaretli bloklar yeni dosyada kalır. Blok dışındaki satırlar yeni dosyaya geçmez. `install.sh` bu satırları bir uyarıyla listeler ve yedeğin yolunu yazar. Bir satırın kalmasını istiyorsan onu `<!-- <ad>:baslangic -->` ve `<!-- <ad>:bitis -->` satırlarının arasına koy.
 - Bütün skill'leri `~/.claude/skills/` altına symlink olarak bağlar.
 - `~/.agents/skills/` klasörü varsa `sade-teknik-turkce` skill'ini oraya da bağlar. Klasör yoksa bu adımı atlar ve klasörü açmaz.
@@ -118,6 +119,8 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 - Subagent düzenini kurar. Ayrıntı aşağıdaki "Subagent düzeni" bölümünde.
 
 Repo'yu başka bir klasöre taşırsan `install.sh` script'ini yeniden çalıştır.
+
+Kurulumu ana clone'da çalıştır. `install.sh` bağlı bir git worktree'de durur ve ana clone'un yolunu yazar. Neden: import'lar ve skill link'leri worktree'yi gösterirdi. Worktree silinince kurallar yüklenmezdi.
 
 Kurulumu repo ile karşılaştırmak için `./install.sh --check` çalıştır. Bu mod hiçbir şeyi değiştirmez. Şunları kontrol eder:
 
@@ -138,18 +141,20 @@ Durumu tek ekranda görmek için `./install.sh --status` çalıştır. Bu mod da
 - Bir makinenin commit'i bu makineninkinden farklıysa o makine için `needs a look` yazar.
 - Uzak repo'da `scripts/status.sh` yoksa `old repo` yazar. O makinede `git pull` çalıştır.
 
+Kurulumların bıraktığı eski yedekleri görmek için `./install.sh --prune-backups` çalıştır. Her türün en yeni 10 yedeği kalır. Başka bir sayı için `./install.sh --prune-backups 3` yaz. Komut yalnız listeler. Silmek için sonuna `--delete` ekle. Silinen yedek geri gelmez.
+
 Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Çıkış kodu: bakılacak bir şey yoksa 0, varsa 1.
 
 ### Hook'lar ve usage modu
 
 - Kaynak bu repo'dur. Hook'lar `hooks/`, mod `local-mods/` klasöründedir. Tasarım belgeleri `docs/` altındadır.
 - `install.sh` dosyaları `~/.claude/hooks` ve `~/.claude/local-mods` altına kopyalar. Symlink kullanmaz, çünkü açık oturumlar hook'ları sürekli çağırır.
-- Bir dosya değiştiyse script önce test'leri staging klasöründe çalıştırır. Test'ler geçerse eski dosyayı `.bak-YYYYMMDD` olarak yedekler ve yenisini koyar.
+- Bir dosya değiştiyse script önce test'leri staging klasöründe çalıştırır. En çok 4 test takımı aynı anda çalışır. Fail eden takım bir kez daha tek başına çalışır. Sonucu bu ikinci çalışma belirler. Test'ler geçerse eski dosyayı `.bak-YYYYMMDD` olarak yedekler ve yenisini koyar.
 - `~/.claude/hooks/usage-limit.conf` senin ayarındır. Dosya yoksa yazılır. Farklıysa script farkı gösterir ve dosyayı değiştirmez.
 - usage modu için Claude Code 2.1.308 veya daha yeni bir `claude` gerekir.
 - Değişikliği repo'da yap. Test'ini aynı commit'e koy. `~/.claude/hooks` altındaki dosyaları elle değiştirme.
 - Kurulu dosyaları repo ile karşılaştırmak için `./install.sh --check` çalıştır. Bu mod hiçbir şeyi değiştirmez. Terim profili cache'inin durumunu da gösterir.
-- Kurulum ve `--check`, `secret-guard.py` için iki şeyi de gösterir: yerel kural dosyası (`~/.claude/hooks/secret-guard.local.json`) ve PATH'teki `claude` sürümü. Bozuk bir yerel kural veya 2.1.295'ten eski bir `claude` uyarı verir. Eski `claude`, hook çalışamadığında çağrıyı engellemez. Kurulum bu uyarıları düzeltmez.
+- Kurulum ve `--check`, `secret-guard.py` için iki şeyi de gösterir: yerel kural dosyası (`~/.claude/hooks/secret-guard.local.json`) ve PATH'teki `claude` sürümü. Kurulum yerel kural dosyasının modunu 600 yapar. Bozuk bir yerel kural veya 2.1.295'ten eski bir `claude` uyarı verir. Eski `claude`, hook çalışamadığında çağrıyı engellemez. Kurulum bu uyarıları düzeltmez.
 - `rule-watch.py` üç iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Yanıtı engellemez. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
 - `secret-guard.py`, gizli dosyaların içeriğini ve ortam değişkenlerini transcript'ten uzak tutar. Engellediği bir çağrı için Claude sana bir komut verir. Komutu Claude dışındaki bir terminalde çalıştırırsan secret'ı orada görürsün. Ayrıntı: `docs/secret_guard.md`.
 
