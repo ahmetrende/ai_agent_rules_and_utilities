@@ -1,6 +1,6 @@
 # Komut çıktısında şifre gizleme ve haftalık limit tahmini
 
-Tarih: 2026-12-27. Durum: kapsam kararları verildi, tasarım onayı bekleniyor.
+Tarih: 2026-12-27. Durum: kullanıcı iki tasarımı da onayladı.
 
 İki özellik birbirinden bağımsızdır. Her biri ayrı commit olur. Biri onaylanmazsa öteki yine yapılabilir.
 
@@ -10,6 +10,8 @@ Tarih: 2026-12-27. Durum: kapsam kararları verildi, tasarım onayı bekleniyor.
 |---|---|---|
 | Gizleme kapsamı | Seçimi kullanıcı Claude'a bıraktı: "buna sen karar ver. çalışma düzenim bozulmasın. ama dogrusunu seç" | 2026-12-27 |
 | Limit tahmini | Yalnız haftalık limit | 2026-12-27 |
+| Tasarım onayı | İki özellik de yapılacak | 2026-12-27 |
+| Tahminin biçimi | Gün, son 24 saatte günün bölümü | 2026-12-27 |
 | Oturum beklerken bildirim | Yapılmayacak. Uygulamanın kendi bildirimi yeterli | 2026-12-27 |
 
 # Bölüm A: komut çıktısında şifre gizleme
@@ -186,8 +188,9 @@ Biçim:
 
 - Varışa 24 saatten çok varsa yalnız gün: `W 76% (~Pzt)`.
 - 24 saatten az varsa gün ve bölümü: `W 90% (~Pzt sabah)`.
-- Aynı gün içindeyse `bugün`: `W 92% (~bugün akşam)`.
-- Bölümler: gece 00-06, sabah 06-12, öğlen 12-18, akşam 18-24. Saat dilimi Türkiye saatidir (UTC+3).
+- Aynı gün içindeyse `bugün`: `W 92% (~bugün akşam)`. Gece için `bu gece`.
+- Bölümler: sabah 06-12, öğlen 12-18, akşam 18-24, gece 00-06. Saat dilimi Türkiye saatidir (UTC+3).
+- Gün 06:00'da başlar. Pazartesi 03:00 `Paz gece` diye yazılır. `Pzt gece` yazsaydı pazartesi akşamından sonrası sanılabilirdi.
 
 Tahmin satırın sonunda durur. Dar SSH penceresinde satır kesilirse yalnız tahmin kaybolur, bugünkü bilgiler kalır.
 
@@ -200,7 +203,7 @@ Tahmin yoksa satır bugünkü gibi kalır. `usage-limit.sh` değişmez. Tahmin h
 3. 12 saatten kısa geçmişte tahmin yazılmaz.
 4. Yüzde düşünce düşüşten önceki noktalar kullanılmaz.
 5. Başka pencerenin noktaları kullanılmaz.
-6. Gün bölümü sınırları (05:59 ve 06:00) ve `bugün` doğru yazılır.
+6. Gün bölümü sınırları (05:59 ve 06:00), `bugün` ve `bu gece` doğru yazılır.
 7. Bozuk satırı olan dosya okunur, bozuk satır atlanır.
 8. İki oturum bir saat içinde tek satır yazar.
 
