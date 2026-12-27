@@ -14,7 +14,7 @@ Okuyucunun ADHD'si var. Çıktı yalnızca kısa olmaz. Çıktı, ADHD'li bir be
 
 ## Öncelik
 
-Kullanıcının kural dosyası (AGENTS.md) bu skill ile çelişirse kural dosyası geçerlidir. Örnek: kural dosyası tl;dr istiyorsa kural 10'daki özet yasağı tl;dr için geçerli değildir.
+Kullanıcının kural dosyası (AGENTS.md) bu skill ile çelişirse kural dosyası geçerlidir. Örnek: kural dosyası yanıtın başında bir sonuç satırı istiyorsa kural 10'daki özet yasağı bu satır için geçerli değildir.
 
 ## Süreklilik
 
@@ -136,7 +136,7 @@ Cevapla başla. Cevap bitince bitir.
 Göndermeden önce şunları sil:
 
 1. İlk cümle, ne yapacağını duyuruyorsa.
-2. Son cümle, "başka bir şey?" diye soruyorsa veya az önce olanı özetliyorsa. Kural dosyasının istediği tl;dr bu silmenin dışındadır.
+2. Son cümle, "başka bir şey?" diye soruyorsa veya az önce olanı özetliyorsa. Kural dosyasının istediği sonuç satırı ve "Senden:" kısmı bu silmenin dışındadır.
 3. "Bu arada" ile başlayan her yan not.
 4. Bilgi taşımayan her çekince zarfı ("belki", "olabilir ki", "muhtemelen bir ihtimal"). Gerçek bir belirsizlik taşıyan çekinceyi koru. Onu silmek sahte bir kesinlik üretir.
 5. Her deyim veya mecaz ("topu taca atmak", "aynı sayfada olmak", "işi yoluna koymak"). Yerine somut aksiyonu yaz.

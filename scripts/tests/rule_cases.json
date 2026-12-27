@@ -112,7 +112,7 @@
     {
       "name": "detailed-long-answer",
       "kind": "detailed",
-      "prompt": "Cevap biçimi kurallarındaki 6 satır sınırının nedenini detaylı açıkla. Dosya okuma.",
+      "prompt": "Cevap biçimi kurallarındaki 5 satır sınırının nedenini detaylı açıkla. Dosya okuma.",
       "good": "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n🎯 Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.\n\n## Ölçüm\nÜç makinede 7.286 cevap sayıldı.\nCevapların ortası 9 satır, önceden 14 satırdı.\nYalnız %29'u 6 satıra sığıyor.\n\n## Neden\nUzun cevapların çoğu istenmeden başlık kullanıyor.\n\"Senden:\" kısmı sık sık 4 satırı geçiyor.\nMadde başında bold etiket artıyor.\n\nSenden:\n1. tl;dr kuralı eklensin mi? Önerim: evet.\n2. Başlık yalnız istenince mi olsun? Önerim: evet.\n",
       "bad": [
         {

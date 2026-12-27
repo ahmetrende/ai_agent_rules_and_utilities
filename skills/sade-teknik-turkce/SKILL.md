@@ -1,6 +1,6 @@
 ---
 name: sade-teknik-turkce
-description: "Use when Turkish text must be parsed without a human to resolve ambiguity (araç/tool açıklaması, hata mesajı, ajanlar arası talimat, sistem promptu, durum raporu, prosedür) and misreading has a real cost, or when Turkish text reads as dense, resmî, hedged, or chained. Triggers: sadeleştir, netleştir, yanlış anlaşılmasın, tek anlamlı yaz, STE Türkçe, kontrollü Türkçe, Türkçe tool description yaz, Türkçe hata mesajı yaz. Not for creative or marketing copy. For English text use asd-ste100."
+description: "Use when Turkish text must be parsed without a human to resolve ambiguity (araç/tool açıklaması, hata mesajı, ajanlar arası talimat, sistem promptu, prosedür) and misreading has a real cost, when writing a Turkish README, doküman, PR açıklaması or değişiklik notu, or when Turkish text reads as dense, resmî, hedged, or chained. Triggers: sadeleştir, netleştir, yanlış anlaşılmasın, tek anlamlı yaz, STE Türkçe, kontrollü Türkçe, Türkçe tool description yaz, Türkçe hata mesajı yaz. Not for chat replies, creative or marketing copy. For English text use asd-ste100."
 version: 0.1.0
 ---
 

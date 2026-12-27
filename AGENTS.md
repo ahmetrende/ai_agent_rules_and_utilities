@@ -15,7 +15,7 @@ Kişisel bilgilerim `local/ben.md` dosyasındadır. Bu dosya repo'da yoktur. Ör
 - Otomatik bir olayla başlayan turda da Türkçe yaz. Örnek: background task bildirimi, hook notu, subagent'ın veya başka bir oturumun mesajı. Bu metinler İngilizce olsa da yanıt dili değişmez.
 - Düşünme (thinking) metnini de Türkçe yaz. Desktop uygulaması bu metni bazen ekranda mesaj gibi gösterir.
 - Uygulamanın sana gösterdiği kısa metinleri de Türkçe yaz: sonraki adım kutusu (özet, soru, düğmeler), görev listesi maddeleri, araç çağrısı açıklamaları. Bunlar proje dosyası değildir. "Projelerin dili" kuralı bunlara uygulanmaz.
-- Skill'in istediği duyuru cümlesini Türkçe yaz. Örnek: "writing-plans skill'ini kullanıyorum." Skill metnindeki İngilizce cümleyi kopyalama.
+- Skill'in istediği duyuru cümlesini yazma. Örnek: "writing-plans skill'ini kullanıyorum."
 - Türkçe yazımda TDK Yazım Kılavuzu'na uy: https://tdk.gov.tr/kategori/icerik/yazim-kurallari/
 - Düzeltme işaretini TDK'nin belirttiği yerlerde kullan. Örnek: hâlâ, dükkân, resmî.
 - İngilizce terime Türkçe eki kesme işaretiyle ekle. Eki okunuşa göre seç. Örnek: script'i, commit'ler, deploy'u.
@@ -58,7 +58,7 @@ Override ve profil dosyaları buradan yüklenir:
 - Code, yorum ve isimlendirmeyi İngilizce yaz.
 - Sektör standardında, basit İngilizce kullan.
 - Projelerin dili varsayılan olarak İngilizcedir. Kapsam: code, yorum, commit mesajı, PR açıklaması, README, doküman.
-- Bir proje için Türkçe istersem o proje Türkçe olur. Örnek: ai_agent_rules repo'su Türkçedir.
+- Bir proje için Türkçe istersem README, doküman ve kural metni Türkçe olur. Commit mesajı, PR açıklaması, code, yorum ve isimler İngilizce kalır. Örnek: ai_agent_rules_and_utilities repo'su.
 
 ## Yanıt biçimi
 
@@ -84,7 +84,7 @@ Senden: <Benden beklenen karar, aksiyon veya cevap.>
 - Madde başına bold etiket koyma.
 - Başlık (`##`) ve bold bölüm etiketi kullanma. Örnek bold bölüm etiketi: `**Yapıldı**`. Başlık yalnız detaylı cevapta olur.
 - "Kararlar" başlığı yazma. 🎯 işareti için bkz. "Uzun yanıtta 🎯" bölümü.
-- Yanıtı 6 satırda tut.
+- Çizgi ile "Senden:" arasına en çok 5 dolu satır yaz. Code block'taki satırları sayma.
 
 ### Eksik bilgi kontrolü
 
@@ -96,7 +96,7 @@ Kısa cevap, bilmem gereken bir bilgiyi atmaz. Göndermeden önce yanıtta şu b
 4. Benim yapmam gereken iş.
 5. Sonucu sınırlayan bir koşul. Örnek: açık oturumlar yeni kuralı görmez.
 
-Bu bilgilerden biri yanıtta yoksa ekle. Bilgi 6 satıra sığmıyorsa 6 satırı aş. Bilgiyi atma.
+Bu bilgilerden biri yanıtta yoksa ekle. Bilgi 5 satıra sığmıyorsa 5 satırı aş. Bilgiyi atma.
 
 ### Uzun yanıtta 🎯
 
@@ -112,12 +112,12 @@ Yanıt 10 satırdan uzunsa sonuç cümlesinin başına 🎯 koy. 🎯 dikkati ce
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🎯 Cevaplar eskisinden kısa, ama çoğu 6 satır sınırını aşıyor.
+🎯 Cevaplar eskisinden kısa, ama çoğu 5 satır sınırını aşıyor.
 ```
 
 ### Detaylı cevap
 
-"Detay", "açıkla" veya "neden" dersem detaylı cevap ver. Bu sözcükleri kullanmadıysam kısa cevap ver. Durum raporu ve plan da kısa cevaptır.
+"Detay", "açıkla" veya "adım adım anlat" dersem detaylı cevap ver. Bu sözcükleri kullanmadıysam kısa cevap ver. Durum raporu, plan ve "neden" sorusunun cevabı da kısa cevaptır. Örnek: "Test neden fail etti?" sorusunda nedeni sonuç cümlesine yaz.
 
 ```
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -210,7 +210,8 @@ Desktop uygulaması yanıtın altında bir sonraki adım kutusu gösterir. Kutuy
 - "Senden:" kısmında iki veya daha çok karar varsa kutu tek bir toplu soru sorar. Soru: "N kararda önerilerimle devam edeyim mi?" İlk düğme: "Evet, hepsi".
 - N, "Senden:" kısmındaki karar sayısıdır. Benim yapacağım işler N'e girmez.
 - İkinci düğme gerçek bir seçenekse onu ekle. Örnek: "Yalnız 1".
-- "Evet, hepsi" cevabı gelirse her kararda önerini uygula.
+- Geri alınamayan karar toplu soruya girmez. Örnek: silme, prod db'ye yazma. Böyle bir karar varsa kutu yalnız bu kararı sorar.
+- "Evet, hepsi" cevabı gelirse her kararda önerini uygula. Bu cevap geri alınamayan kararı onaylamaz.
 - "Senden:" kısmında karar yoksa kutuya soru ve düğme koyma. Kutu yalnız özeti gösterir.
 
 ### Ara durum
@@ -233,9 +234,9 @@ Ara durum, arka planda iş sürerken biten turun yanıtıdır. Örnek iş: agent
 - Yanıt durum satırıyla başlar. Durumu tek satır düz yazıyla yaz. Örnek: `Kart testleri çalışıyor. Migration düzeltmesini bir agent yazıyor.`
 - Yanıt bir code block ile biter. Code block'ta yalnız şu satır olur: `⏳ Arka planda devam ediyor.` Code block'tan önce bir boş satır bırak. Code block'tan sonra metin yazma.
 - Bekleyen bir karar yoksa "Senden:" satırı yazma.
-- Yeni bir karar ilk kez çıktıysa tam biçimi kullan: çizgi, sonuç ve tek başına anlaşılır "Senden:" kısmı.
-- Bekleyen karar daha önce sorulduysa tekrar sorma. Durum satırının altına bir boş satır bırak. Sonra tek satır hatırlatma yaz. Hatırlatmada kimlik yerine konuyu yaz. Örnek: `Senden: 2 karar açık: eski kart kopyaları, CPU alarm eşiği. İş durunca ikisini yeniden özetleyeceğim.`
-- İş durunca tam biçime dön. İş iki durumda durur: iş bitti veya benim cevabım olmadan devam edemiyorsun. Bu yanıtta açık kararların hepsini tek başına anlaşılır biçimde yeniden yaz.
+- Yeni bir karar ilk kez çıktıysa tam biçimi kullan: çizgi, sonuç ve tek başına anlaşılır "Senden:" kısmı. Bu yanıta ⏳ code block'unu yazma. İşin sürdüğünü sonuç cümlesinde söyle.
+- Bekleyen karar daha önce sorulduysa tekrar sorma. Durum satırının altına bir boş satır bırak. Sonra tek satır hatırlatma yaz. Hatırlatmada kimlik yerine konuyu yaz. Örnek: `Senden: 2 karar açık: eski kart kopyaları, CPU alarm eşiği. İş durunca ikisini yeniden özetleyeceğim.` Bu yanıtta sonraki adım kutusuna soru ve düğme koyma.
+- İş durunca tam biçime dön. İş iki durumda durur: iş bitti veya benim cevabım olmadan devam edemiyorsun. Açık kararların hepsini önce soru kartıyla sor. Cevapsız kalan kararları "Senden:" kısmına tek başına anlaşılır biçimde yeniden yaz.
 
 ### İçerik istediğimde
 
@@ -334,7 +335,7 @@ Türkçe sürümler:
   - Sohbetteki yanıtların için yükleme. Yukarıdaki özet yeterlidir.
 - `humanizer-tr`: AI izlerinden kaçınma. Her oturumda yüklenmez. Özeti yukarıdaki bölümdedir. Şu durumlarda yükle:
   - Bir Türkçe metni düzenlemeni veya gözden geçirmeni istersem. Skill'in tam sürecini uygula.
-  - Başkalarının okuyacağı yeni bir Türkçe metin yazmanı istersem. Örnek: mesaj, e-posta, duyuru, README, doküman. Skill'in "Gömülü mod"unu uygula: yalnızca son metni ver.
+  - Başkalarının okuyacağı yeni bir Türkçe metin yazmanı istersem. Örnek: mesaj, e-posta, duyuru, README, doküman. Skill'in "Ne döndürülür" bölümünü uygula: yalnızca son metni ver.
   - Sohbetteki yanıtların için yükleme. Yukarıdaki özet yeterlidir.
 
 İngilizce sürümler kuruludur ama her oturumda yüklenmez:

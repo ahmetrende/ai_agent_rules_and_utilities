@@ -2,12 +2,14 @@
 name: humanizer-tr
 description: |
   Yapay zekâ kokan Türkçe metni, söylediğini değiştirmeden yazarın sesine çevirir.
-  Türkçe metinde AI izlerini düzenlerken veya gözden geçirirken kullan: "sadece X değil,
-  aynı zamanda Y" karşıtlıkları, tek satırlık kapanışlar, sahnelenmiş girişler, zorlama
-  üçlüler, her yerde tire, şişirilmiş önem, "ile ilişkilidir" gibi belirsiz bağlantılar,
-  basında yer alma ve dijital varlık kalıpları, "-mektedir" yığını, satış dili, kalıp
-  çekinceler, doldurulmamış [Adınız] yer tutucuları, süs olarak bold. humanizer
-  skill'inin Türkçe uyarlamasıdır.
+  Bir Türkçe metni düzenlerken veya gözden geçirirken kullan. Başkalarının okuyacağı yeni
+  bir Türkçe metin (mesaj, e-posta, duyuru, README, doküman) yazarken de kullan. Sohbet
+  yanıtları için kullanma. Aradığı izler: "sadece X değil, aynı zamanda Y" karşıtlıkları,
+  tek satırlık kapanışlar, sahnelenmiş girişler, zorlama üçlüler, her yerde tire,
+  şişirilmiş önem, "ile ilişkilidir" gibi belirsiz bağlantılar, basında yer alma ve
+  dijital varlık kalıpları, "-mektedir" yığını, satış dili, kalıp çekinceler,
+  doldurulmamış [Adınız] yer tutucuları, süs olarak bold. humanizer skill'inin Türkçe
+  uyarlamasıdır.
 license: MIT
 metadata:
   upstream: "https://github.com/blader/humanizer (SKILL.md, v5.0.0)"
