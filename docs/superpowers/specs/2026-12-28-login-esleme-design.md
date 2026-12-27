@@ -23,7 +23,9 @@ Deneme 28.12.2026 00:09-00:14 TR arasında yapıldı. Biri Mac'te, biri SSH maki
 
 - Öteki login iki sohbeti de açtı ve eski kod sözcüğünü bildi. İlk login'e dönünce iki oturum da öteki login'de verilen yeni sözcüğü bildi.
 - Claude Code her geçişte bir bildirim gösterir: "Claude can't use thinking from another organization". Eski düşünme metni öteki organizasyonda kullanılamaz. Sohbet sürer. İlk cevaplar daha yavaş olabilir ve daha çok token harcar.
-- Öteki login'e yazılan kayıt 24 alanlıydı. Uygulama kalan alanları kendisi doldurdu.
+- Öteki login'e yazılan kayıtta 23 alan (SSH'ta 24) vardı. Uygulama kalan alanları kendisi doldurdu. Alanlar:
+  - Aynen kopyalanan: `recordKind`, `cliSessionId`, `cwd`, `originCwd`, `createdAt`, `lastActivityAt`, `model`, `effort`, `title`, `titleSetAtMs`, `permissionMode`, `completedTurns`, `lastAssistantUuid`, `lastAssistantCliSessionId`, `chromePermissionMode`. Mac oturumunda `folderPlace`. SSH oturumunda `sshConfig` ve `sshRemoteTranscriptPath`.
+  - Yeni değer alan: `sessionId` (dosya adıyla aynı yeni `local_<uuid>`), `isArchived: false`, `titleSource: "user"`, `enabledMcpTools: {}`, `remoteMcpServersConfig: []`, `alwaysAllowedReasons: []`, `sessionPermissionUpdates: []`.
 - SSH oturumunda uygulama eski süreci bulamadı ve yenisini başlattı. Eski süreç yaşasaydı ne olacağı denenmedi.
 - Bekleyici script, tanımadığı bir login görünce durdu. Bu yüzden dönüşteki kayıt güncellemesi çalışmadı. Dönüş yine de geçti, çünkü iki kayıt aynı transcript'i gösteriyordu.
 
