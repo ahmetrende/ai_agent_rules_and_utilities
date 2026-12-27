@@ -18,7 +18,9 @@ Her oturum bir bloktur. Bloklar numaralıdır ve aralarında bir boş satır var
 - Küçük satır: makine · hesap · devir notunun son yazılma saati (`yyyy-MM-dd HH:mm`, Türkiye saati). Yerel makine "Mac (bu makine)" diye yazar.
 - Klasör: yeni oturumun açılacağı klasör. Worktree oturumunda ana repo klasörüdür.
 - Uyarılar, yalnız gerektiğinde: "⚠ nottan sonra 2 sa daha çalıştı" (oturum devir notundan 10 dakikadan uzun süre sonra da çalıştıysa not eski olabilir) ve "⚠ detay notu yok".
-- Sohbetteki cevap yalnız özettir (2026-12-14'ten beri): başlık satırı, kullanım ölçümleri ve sayılar. Oturum listesi yalnız yan paneldedir. `sessions.py --text` listeyi yine yazar. Orada prompt code block'ta yazar. Devir notunun yolu prompt'un içindedir, ayrıca yazılmaz. Yan panelde prompt yazmaz: "Prompt'u kopyala" ve "Klasörü kopyala" düğmeleri panoya kopyalar.
+- Düğmeler: "Prompt'u kopyala" ve "Klasörü kopyala" metni panoya kopyalar. Prompt'un metni panelde yazmaz.
+
+Oturum listesi sohbet cevabında yoktur (2026-12-14'ten beri). Terminalde `sessions.py --text` listeyi yazar ve prompt'u code block içinde verir. Devir notunun yolu prompt'un içindedir.
 
 Prompt: "Önceki oturumun işine devam ediyorum. <yol> devir notunu ve bağlı detay notunu tamamen oku. Açık görünen her işin bitmediğini git log ve dosyalarla doğrula. READ FIRST bölümünü özetle ve onayımı bekle."
 

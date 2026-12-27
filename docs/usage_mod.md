@@ -9,7 +9,7 @@ Nereye kurulur: Claude Code'un çalıştığı makineye. Desktop uygulaması SSH
 SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu terminalinde doğrudan `claude` komutuyla açılan oturum CLI oturumudur.
 
 Belgeler (üç belge):
-1. `usage_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5-hour limit 6% (02:47), Weekly 45%`.
+1. `usage_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5h 6% (02:47) · W 45%`.
 2. `handoff_and_limit_hooks.md`: Grup A ve Grup B hook'ları.
 3. `subagent_setup.md`: subagent düzeni.
 
@@ -17,14 +17,14 @@ Sıra değişirse veri bozulmaz. `get_usage` aracı ve mod yoksa Grup B okuma ya
 
 Ad değişikliği (2026-12-14): modun eski adı `usage-feed` idi. Uygulama durum satırının başına plugin adını yazar. Ad bu yüzden `usage` oldu. `install.sh` eski `usage-feed@local-mods` plugin'ini kaldırır. Eski `~/.claude/local-mods/usage-feed/` klasörünü yedek klasörüne taşır. Okuma dosyalarının klasörü `~/.claude/usage-feed/` adını korur, çünkü hook'lar ve oturum modu orayı okur.
 
-Testler: `claude plugin validate local-mods/usage` ve `claude plugin test local-mods/usage` (22 test). `validate` yalnız katalog uyarıları verir (LICENSE, install satırı, ikon, `author`).
+Testler: `claude plugin validate local-mods/usage` ve `claude plugin test local-mods/usage`. Beklenen test sayısı `scripts/install_hooks.sh` içindeki `EXPECT_MOD` değeridir. `validate` yalnız katalog uyarıları verir (LICENSE, install satırı, ikon, `author`).
 
 ## İçindekiler
 
 1. Ne kurulur
 2. Kaldırma prompt'u
 3. Nasıl çalışır
-4. Ölçülen davranış
+4. Canlı ölçüm
 5. `usage-limit.sh` ile bağlantı
 6. Kaynaklar
 
@@ -34,15 +34,14 @@ Testler: `claude plugin validate local-mods/usage` ve `claude plugin test local-
 
 | Yol | Kim yazar | Görev |
 |---|---|---|
-| `~/.claude/local-mods/.claude-plugin/marketplace.json` | Kurulum (FILES) | Yerel klasör marketplace'i. Adı `local-mods`. |
-| `~/.claude/local-mods/usage/` | Kurulum (FILES) | Mod: `plugin.json`, `hooks/hooks.json`, `hooks/register.ts`, `hooks/register.test.ts`, `README.md`. |
+| `~/.claude/local-mods/.claude-plugin/marketplace.json` | `install.sh` | Yerel klasör marketplace'i. Adı `local-mods`. |
+| `~/.claude/local-mods/usage/` | `install.sh` | Mod: `plugin.json`, `hooks/hooks.json`, `hooks/register.ts`, `hooks/register.test.ts`, `README.md`. |
 | `~/.claude/settings.json` | `claude plugin` komutları | İki anahtar: `extraKnownMarketplaces."local-mods"` ve `enabledPlugins."usage@local-mods"`. |
 | `~/.claude/plugins/` | `claude plugin` komutları | `known_marketplaces.json`, `installed_plugins.json`, `cache/`. |
 | `~/.claude/usage-feed/` | Mod, çalışırken | Okuma dosyaları. Kurulum dosya yazmaz. Yalnız izinleri ayarlar: dizin 700, dosyalar 600. Dizin yoksa 700 izniyle oluşturur. |
 
 Ön koşullar:
-- Claude Code CLI (`claude`) PATH'te olmalı. Kurulum `claude plugin` komutlarını kullanır. `claude` yoksa prompt durur ve kurulum rehberini gösterir: https://code.claude.com/docs/en/setup
-- Claude Code 2.1.308 veya daha yeni. Daha eski sürümde prompt durur.
+- Claude Code CLI (`claude`) 2.1.308 veya daha yeni. Kurulum `claude plugin` komutlarını kullanır. Uygun bir `claude` yoksa `install.sh` uyarı yazar ve yalnız mod adımını atlar. Kurulum rehberi: https://code.claude.com/docs/en/setup
 - `jq`, ayrıca `sha1sum` veya `shasum`.
 - Oturumda `CLAUDE_CODE_ORGANIZATION_UUID` ve `CLAUDE_CODE_ACCOUNT_UUID` dolu olmalı. Biri yoksa mod dosya yazmaz.
 - Organizasyon politikası modlara izin vermeli.
@@ -77,19 +76,19 @@ CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (res
 
 ---
 
-## 4. Nasıl çalışır
+## 3. Nasıl çalışır
 
-Dosyalar: `~/.claude/local-mods/usage/`. Tam içerik §2'deki FILES bölümündedir.
+Kaynak: repo'daki `local-mods/usage/`. Kurulu kopya: `~/.claude/local-mods/usage/`.
 
 Olaylar:
 
 - `session.measure`: motor ölçümü iter. Mod `e.rateLimits` ve `e.context` değerlerini yazar. Taze bayrağını açar.
 - `turn.start`: ana döngüde (subagent turunda değil) taze bayrağını kapatır.
 - `tool.call`: araç çağrısından sonra çalışır. Taze bayrağı açıksa ve son yazmanın üzerinden 60 sn veya daha çok geçtiyse okumayı yeniden yazar (heartbeat). `$.session.usage()` ücretsizdir ve API çağrısı yapmaz.
-- Yeniden yükleme (`session.start`) bir şey yazmaz (§5 bulgu 8).
+- Yeniden yükleme (`session.start`) bir şey yazmaz (§4 bulgu 8).
 - `session.start`: durum satırı için zamanlayıcıyı başlatır (`$.clock.every`, 60 sn). Yeniden yüklemede bu oturumun kendi son okumasını `$.store` içinden alıp satırı yeniden çizer. Başka oturumun okumasını göstermez.
 
-Durum satırı (sürüm 0.2.1):
+Durum satırı:
 
 - Biçim: `5h 6% (02:47) · W 45%`. 2026-12-14'ten beri başta `plan:` yok. Uygulama satırın başına mod adını yazar. `5h` 5 saatlik penceredir, `W` bütün modellerin haftalık penceresidir. Tek modelin haftalık penceresi satırda gösterilmez.
 - 2026-12-15'e kadar biçim `5-hour limit 6% (02:47), Weekly 45%` idi. O gün Desktop'un web arayüzü değişti. Mesaj kutusunun altına klasör, makine ve branch menüleri geldi. Uzun satır SSH oturumunda `5-hour limit 4...` diye kesildi. Kullanıcı kısa biçimi seçti. Parantezdeki süre 5 saatlik pencerenin geçen kısmıdır, saat:dakika olarak yazılır ve tam dakikaya aşağı yuvarlanır. 1 saatin altında saat `00` olur: `(00:40)`. Pencerenin 5 saat olduğu bilindiği için toplam yazılmaz.
@@ -145,9 +144,9 @@ Pencere boyutunu yalnız motor bilir. Her `record()` yazışında mod `(await $.
 - Dosya yalnız `window` pozitif sayıysa ve oturum kimliği `^[A-Za-z0-9_-]{1,128}$` ile eşleşiyorsa yazılır.
 - Bu yazma başarısız olursa hata debug log'a gider, `feed` yazımı durmaz.
 - Hesap kimliği (org, hesap) yoksa `feed` gibi bu dosya da yazılmaz.
-- Okuyan: `hooks/context-pressure.sh` (bu değişiklikte yazılmadı, doğrulanmadı).
+- Okuyan: `hooks/context-pressure.sh`. Bağlam eşiğini bu pencereye göre seçer. 7 günden eski dosyaları günde bir kez siler.
 
-## 5. Canlı ölçüm (Ubuntu, CLI ve Desktop)
+## 4. Canlı ölçüm (Ubuntu, CLI ve Desktop)
 
 Kurulum: `claude -p --plugin-dir <mod>`. `usage-limit.sh` çocuk oturumda `ONLY_SESSIONS` ortam değişkeniyle devre dışı bırakıldı. CLI girişi bu Desktop oturumuyla aynı organizasyon ve e-postadır. Mod dosyası adı bu oturumun org ve hesap UUID'siyle birebir eşleşti.
 
@@ -174,15 +173,15 @@ Bulgular:
 7. **Desktop'ta `measure` tur ortasında da geldi.** 09:53:24 okuması bir araç çağrısından sonra, 5 saatlik pencere 5'ten 6'ya geçince geldi. Belgedeki "window moves a whole point" kuralıyla uyumlu.
 8. **Boşta kalan oturumun heartbeat'i eski değer yazdı (düzeltildi).** Bu oturum 10:20'den 10:31'e kadar boştaydı. Yeni turun ilk araç çağrısında heartbeat %13 yazdı (10:31:37). Bundan 2 sn önce yeni Desktop oturumu %16 yazmıştı. 2 sn sonra `measure` %17 getirdi. Neden: `$.session.usage()` son yanıtın değerini verir, turun ilk araç çağrıları yeni yanıtın değeri gelmeden çalışır. Düzeltme: `turn.start` (ana döngü) taze bayrağını kapatır. Heartbeat yalnız aynı turda bir `measure` geldikten sonra yazar. Yeniden yükleme (`session.start`) artık bir şey yazmaz. Regresyon testi eklendi: 13/13.
 
-## 6. `usage-limit.sh` ile bağlantı
+## 5. `usage-limit.sh` ile bağlantı
 
-Kod: `handoff_and_limit_hooks.md` FILES bloğu, `usage-limit.sh` içindeki `load_feed`. `load_usage` sonunda çağrılır. Testler: `run-ul-tests.sh` içinde `feed` bölümü, 28 kontrol.
+Kod: `hooks/usage-limit.sh` içindeki `load_feed`. `load_usage` sonunda çağrılır. Testler: `hooks/tests/run-ul-tests.sh` içindeki `feed` bölümü.
 
 Kurallar:
 
 - Hook iki kaynağın yenisini alır: `get_usage` kaydı (`usage.json`) ve modun dosyası (`feed-<org>_<hesap>.json`).
 - Mod dosyası yalnız şu koşullarla kullanılır: dosya bu kullanıcıya ait (`-O`), `source` alanı `mod`, `ts` en çok 60 sn ileride, beş sayı alanı geçerli.
-- Hook mod değerlerine 1 ekler, tavan 100 (§5 bulgu 1). Durak en çok 1 puan erken gelir, geç gelmez.
+- Hook mod değerlerine 1 ekler, tavan 100 (§4 bulgu 1). Durak en çok 1 puan erken gelir, geç gelmez.
 - Hook mod dosyasını ilk kullandığında oturum başına bir log satırı yazar: `usage feed of the mod used by <oturum>`.
 - Mod yüklü değilse veya dosya eskiyse hook `get_usage` yoluna döner.
 - CLI'da mod yüklüyse koruma çalışır. Mod olmadan CLI'da `get_usage` aracı yoktur ve Grup B kapanır.
@@ -192,7 +191,7 @@ Açık noktalar:
 - **+1 payının alternatifi (uygulanmadı):** mod okuması `STOP1_PCT - 2` üstündeyse tek bir `get_usage` doğrulaması iste. Bu, eşik yakınında birkaç okumayı geri getirir.
 - **Dosya izinleri (2026-11-28):** motor yeni dosyayı 600 izniyle yazar (2.1.330 ve 2.1.331'de görüldü). Var olan dosyanın izni yeniden yazılınca değişmez. Motor dizini umask ile oluşturur (umask 002 ise 775). Eski feed ve history dosyaları bu yüzden 664 kalmıştı. Kurulum dizini 700, dosyaları 600 yapar. `--check` farklı izni "NOT in sync" sayar. İçerik yüzdeler, oturum kimliği ve context yüzdesidir.
 
-## 7. Kaynaklar
+## 6. Kaynaklar
 
 - Mods referansı: https://code.claude.com/docs/en/plugins/mods/reference (2026-10-26 okundu): `session.measure`, `$.session.usage()`, `$.store`.
 - Motorun tip dosyası, Claude Code 2.1.308 (`claude-code.d.ts`, plugin-authoring skill'inin yazdığı kopya): `'session.measure'` açıklaması ("after each main-thread turn, and when a rate-limit window moves a whole point"), `SessionMeasureInput`, `SessionRateLimit` ("0 to 100 with at most one decimal"), `$.session.usage` ("The plain call costs nothing"), `$.fs.write`, `$.store`, `$.env.get`.

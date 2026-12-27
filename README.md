@@ -303,11 +303,12 @@ Diğer seçenekler:
   - Yanlış okunması zarar verecek bir Türkçe metin yazarken. Örnek: araç açıklaması, hata mesajı, sistem promptu, prosedür.
   - Türkçe README, doküman, PR açıklaması veya değişiklik notu yazarken.
 - `sade-teknik-turkce` sohbetteki yanıtlar için yüklenmez. `/sade-teknik-turkce` ile elle de çağrılabilir.
-- İngilizce sürümler kuruludur ama her oturumda yüklenmez. İngilizce metin yazılırken yüklenir. `/i-have-adhd`, `/humanizer`, `/ai-writing-signs` veya `/asd-ste100` ile elle de çağrılabilir.
+- İngilizce sürümler kuruludur ama her oturumda yüklenmez. Claude `humanizer`, `ai-writing-signs` ve `asd-ste100` skill'lerini İngilizce metin yazarken yükler. Bu üçü elle de çağrılabilir. Örnek: `/humanizer`.
+- `i-have-adhd` yalnız elle yüklenir: `/i-have-adhd`.
 
 ## Diğer AI araçları
 
-`AGENTS.md` ve `skills/` klasörü araçtan bağımsızdır. Şu an yalnızca Claude Code için kurulum script'i var. Diğer araçlar için kurulum henüz yazılmadı.
+`AGENTS.md` ve `skills/` klasörü araçtan bağımsızdır. Kurulum script'i iki araç için var: Claude Code (`./install.sh`) ve Codex ([Codex kurulumu](#codex-kurulumu)). Diğer araçlar için kurulum henüz yazılmadı.
 
 ## Geri alma
 
@@ -318,4 +319,4 @@ Diğer seçenekler:
 
 Hook'ların eski hâlleri `~/.claude/hooks/` altında `.bak-YYYYMMDD` uzantısıyla durur. usage modunun eski hâli `~/.claude/backup-local-mods-<tarih>/` altındadır. Hook'ları ve modu tamamen kaldırmak için `docs/` altındaki belgelerin "Kaldırma" bölümlerine bak.
 
-Subagent düzeninin eski agent dosyaları ve eski `settings.json` dosyası `~/.claude/backup-subagent-<tarih>/` altındadır. Düzeni tamamen kaldırmak için `docs/subagent_setup.md` içindeki "Kaldırma prompt'u" bölümüne bak. O prompt `~/.claude/CLAUDE.md` içindeki import satırını kaldırmaz. `install.sh` bu satırı her çalıştığında yeniden yazar.
+Subagent düzeninin eski agent dosyaları ve eski `settings.json` dosyası `~/.claude/backup-subagent-<tarih>/` altındadır. Düzeni tamamen kaldırmak için `docs/subagent_setup.md` içindeki "Kaldırma prompt'u" bölümüne bak. O prompt `~/.claude/CLAUDE.md` içindeki import satırını da siler. Sonraki `./install.sh` düzeni yeniden kurar.
