@@ -103,6 +103,14 @@ const run = async ($: EngineInterface, mine: Job) => {
     $.ui.toast('Oturum temizlenemedi. /clear yaz, sonra "devam" yaz.')
     return
   }
+  // A clear that starts a new process reads the skills again, this one does not. The same for
+  // plugins is not possible here: Claude Code refuses /reload-plugins from a mod (2.1.354),
+  // and refuses a message that starts with "/".
+  try {
+    await $.command.run({ command: 'reload-skills' })
+  } catch (err) {
+    $.ui.log(`${NAME}: skills not reloaded: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
   const text = mine.text
   if (text !== null) $.clock.after(SEND_AFTER_MS, () => send($, text, at))
 }

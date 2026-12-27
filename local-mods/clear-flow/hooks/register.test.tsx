@@ -28,7 +28,7 @@ const BAND = {
 
 // The engine beneath the mod. A clear raises session.end and gives the session a new id, as
 // Claude Code does. `clear` changes that: it can fail or do nothing.
-const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing' } = {}) => {
+const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing'; reload?: 'fail' } = {}) => {
   const disk = new Map<string, string>()
   if (options.flag !== undefined) {
     disk.set(FLAG, typeof options.flag === 'string' ? options.flag : JSON.stringify(options.flag))
@@ -50,6 +50,10 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
   })
   on('command.register', (_, e) => (calls.push(`register ${e.name}`), { value: { command: e.name } }))
   on('command.run', async (_, e) => {
+    if (e.command === 'reload-skills') {
+      calls.push('reload-skills')
+      if (options.reload === 'fail') throw new Error('no reload')
+    }
     if (e.command !== 'clear') return { text: '' }
     calls.push('clear')
     if (options.clear === 'fail') throw new Error('no clear')
@@ -189,9 +193,9 @@ test('"Clear yap ve devam et": clear, then one message after the clear', async (
   const ui = await mount($)
   await ui.press({ key: 'go' })
   await w.clock.advance(100)
-  expect(w.calls).toEqual(['clear'])
+  expect(w.calls).toEqual(['clear', 'reload-skills'])
   await w.clock.advance(5_000)
-  expect(w.calls).toEqual(['clear', `prompt ${GO}`])
+  expect(w.calls).toEqual(['clear', 'reload-skills', `prompt ${GO}`])
   expect(await labels(ui)).toEqual([])
   await ui.unmount()
 })
@@ -202,7 +206,7 @@ test('"Clear yap, bekle": clear and no message', async ($, on) => {
   const ui = await mount($)
   await ui.press({ key: 'wait' })
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear'])
+  expect(w.calls).toEqual(['clear', 'reload-skills'])
   expect(w.toasts).toEqual([])
   await ui.unmount()
 })
@@ -215,7 +219,7 @@ test('two presses: one clear', async ($, on) => {
   await ui.press({ key: 'go' })
   await ui.press({ key: 'wait' })
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', `prompt ${GO}`])
+  expect(w.calls).toEqual(['clear', 'reload-skills', `prompt ${GO}`])
   await ui.unmount()
 })
 
@@ -265,7 +269,7 @@ test('a message of the user after the clear wins over the message of the mod', a
   await w.clock.advance(300)
   await $.prompt.submit(typed('başka iş'))
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'prompt başka iş'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'prompt başka iş'])
   await ui.unmount()
 })
 
@@ -276,14 +280,14 @@ test('/devam: registered, clears and goes on', async ($, on) => {
   const r = await $.command.run({ command: 'devam', args: '' } as never)
   expect(r.text).toMatch(/temizleniyor/)
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['register devam', 'clear', 'prompt devam (kullanıcı /devam yazdı)'])
+  expect(w.calls).toEqual(['register devam', 'clear', 'reload-skills', 'prompt devam (kullanıcı /devam yazdı)'])
 })
 
 test('/devam with a text: the text goes along', async ($, on) => {
   const w = world($, on, { flag: READY })
   await $.command.run({ command: 'devam', args: '  önce testleri çalıştır ' } as never)
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'prompt devam (kullanıcı /devam yazdı). Kullanıcının eklediği metin: önce testleri çalıştır'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'prompt devam (kullanıcı /devam yazdı). Kullanıcının eklediği metin: önce testleri çalıştır'])
 })
 
 test('/devam twice: one clear, one message', async ($, on) => {
@@ -291,7 +295,15 @@ test('/devam twice: one clear, one message', async ($, on) => {
   await $.command.run({ command: 'devam', args: '' } as never)
   await $.command.run({ command: 'devam', args: '' } as never)
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'prompt devam (kullanıcı /devam yazdı)'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'prompt devam (kullanıcı /devam yazdı)'])
+})
+
+test('skills that cannot be reloaded do not stop the message', async ($, on) => {
+  const w = world($, on, { flag: READY, reload: 'fail' })
+  await $.command.run({ command: 'devam', args: '' } as never)
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'prompt devam (kullanıcı /devam yazdı)'])
+  expect(w.toasts).toEqual([])
 })
 
 test('/devam without ready notes: no clear, the text says what to do', async ($, on) => {

@@ -23,9 +23,10 @@ Notun hazır olduğunu `hooks/context-pressure.sh` belirler. Hook, tur biterken 
 
 Desktop uygulamasında yazılan `/clear` Claude Code'u kapatır. Uygulama onu ancak yeni bir mesajla açar. Bu yüzden `/clear` yazınca arkasından "devam" yazmak gerekir. Mod oturumu Claude Code'u kapatmadan temizler.
 
-Bunun üç sonucu vardır:
+Bunun sonuçları:
 
-- Yeni kurulan bir mod veya hook ayarı `/devam` ile gelmeyebilir. Mod için `/reload-plugins` yaz. Claude Code güncellemesi için `/clear` yaz. (Denenmedi.)
+- Yeni skill'ler gelir: mod temizlikten sonra `/reload-skills` çalıştırır.
+- Yeni kurulan bir mod gelmez. Claude Code bir modun `/reload-plugins` çalıştırmasını reddeder. Komutu sen yaz. Claude Code güncellemesi için `/clear` yaz.
 - Eski konuşma Desktop ekranında kalabilir. Bağlam yine de sıfırlanır.
 - Uygulamanın "Undo clear" düğmesi çıkmayabilir. (Denenmedi.)
 
