@@ -1,0 +1,126 @@
+# Clear akışı: tek tıkla temizle ve devam et
+
+Tarih: 2026-12-27. Durum: kullanıcı akışı onayladı. Code yazılmadı. Desktop denemesi açık.
+
+## Amaç
+
+Bağlam 300K token'ı geçince ilk biten turda her şey hazır olur. Kullanıcı tek düğmeyle oturumu temizler. İş kaldığı yerden sürer. Temizlemek zorunlu değildir.
+
+## Kullanıcı kararları
+
+| Karar | Seçim |
+|---|---|
+| Yer | Mesaj kutusunun üstünde iki düğme: "Clear yap ve devam et", "Clear yap, bekle" |
+| Düğmenin çıkmadığı durum | Not hazır değil veya arka planda iş var |
+| Elle yazılan `/clear` | İş yine kendiliğinden sürsün. Desktop'ta bu yapılamıyor, bkz. "Plandan sapma" |
+| Yeni oturum | İstenen veya onaylanan adıma sormadan başlar. Prod, silme ve onaysız adım yine sorulur |
+| Hook'un tanıyacağı sözler | "clear'a hazırlan", "cleara hazırlan" |
+
+Uzun görev (`#durma`) istisnadır. Onun 550K kuralı değişmez.
+
+## Doğrulanan olgular
+
+Motor denemeleri Linux makinesinde Claude Code 2.1.354 ile, `claude -p` ve stream-json girdisiyle yapıldı.
+
+- Mod `$.command.run({ command: 'clear' })` ile kendi oturumunu temizleyebiliyor. Process kapanmıyor. Yeni oturum kimliği yaklaşık 0,3 saniyede geliyor.
+- Mod bu olayı `session.end` ile, `reason: 'clear'` değeriyle görüyor. Mod'un değişkenleri temizlikten sonra da duruyor.
+- `SessionStart` hook'ları `source: clear` ile çalışıyor. `handoff-load.sh` biten oturumun notunu yükledi.
+- Mod temizlikten 1 saniye sonra `$.prompt.submit` ile mesaj gönderdi. Yeni tur başladı. İlk yanıt `Handoff yüklendi: …` satırıyla geldi.
+- `asUser` olmadan da çalışıyor. Bu durumda Claude mesajı mod'un adıyla görüyor.
+
+Desktop uygulaması, log ve uygulama paketi (yalnız okundu):
+
+- Desktop'ta yazılan `/clear`, Claude Code process'ini kapatıyor. Uygulama yeni process'i ancak yeni bir mesaj gelince açıyor. Log'daki 239 clear'ın 239'unda process'ten önce bir mesaj var.
+- Arka planda iş sürerken uygulama `/clear` komutunu process'e gönderebiliyor. Bu yol kodda görüldü, denenmedi.
+- Uygulama, process'in kendi temizliğini bildiren `conversation_reset` olayını tanıyor. Koda göre eski konuşma ekrandan silinmeyebilir.
+
+## Plandan sapma: elle yazılan `/clear`
+
+İlk plan şuydu: uygulama `/clear` sonrası Claude Code'u yeniden açar, mod o anda "devam" gönderir. Ölçüm bunu çürüttü. `/clear` sonrası çalışan bir process yok, mod da yok.
+
+Seçenekler:
+
+1. Mod `/devam` komutunu ekler (önerilen). Komut ilk düğmeyle aynı işi yapar: temizler ve sürdürür. `/clear` bugünkü gibi kalır, sonra "devam" yazılır.
+2. Yalnız düğmeler. Elle yazılan yol `/clear` ve "devam" olarak kalır.
+
+Terminalde ve arka planda iş varken `/clear` process'in içinde çalışır. Mod bu durumda işi kendisi sürdürür.
+
+## Tasarım
+
+### 1. Hook metni ve Stop denetimi (`hooks/context-pressure.sh`)
+
+- Eşik metni değişir. Bugün "Only at a natural stopping point" der. Yeni metin, eşiği geçen ilk biten turda notları ve CLEAR satırını ister.
+- Eşik üstünde iş yapılan bir tur CLEAR satırı olmadan biterse Stop denetimi yanıtı bir kez geri gönderir.
+- İstisna: uzun görev ve arka planda süren iş.
+- Bekleyen bir soru istisna değildir. Soru nota yazılır, yeni oturum soruyu tekrar sorar.
+- İş yapılmayan turda (yalnız soru ve cevap) not yeniden yazılmaz.
+- `clear_session` çağrısı artık iş sayılmaz (`JQ_WORK`). Bugün bu çağrı yanıtın gereksiz yere geri gönderilmesine yol açıyor.
+
+### 2. Hazır bayrağı
+
+- Bütün denetimler geçince Stop hook'u `<state>/<oturum>.ready` dosyasını yazar. İçerik: not yolu, notun yazılma zamanı, bağlam boyutu.
+- `UserPromptSubmit` bu dosyayı siler. Yani tur sürerken düğme yoktur.
+- Yazma geçici dosya ve `mv` ile yapılır. Mod yarım dosya okumaz.
+
+### 3. Yeni mod: `local-mods/clear-flow/`
+
+Ayrı mod olmasının nedeni, hatasının öteki modları etkilememesidir.
+
+- `AbovePrompt` satırı: `~350K · not 14:42` ve iki düğme. Mod satırı yalnız hazır bayrağı varken çizer.
+- "Clear yap ve devam et": mod `clear` çalıştırır, `session.end` olayını bekler, sonra devam mesajını gönderir.
+- "Clear yap, bekle": mod yalnız `clear` çalıştırır.
+- Mod düğmeye basılınca bayrağı yeniden okur. Bayrak yoksa temizlemez, kısa bir uyarı gösterir.
+- Mod aynı bayrakla iki kez temizlemez.
+- Temizlik hata verirse mod devam mesajını göndermez.
+- Kullanıcı temizlikten sonra kendisi mesaj yazdıysa mod mesaj göndermez.
+
+Devam mesajı `asUser` olmadan gider. Neden: mesajı kullanıcı yazmadı, düğmeye bastı. Transcript bunu doğru göstermeli. Mesaj yeni bir onay sayılmaz, yalnız nottaki onaylı adımı başlatır.
+
+### 4. Yeni oturumun davranışı (`hooks/handoff-load.sh`)
+
+Bugünkü metin, ilk mesaj "devam" ise onay ister. Yeni kural:
+
+- Sıradaki adımı kullanıcı istemiş veya onaylamışsa yeni oturum bunu biten oturumun transcript'inde doğrular. Sonra sormadan başlar.
+- Transcript'te onay yoksa sorar.
+- Prod, silme ve geri alınamayan adım her durumda sorulur.
+
+### 5. "clear'a hazırlan" sözü
+
+`handoff_ask()` şu biçimleri tanır: "clear'a hazırlan", "clear’a hazırlan" (kıvrık kesme), "cleara hazırlan", "clear için hazırlan". 400 karakter sınırı ve olumsuz fiil kuralı aynı kalır. Söz 300K altında da çalışır: not yazılır, bayrak konur, düğmeler çıkar.
+
+## Test
+
+Hook testleri (`hooks/tests/run-tests.sh`):
+
+1. Eşik üstünde iş yapılan tur CLEAR satırı olmadan biterse yanıt bir kez geri gider, ikinci kez gitmez.
+2. Uzun görevde ve arka planda iş varken yanıt geri gitmez.
+3. Denetimler geçince `.ready` yazılır. Yeni istem onu siler.
+4. Not eskiyse `.ready` yazılmaz.
+5. `clear_session` çağrısı notu eski yapmaz.
+6. Dört "hazırlan" biçimi eşleşir. "clear'a hazırlanma" ve uzun yapıştırma eşleşmez.
+7. Yükleme metni onaylı adım kuralını taşır.
+
+Mod testleri (`claude plugin test`):
+
+1. Bayrak yokken satır çizilmez, varken iki düğme çizilir.
+2. İlk düğme `clear` ve bir mesaj üretir. İkinci düğme yalnız `clear` üretir.
+3. `clear` hata verirse mesaj gitmez.
+4. Çift tıklama tek `clear` üretir.
+5. Kullanıcının kendi mesajı devam mesajını iptal eder.
+6. `reason` değeri `clear` olmayan bitişte mesaj gitmez.
+
+Kabul denemesi: atılacak bir Desktop oturumunda iki düğme.
+
+## Doğrulanmayanlar
+
+- Mod'un kendi temizliğinin Desktop oturumunda çalıştığı. Deneme oturumu açıldı. Auto mode deneme modunun kopyalanmasını reddetti ("Undermining Oversight"). Kullanıcının izni bekleniyor.
+- Temizlikten sonra eski konuşmanın Desktop ekranında kalıp kalmadığı.
+- Düğmelerin Desktop'ta ve SSH oturumunda görünüşü.
+
+Desktop denemesi başarısız olursa yedek yol: düğme mesaj kutusuna metni hazır yazar, temizliği ve "devam"ı kullanıcı kendisi yapar.
+
+## Kapsam dışı
+
+- 300K eşiğini değiştirmek.
+- Onaysız, kendiliğinden temizlik.
+- Uygulamaya desteklenmeyen yoldan mesaj göndermek.
