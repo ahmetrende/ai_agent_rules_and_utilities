@@ -19,9 +19,11 @@ import type {
 
 // /oturum and a side pane: Claude sessions and their last handoff notes, on this machine and
 // on the machines in local/machines.md (SSH). The data comes from bin/sessions.py --all --json.
-// The mod changes no hook, setting or file. It also sends messages, only when the user presses
-// the bulk handoff button: each picked live session gets a request to write its handoff note
-// (marker [oturum:toplu-devir]). The command answers the Markdown the script made (data.text).
+// The mod changes no hook, setting or note. The script keeps its scan results in one file,
+// ~/.claude/oturum-cache.json. The mod sends messages only when the user presses the bulk
+// handoff button: each picked session gets a request to write its handoff note (marker
+// [oturum:toplu-devir]). It also writes the session's own auto title back unchanged (title
+// lock, below). The command answers the Markdown the script made (data.text).
 // The pane lists the sessions that have a handoff, with search, account and machine filters
 // and a sort order. A time select sets how many days back the script looks (default 7).
 // The copy buttons write a transfer text (marker [oturum:tasima v1]) for the picked sessions
@@ -113,7 +115,7 @@ const showStale = atom({ plugin: 'oturum', key: 'showStale' } as const, false, {
 })
 // The last bulk handoff request. Change the shape tag when OturumBulk changes.
 const sent = atom({ plugin: 'oturum', key: 'sent' } as const, null as OturumBulk | null, {
-  shape: 'oturum-sent-3',
+  shape: 'oturum-sent-4',
 })
 // The last content search. Change the shape tag when OturumSearch changes.
 const search = atom({ plugin: 'oturum', key: 'search' } as const, null as OturumSearch | null, {
@@ -166,6 +168,50 @@ const firstLine = (text: string): string =>
     .map(line => line.trim())
     .find(line => line.length > 0) ?? ''
 
+// Runs a call of the Desktop app or the engine that can stay without an answer (a sleeping Mac
+// behind an SSH session). After ms it throws "<n> dk cevap gelmedi"; a later answer is dropped.
+// Measured 2026-12-27 on two machines: send_message at most 45 s (107 calls), SendMessage 35 s,
+// ListAgents 23 s, list_sessions 5 s.
+const SEND_LIMIT_MS = 2 * 60_000
+const LIST_LIMIT_MS = 60_000
+class NoAnswer extends Error {}
+const withLimit = async <T,>($: EngineInterface, ms: number, call: () => Promise<T>): Promise<T> => {
+  let timer: Timer | undefined
+  try {
+    return await Promise.race([
+      call(),
+      new Promise<never>((_, reject) => {
+        timer = $.clock.after(ms, () => reject(new NoAnswer(`${ms / 60_000} dk cevap gelmedi`)))
+      }),
+    ])
+  } finally {
+    timer?.cancel()
+  }
+}
+const errorText = (err: unknown): string => (err instanceof NoAnswer ? err.message : String(err))
+
+// The order of the reads of one list. Two reads can run at the same time (a new time window, the
+// reads after a bulk request, /oturum), and the older one can end last. begin() numbers a read
+// at its start; isNewest(run) is false when a read that started later was already written.
+const readOrder = () => {
+  let started = 0
+  let written = 0
+  return {
+    begin: (): number => ++started,
+    isNewest: (run: number): boolean => {
+      if (run < written) return false
+      written = run
+      return true
+    },
+  }
+}
+const dataOrder = readOrder()
+const peersOrder = readOrder()
+const archivedOrder = readOrder()
+
+// What the engine keeps of the script's output (process.run, isStdoutTruncated).
+const CUT_OUTPUT = 'sessions.py çıktısı 4 MB sınırını aştı.'
+
 const failed = (at: number, error: string): OturumData => ({ at, error, machines: [], notes: [] })
 
 const parse = (at: number, stdout: string): OturumData => {
@@ -176,6 +222,10 @@ const parse = (at: number, stdout: string): OturumData => {
     return failed(at, 'sessions.py çıktısı JSON değil')
   }
   const obj = raw as Partial<OturumData> | null
+  // The last-resort output of sessions.py has an error and no machines: show that error.
+  if (obj && typeof obj === 'object' && !Array.isArray(obj.machines) && typeof obj.error === 'string') {
+    return failed(at, obj.error)
+  }
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.machines)) {
     return failed(at, 'sessions.py çıktısında machines yok')
   }
@@ -307,6 +357,7 @@ const CLEAR_GAP_S = 600
 // transcript, and `prev` maps a session to the transcripts it went on from.
 const clearChains = (
   all: { machine: string; session: OturumSession }[],
+  current: string | null,
 ): { cleared: Set<OturumSession>; prev: Map<OturumSession, OturumSession[]> } => {
   const groups = new Map<string, OturumSession[]>()
   for (const x of all) {
@@ -327,6 +378,10 @@ const clearChains = (
         // the old one's last write, and the old one was hidden). Only both hosts known counts:
         // after /clear the registry may still name the old transcript (not verified).
         if (old.live?.host && s.live?.host && old.live.host !== s.live.host) continue
+        // A session moved to the other login goes on there. On the login it came from (current)
+        // the old transcript is still the newest one of that login, so it stays a row. On the
+        // new login it is the part before the move, as after a /clear.
+        if (current && old.account === current && s.account && s.account !== current) continue
         const gap = s.firstActivity - end
         if (gap < 0 || gap > CLEAR_GAP_S) continue
         cleared.add(old)
@@ -412,6 +467,7 @@ const buildRows = (
   showCleared = false,
   desktop: readonly OturumDesktop[] = [],
   selfId: string | null = null,
+  current: string | null = null,
 ): {
   rows: Row[]
   hidden: number
@@ -421,7 +477,14 @@ const buildRows = (
   byDesk: Map<string, DeskSession>
 } => {
   const all = d.machines.flatMap(m => (m.sessions ?? []).map(session => ({ machine: m.name, session })))
-  const { cleared, prev } = clearChains(all)
+  const { cleared, prev } = clearChains(all, current)
+  // The Desktop list holds only the sessions of the current login. A session moved between two
+  // logins has a transcript of each account with the same title and folder. isForeign is true for
+  // the one of another account while the current account has one too: that one is not the Desktop
+  // session, is not hidden by the archive list, and a peer takes it last.
+  const ownKeys = new Set(all.filter(x => current && x.session.account === current).map(x => archiveKey(x.session)))
+  const isForeign = (s: OturumSession): boolean =>
+    !!current && !!s.account && s.account !== current && ownKeys.has(archiveKey(s))
   // Desktop sessions by title and folder, and the newest transcript of each title and folder.
   const deskByKey = new Map<string, OturumDesktop[]>()
   for (const d of desktop) {
@@ -433,7 +496,7 @@ const buildRows = (
     if (!x.session.title || cleared.has(x.session)) continue
     // A transcript whose process names its Desktop session takes no other one by title, so it
     // does not keep the only other Desktop session of its title from an older closed row.
-    if (x.session.live?.host) continue
+    if (x.session.live?.host || isForeign(x.session)) continue
     const key = deskKey(x.session.title, folderOf(x.session))
     const cur = newestByKey.get(key)
     if (!cur || (x.session.lastActivity ?? 0) > (cur.lastActivity ?? 0)) newestByKey.set(key, x.session)
@@ -452,6 +515,7 @@ const buildRows = (
   const byDesk = new Map<string, DeskSession>()
   for (const x of all) {
     if (cleared.has(x.session)) continue
+    if (isForeign(x.session) && !x.session.live?.host) continue
     const desk = desktopOf(x.session, deskByKey, newestByKey, deskById, claimed)
     if (!desk) continue
     deskOf.set(x.session, desk)
@@ -476,7 +540,11 @@ const buildRows = (
     list.sort((a, b) => (b.session.live?.updatedAt ?? 0) - (a.session.live?.updatedAt ?? 0))
   }
   for (const list of byTitle.values()) {
-    list.sort((a, b) => (b.session.lastActivity ?? 0) - (a.session.lastActivity ?? 0))
+    list.sort(
+      (a, b) =>
+        Number(isForeign(a.session)) - Number(isForeign(b.session)) ||
+        (b.session.lastActivity ?? 0) - (a.session.lastActivity ?? 0),
+    )
   }
   // The first session of this name that no peer took yet, or undefined.
   const taken = new Set<OturumSession>()
@@ -610,7 +678,8 @@ const buildRows = (
       clearedHidden += 1
       continue
     }
-    const isArchived = !open && !!x.session.title && !!x.session.cwd && archivedKeys.has(archiveKey(x.session))
+    const isArchived =
+      !open && !!x.session.title && !!x.session.cwd && !isForeign(x.session) && archivedKeys.has(archiveKey(x.session))
     if (isArchived && !showAll) {
       archivedHidden += 1
       continue
@@ -735,7 +804,9 @@ const daysOf = async ($: EngineInterface): Promise<number> => {
 let lastReadEnd = 0
 
 // Runs the script, keeps the result in $.state and answers the command text. It never throws.
+// A read that ends after a newer one was written is dropped: the newer notes stay.
 const refresh = async ($: EngineInterface): Promise<string> => {
+  const order = dataOrder.begin()
   let at = 0
   let n = DEFAULT_DAYS
   let result: OturumData
@@ -748,12 +819,15 @@ const refresh = async ($: EngineInterface): Promise<string> => {
     })
     result =
       run.exitCode === 0
-        ? parse(at, run.stdout)
+        ? run.isStdoutTruncated
+          ? failed(at, `${CUT_OUTPUT} Zaman menüsünden daha kısa bir süre seç.`)
+          : parse(at, run.stdout)
         : failed(at, `python3 çıkış kodu ${run.exitCode}: ${firstLine(run.stderr)}`)
   } catch (err) {
     result = failed(at, String(err).slice(0, 200))
   }
   result = { ...result, days: n }
+  if (!dataOrder.isNewest(order)) return commandText(result)
   try {
     lastReadEnd = await $.clock.now()
   } catch {
@@ -830,7 +904,9 @@ const runSearch = async ($: EngineInterface, input: string): Promise<string> => 
     })
     result =
       run.exitCode === 0
-        ? parseSearch(at, query, run.stdout)
+        ? run.isStdoutTruncated
+          ? searchFailed(at, query, CUT_OUTPUT)
+          : parseSearch(at, query, run.stdout)
         : searchFailed(at, query, `python3 çıkış kodu ${run.exitCode}: ${firstLine(run.stderr)}`)
   } catch (err) {
     result = searchFailed(at, query, String(err).slice(0, 200))
@@ -877,11 +953,12 @@ let retryTimer: Timer | undefined
 // from one read (2026-11-30: a first read left out Remote Control sessions). With canRetry, one
 // more read follows after SECOND_READ_MS (that read starts none). It never throws.
 const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => {
+  const order = peersOrder.begin()
   let at = 0
   let result: OturumPeers
   try {
     at = await $.clock.now()
-    const res = (await $.tool.call({ tool: 'ListAgents' })) as unknown as {
+    const res = (await withLimit($, LIST_LIMIT_MS, () => $.tool.call({ tool: 'ListAgents' }))) as unknown as {
       deny?: string
       result?: { sections?: ListAgentsSection[] }
     }
@@ -905,10 +982,10 @@ const loadPeers = async ($: EngineInterface, canRetry = true): Promise<void> => 
       result = { at, rows, offline }
     }
   } catch (err) {
-    result = { at, error: `Oturum listesi alınamadı: ${String(err).slice(0, 120)}`, rows: [] }
+    result = { at, error: `Oturum listesi alınamadı: ${errorText(err).slice(0, 120)}`, rows: [] }
   }
   try {
-    await update($, peers, () => result)
+    if (peersOrder.isNewest(order)) await update($, peers, () => result)
   } catch (err) {
     $.ui.log(`oturum: peers not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
@@ -993,6 +1070,7 @@ const currentRows = async ($: EngineInterface): Promise<ReturnType<typeof buildR
   const d = await read($, data)
   if (!d) return null
   const arch = (await read($, archived)) ?? null
+  const selfId = await selfIdOf($)
   return buildRows(
     d,
     (await read($, peers)) ?? null,
@@ -1000,7 +1078,8 @@ const currentRows = async ($: EngineInterface): Promise<ReturnType<typeof buildR
     (await read($, showArchived)) ?? false,
     (await read($, showCleared)) ?? false,
     arch?.desktop ?? [],
-    await selfIdOf($),
+    selfId,
+    currentAccountOf(d, selfId),
   )
 }
 
@@ -1026,9 +1105,14 @@ let sending = false
 let lastSendEnd = 0
 const SEND_GUARD_MS = 10_000
 
-// The last bulk request, or null when there is none or it is older than BULK_SHOW_MS.
-const shownBulk = (bulk: OturumBulk | null | undefined, nowMs: number): OturumBulk | null =>
-  bulk && Array.isArray(bulk.items) && nowMs - bulk.at < BULK_SHOW_MS ? bulk : null
+// The last bulk request, or null when there is none or it is older than BULK_SHOW_MS. A session
+// that still waits for its turn while nothing sends was not reached: the send was cut (a reload).
+const CUT_REASON = 'gönderim yarıda kaldı'
+const shownBulk = (bulk: OturumBulk | null | undefined, nowMs: number): OturumBulk | null => {
+  if (!bulk || !Array.isArray(bulk.items) || nowMs - bulk.at >= BULK_SHOW_MS) return null
+  if (sending || !bulk.items.some(item => item.isPending)) return bulk
+  return { ...bulk, items: bulk.items.map(({ isPending, ...item }) => (isPending ? { ...item, reason: CUT_REASON } : item)) }
+}
 
 // True when the pane can see the note of the item: its row had a transcript at the send. A row
 // with only a live peer has no note file the pane reads.
@@ -1054,19 +1138,21 @@ const writtenFor = (item: OturumSent, rows: readonly Row[]): number | null => {
 }
 
 // How far a bulk request is: items sent, items whose note the pane can see, notes written,
-// items still waiting, items it cannot follow, items not sent.
+// items still waiting, items it cannot follow, items not sent, items whose turn did not come yet.
 const progressOf = (bulk: OturumBulk, rows: readonly Row[]) => {
   const sentItems = bulk.items.filter(item => item.ok)
   const tracked = sentItems.filter(isTracked)
   const written = tracked.filter(item => writtenFor(item, rows) !== null).length
+  const failedItems = bulk.items.filter(item => !item.ok && !item.isPending)
   return {
     sent: sentItems.length,
     tracked: tracked.length,
     written,
     waiting: tracked.length - written,
     untracked: sentItems.length - tracked.length,
-    failed: bulk.items.length - sentItems.length,
-    failedItems: bulk.items.filter(item => !item.ok),
+    failed: failedItems.length,
+    failedItems,
+    pending: bulk.items.length - sentItems.length - failedItems.length,
   }
 }
 
@@ -1090,6 +1176,7 @@ const failedPart = (items: readonly OturumSent[]): string =>
 // The count only, for the sub-session line of a row: each sub-session row shows its own reason.
 const failedCountPart = (failed: number): string => (failed > 0 ? ` · ${failed} oturuma gönderilemedi` : '')
 const untrackedPart = (n: number): string => (n > 0 ? ` · ${n} oturumun notu izlenemiyor` : '')
+const pendingPart = (n: number): string => (n > 0 ? ` · ${n} oturum sırada` : '')
 const lostPart = (n: number): string => (n > 0 ? ` · ${n} seçili oturum listede yok` : '')
 
 // Reads the notes again, keeps the note times it sees in the request and says in a toast when
@@ -1154,10 +1241,11 @@ const schedulePoll = ($: EngineInterface, gen: number): void => {
 
 // Sends the handoff request to each picked row, one at a time, and says the result in a toast:
 // an open session by its peer key, a closed Desktop session with send_message. A row that no
-// request reaches is listed as not sent. The request is in the sent atom from its start, one
-// item more after each send. Then the pane reads the notes until they are written. A press
-// while a request goes out sends nothing (a second press sent every message twice and woke the
-// closed sessions twice; Fable review 2026-12-14). It never throws.
+// request reaches is listed as not sent. The request is in the sent atom from its start with
+// every session, so a send that is cut leaves the names of the sessions it did not reach. Then
+// the pane reads the notes until they are written. A press while a request goes out sends
+// nothing (a second press sent every message twice and woke the closed sessions twice; Fable
+// review 2026-12-14). It never throws.
 const sendBulk = async ($: EngineInterface): Promise<void> => {
   if (sending) {
     $.ui.toast('Gönderim sürüyor, bitmesini bekle')
@@ -1199,7 +1287,14 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
     const startedAt = await $.clock.now()
     // The notes may be touched only when the pane read them a short time ago.
     const fresh = startedAt - ((await read($, data))?.at ?? 0) <= TOUCH_FRESH_MS
-    const items: OturumSent[] = []
+    // The ids of the picks that found the row go with it: a row found by its peer key while its
+    // machine could not be read keeps its transcript id, so its note can still be followed.
+    const items: OturumSent[] = list.map(r => {
+      const pickIds = groups.filter(g => rowOfGroup(g, built!.rows) === r).flat()
+      const kidDesk = family.deskOf.get(r)
+      const ids = [...new Set([...rowIds(r), ...pickIds, ...(kidDesk ? [`desk:${kidDesk}`] : [])])]
+      return { ids, title: r.title, at: startedAt, ok: false, isPending: true }
+    })
     // A failed state write is logged and does not stop the sends.
     const save = async (extra: Partial<OturumBulk> = {}) => {
       try {
@@ -1209,42 +1304,36 @@ const sendBulk = async ($: EngineInterface): Promise<void> => {
       }
     }
     await save()
-    for (const r of list) {
-      const at = await $.clock.now()
-      // The ids of the picks that found the row go with it: a row found by its peer key while its
-      // machine could not be read keeps its transcript id, so its note can still be followed.
-      const pickIds = groups.filter(g => rowOfGroup(g, built!.rows) === r).flat()
-      const kidDesk = family.deskOf.get(r)
-      const base = { ids: [...new Set([...rowIds(r), ...pickIds, ...(kidDesk ? [`desk:${kidDesk}`] : [])])], title: r.title, at }
+    for (const [i, r] of list.entries()) {
+      const base = { ids: items[i]!.ids, title: r.title, at: await $.clock.now() }
       const text = (name: string) => bulkText(name, fresh && mayTouchOf(r) ? r.session!.sessionId : null)
       try {
         if (r.peer) {
-          const res = await $.session.send({ to: r.peer.key, text: text(r.peer.name) })
-          items.push(
-            res.isDelivered
-              ? { ...base, ok: true }
-              : { ...base, ok: false, reason: String(res.reason ?? 'bilinmiyor').slice(0, 120) },
-          )
+          const { key, name } = r.peer
+          const res = await withLimit($, SEND_LIMIT_MS, () => $.session.send({ to: key, text: text(name) }))
+          items[i] = res.isDelivered
+            ? { ...base, ok: true }
+            : { ...base, ok: false, reason: String(res.reason ?? 'bilinmiyor').slice(0, 120) }
         } else if (r.wake) {
           // A closed Desktop session: the app starts it again for the message.
-          const res = await $.mcp.call('ccd_session_mgmt', 'send_message', {
-            session_id: r.wake.id,
-            message: text(r.wake.title),
-          })
+          const { id, title } = r.wake
+          const res = await withLimit($, SEND_LIMIT_MS, () =>
+            $.mcp.call('ccd_session_mgmt', 'send_message', { session_id: id, message: text(title) }),
+          )
           const out = res.content.find(b => b.type === 'text')?.text ?? ''
-          items.push(
+          items[i] =
             !res.isError && /delivery: (delivered|queued)/.test(out)
               ? { ...base, ok: true }
-              : { ...base, ok: false, reason: out.slice(0, 120) || 'bilinmiyor' },
-          )
+              : { ...base, ok: false, reason: out.slice(0, 120) || 'bilinmiyor' }
         } else {
           const reason = r.isSelf
             ? 'paneli açan oturum, devir notunu bu oturumda iste'
             : 'ulaşılamıyor: açık değil, Desktop listesinde de yok'
-          items.push({ ...base, ok: false, reason })
+          items[i] = { ...base, ok: false, reason }
         }
       } catch (err) {
-        items.push({ ...base, ok: false, reason: String(err).slice(0, 120) })
+        const reason = err instanceof NoAnswer ? `${err.message}, istek gitmiş olabilir` : String(err).slice(0, 120)
+        items[i] = { ...base, ok: false, reason }
       }
       await save()
     }
@@ -1356,11 +1445,14 @@ const fullText = async ($: EngineInterface, text: string): Promise<string> => {
 // The folder is the cwd without its worktree part, as in archiveKey.
 // On any failure the atom holds an error and no keys, so nothing is hidden. It never throws.
 const loadArchived = async ($: EngineInterface): Promise<void> => {
+  const order = archivedOrder.begin()
   let at = 0
   let result: OturumArchived
   try {
     at = await $.clock.now()
-    const res = await $.mcp.call('ccd_session_mgmt', 'list_sessions', { include_archived: true, limit: 500 })
+    const res = await withLimit($, LIST_LIMIT_MS, () =>
+      $.mcp.call('ccd_session_mgmt', 'list_sessions', { include_archived: true, limit: 500 }),
+    )
     const text = res.content.find(b => b.type === 'text')?.text
     if (res.isError) {
       result = { at, error: `araç hata verdi: ${String(text ?? '').slice(0, 80)}`, keys: [] }
@@ -1405,10 +1497,10 @@ const loadArchived = async ($: EngineInterface): Promise<void> => {
       }
     }
   } catch (err) {
-    result = { at, error: String(err).slice(0, 80), keys: [] }
+    result = { at, error: errorText(err).slice(0, 80), keys: [] }
   }
   try {
-    await update($, archived, () => result)
+    if (archivedOrder.isNewest(order)) await update($, archived, () => result)
   } catch (err) {
     $.ui.log(`oturum: archived not written: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
@@ -1736,9 +1828,10 @@ const childSendLine = (bulk: OturumBulk | null, kids: readonly OturumDesktop[], 
   const sentItems = items.filter(item => item.ok)
   const tracked = sentItems.filter(isTracked)
   const written = tracked.filter(item => writtenFor(item, rows) !== null).length
+  const pending = items.filter(item => item.isPending).length
   return (
     `alt oturumlara devir isteği: ${sentItems.length} gönderildi · ${written}/${tracked.length} not yazıldı` +
-    `${untrackedPart(sentItems.length - tracked.length)}${failedCountPart(items.length - sentItems.length)}`
+    `${untrackedPart(sentItems.length - tracked.length)}${failedCountPart(items.length - sentItems.length - pending)}${pendingPart(pending)}`
   )
 }
 
@@ -2088,7 +2181,7 @@ export const register: Register = on => {
     const selfId = await selfIdOf($)
     const currentAcc = currentAccountOf(d, selfId)
     const acc = accPick === CURRENT ? (currentAcc ?? ALL) : accPick
-    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId)
+    const built = buildRows(d, pe, new Set(arch?.keys ?? []), showAll, showClr, arch?.desktop ?? [], selfId, currentAcc)
     const ctx: TransferCtx = { machines: d.machines, desktop: arch?.desktop ?? [], byDesk: built.byDesk }
     // The count is of rows, as the copy and the send take rows: a pick that finds no row does
     // not count; a line under the buttons counts those.
@@ -2100,8 +2193,20 @@ export const register: Register = on => {
     const copyKids = n > 0 ? transferOf(ctx, picks.rows).children : 0
     // An old copy is hidden unless the toggle is on (2026-12-18, user request: "niye ihtiyacım
     // olsun onlara?"). A picked row stays drawn, so its box can be cleared. The footer counts
-    // the hidden ones: a wrong mark would otherwise hide a row without a trace.
-    const unstale = showOld ? built.rows : built.rows.filter(r => !r.isStale || pickedSet.has(r))
+    // the hidden ones: a wrong mark would otherwise hide a row without a trace. An old copy also
+    // stays drawn while the account or machine filter leaves its newer copy out: the session
+    // would be in no row then (a session moved to the other login, seen from the old one).
+    const inFilter = new Map<string, number>()
+    for (const r of view(built.rows, '', acc, mach, order, accPick === CURRENT)) {
+      if (!r.session) continue
+      const key = archiveKey(r.session)
+      inFilter.set(key, Math.max(inFilter.get(key) ?? 0, r.last ?? 0))
+    }
+    const hasNewer = (r: Row): boolean => {
+      const newest = r.session ? inFilter.get(archiveKey(r.session)) : undefined
+      return newest === undefined || newest > (r.last ?? 0)
+    }
+    const unstale = showOld ? built.rows : built.rows.filter(r => !r.isStale || pickedSet.has(r) || !hasNewer(r))
     const staleHidden = built.rows.length - unstale.length
     // A child session whose parent row is drawn has no row of its own.
     const listed = view(unstale, q, acc, mach, order, accPick === CURRENT)
@@ -2200,7 +2305,9 @@ export const register: Register = on => {
         ...(sendInfo
           ? [
               <Text dimColor size="caption">
-                {!sendInfo.ok
+                {sendInfo.isPending
+                  ? 'devir isteği sırada'
+                  : !sendInfo.ok
                   ? `gönderilemedi: ${sendInfo.reason ?? 'bilinmiyor'}`
                   : wroteAt !== null
                     ? `devir isteği gönderildi ${sendAt} TR · not yazıldı ${trTime(wroteAt).slice(11)} TR`
@@ -2287,7 +2394,7 @@ export const register: Register = on => {
                     ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}`
                     : nowMs - bulk.at >= POLL_LIMIT_MS
                       ? `Devir notu yazdırma bitti: ${progress.written}/${progress.tracked} yazıldı, ${progress.waiting} oturum ${POLL_LIMIT_MS / 60_000} dk içinde yazmadı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}`
-                      : `Devir notu yazdırma sürüyor: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}${sending ? '. Gönderim sürüyor.' : polling && !bulk.stoppedAt ? `. Panel notları ${POLL_MS / 1000} sn'de bir okuyor.` : ". Notları okumak için Yenile'ye bas."}`}
+                      : `Devir notu yazdırma sürüyor: ${progress.written}/${progress.tracked} yazıldı${untrackedPart(progress.untracked)}${failedPart(progress.failedItems)}${pendingPart(progress.pending)}${sending ? '. Gönderim sürüyor.' : polling && !bulk.stoppedAt ? `. Panel notları ${POLL_MS / 1000} sn'de bir okuyor.` : ". Notları okumak için Yenile'ye bas."}`}
             </Text>
           )}
           <Text dimColor size="caption">

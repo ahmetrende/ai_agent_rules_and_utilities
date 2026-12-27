@@ -107,12 +107,14 @@ export type OturumPeers = {
 // One session of the last bulk handoff request. ids are the ids of its row at the send (its
 // request key, Desktop session and transcript): they find the row after a refresh, the
 // transcript first. at is epoch milliseconds. ok is false when the request did not reach the
-// session. writtenAt is the note time (epoch seconds) a read of the pane saw for the request.
+// session. isPending is true while the session waits for its turn in the send (ok is false then).
+// writtenAt is the note time (epoch seconds) a read of the pane saw for the request.
 export type OturumSent = {
   ids: string[]
   title: string
   at: number
   ok: boolean
+  isPending?: boolean
   reason?: string
   writtenAt?: number
 }

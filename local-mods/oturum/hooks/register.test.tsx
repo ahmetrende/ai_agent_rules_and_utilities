@@ -154,7 +154,7 @@ const NO_ARCHIVE = archiveOf([])
 
 const world = (
   on: On,
-  outputs: (() => { exitCode: number; stdout: string; stderr: string })[],
+  outputs: (() => { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean })[],
   archive: () => unknown = NO_ARCHIVE,
 ) => {
   const registered: { name: string; description: string }[] = []
@@ -182,7 +182,7 @@ const world = (
   on('process.run', (_, e) => {
     runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
     const make = outputs[Math.min(runs.length - 1, outputs.length - 1)]!
-    const result = { value: { ...make(), isStdoutTruncated: false, isStderrTruncated: false } }
+    const result = { value: { isStdoutTruncated: false, isStderrTruncated: false, ...make() } }
     const gate = gates.get(runs.length - 1)
     return gate ? gate.then(() => result) : result
   })
@@ -2899,7 +2899,7 @@ test('a press while a request goes out sends nothing, and the request shows from
   expect(w.toasts.at(-1)).toBe('Gönderim sürüyor, bitmesini bekle')
   // The first item is in the request already.
   await ui.redraw()
-  expect(await ui.find({ type: 'Text', text: 'Devir notu yazdırma sürüyor: 0/1 yazıldı. Gönderim sürüyor.' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Devir notu yazdırma sürüyor: 0/1 yazıldı · 1 oturum sırada. Gönderim sürüyor.' })).toBeDefined()
 
   open()
   await first
@@ -3653,4 +3653,264 @@ test('a title the app keeps setting back to auto is written three times, then le
   for (const id of ['t1', 't2', 't3', 't4', 't5']) await fullTurn($, w, id)
   expect(w.sets.length).toBe(3)
   expect(w.gets.length).toBe(3)
+})
+
+// ---------------------------------------------------------------- repo analysis D (2026-12-27)
+
+// OUTPUT with another text and only one session of this title.
+const oneSession = (title: string) => ({ ...outputWith([sessionOf('o1', title, ACTIVE, WRITTEN)]), text: title })
+
+test('a read of the notes that ends after a newer one does not replace it', async ($, on) => {
+  const w = world(on, [ok(OUTPUT), ok(oneSession('Eski okuma')), ok(oneSession('Yeni okuma'))])
+  const ui = await openBulk($, on)
+  const { gate, open } = gateOf()
+  w.gates.set(1, gate)
+
+  const slow = $.command.run(RUN)
+  await until(() => w.runs.length === 2)
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['Yeni okuma'])
+
+  open()
+  await slow
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['Yeni okuma'])
+  await ui.unmount()
+})
+
+test('a read that ends before a newer one is drawn, and the newer one replaces it', async ($, on) => {
+  const w = world(on, [ok(OUTPUT), ok(oneSession('İlk okuma')), ok(oneSession('Son okuma'))])
+  const ui = await openBulk($, on)
+  const { gate, open } = gateOf()
+  w.gates.set(2, gate)
+
+  await ui.press({ key: 'refresh' })
+  const second = $.command.run(RUN)
+  await until(() => w.runs.length === 3)
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['İlk okuma'])
+
+  open()
+  await second
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['Son okuma'])
+  await ui.unmount()
+})
+
+test('the last-resort output of the script shows its error', async ($, on) => {
+  world(on, [ok({ host: 'x', generated: 0, sessions: [], error: 'disk dolu' })])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  expect((await $.command.run(RUN)).text).toBe('Oturumlar okunamadı: disk dolu')
+})
+
+test('an output over the limit of the engine says so, for the list and for the search', async ($, on) => {
+  const cutOff = () => ({ exitCode: 0, stdout: '{"machines": [', stderr: '', isStdoutTruncated: true })
+  world(on, [cutOff])
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  expect((await $.command.run(RUN)).text).toBe(
+    'Oturumlar okunamadı: sessions.py çıktısı 4 MB sınırını aştı. Zaman menüsünden daha kısa bir süre seç.',
+  )
+  expect((await $.command.run({ ...RUN, args: 'ara kart' })).text).toBe(
+    'Arama yapılamadı: sessions.py çıktısı 4 MB sınırını aştı.',
+  )
+})
+
+test('a send without an answer ends after 2 min and the next session gets its request', async ($, on) => {
+  const never = new Promise<Delivery>(() => undefined)
+  const out = outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  const w = bulkWorld(
+    on,
+    peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }),
+    to => (to.startsWith('A') ? never : { isDelivered: true }),
+    out,
+  )
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await ui.press({ key: 'pick:B işi [b]' })
+  const press = ui.press({ key: 'send' })
+  await until(() => w.sends.length === 1)
+
+  await w.clock.advance(119_000)
+  expect(w.sends).toHaveLength(1)
+  await w.clock.advance(1_000)
+  await press
+  expect(w.sends.map(x => x.to)).toEqual(['A işi [a]', 'B işi [b]'])
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: 2 dk cevap gelmedi, istek gitmiş olabilir' })).toBeDefined()
+  expect(w.toasts.at(-1)).toBe('1 gönderildi, 1 gönderilemedi: "A işi"')
+  await ui.unmount()
+})
+
+test('a wake that the Desktop app does not answer ends after 2 min', async ($, on) => {
+  const list = desktopList(ZETA_LAST + 30)
+  const w = bulkWorld(on, LIVE_KART, undefined, OUTPUT, ((e: unknown) =>
+    JSON.stringify(e).includes('send_message') ? new Promise(() => undefined) : list(e)) as () => unknown)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:desk:local_z' })
+  const press = ui.press({ key: 'send' })
+  await until(() => w.mcpCalls.some(c => JSON.stringify(c).includes('send_message')))
+
+  await w.clock.advance(120_000)
+  await press
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: 2 dk cevap gelmedi, istek gitmiş olabilir' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('/oturum answers when the Desktop list and ListAgents give no answer in 1 min', async ($, on) => {
+  const w = world(on, [ok(OUTPUT)], () => new Promise(() => undefined))
+  on('tool.call', () => new Promise<never>(() => undefined))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const run = $.command.run(RUN)
+  await until(() => w.runs.length === 1 && w.mcpCalls.some(c => JSON.stringify(c).includes('list_sessions')))
+
+  await w.clock.advance(60_000)
+  expect((await run).text).toBe('ÖZET METNİ')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Arşiv listesi okunamadı: 1 dk cevap gelmedi\./ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Oturum listesi alınamadı: 1 dk cevap gelmedi' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a request shows the sessions that wait for their turn', async ($, on) => {
+  const { gate, open } = gateOf()
+  const names = ['A işi', 'B işi', 'C işi']
+  const out = outputWith(names.map((t, i) => sessionOf(`s${i}`, t, ACTIVE - i * 60, WRITTEN)))
+  const w = bulkWorld(
+    on,
+    peersNamed(...names.map((name, i) => ({ name, ref: `r${i}` }))),
+    to => (to.startsWith('B') ? gate.then(() => ({ isDelivered: true as const })) : { isDelivered: true }),
+    out,
+  )
+  const ui = await openBulk($, on)
+  for (let i = 0; i < 3; i++) await ui.press({ key: `pick:${names[i]} [r${i}]` })
+  const press = ui.press({ key: 'send' })
+  await until(() => w.sends.length === 2)
+  await ui.redraw()
+  expect(
+    await ui.find({ type: 'Text', text: 'Devir notu yazdırma sürüyor: 0/1 yazıldı · 2 oturum sırada. Gönderim sürüyor.' }),
+  ).toBeDefined()
+  expect(await ui.findAll({ type: 'Text', text: 'devir isteği sırada' })).toHaveLength(2)
+
+  open()
+  await press
+  await ui.redraw()
+  expect(await ui.findAll({ type: 'Text', text: 'devir isteği sırada' })).toHaveLength(0)
+  await ui.unmount()
+})
+
+test('a request that was cut names the sessions it did not reach', async ($, on) => {
+  const out = outputWith([sessionOf('a1', 'A işi', ACTIVE, WRITTEN), sessionOf('b1', 'B işi', ACTIVE - 60, WRITTEN)])
+  // Every value the mod writes for the request. After the cut the state answers the one from
+  // the middle of the send, as after a reload: A is sent, B still waits, nothing sends.
+  const writes: unknown[] = []
+  let cut = false
+  on('state.set', (_, e, next) => {
+    if (e.key === 'sent') writes.push(e.value)
+    return next(e)
+  })
+  on('state.get', (_, e, next) =>
+    cut && e.key === 'sent' ? ({ value: { value: writes[1], version: 99 } } as never) : next(e),
+  )
+  bulkWorld(on, peersNamed({ name: 'A işi', ref: 'a' }, { name: 'B işi', ref: 'b' }), undefined, out)
+  const ui = await openBulk($, on)
+  await ui.press({ key: 'pick:A işi [a]' })
+  await ui.press({ key: 'pick:B işi [b]' })
+  await ui.press({ key: 'send' })
+
+  cut = true
+  await ui.redraw()
+  expect(await ui.find({ type: 'Text', text: 'gönderilemedi: gönderim yarıda kaldı' })).toBeDefined()
+  expect(
+    await ui.find({ type: 'Text', text: /^Devir notu yazdırma sürüyor: 0\/1 yazıldı · 1 oturuma gönderilemedi: "B işi" \(gönderim yarıda kaldı\)/ }),
+  ).toBeDefined()
+  await ui.unmount()
+})
+
+// One session moved to the other login: the same title and folder, the newer transcript has the
+// other account. `gap` is the seconds from the end of the old transcript to the start of the new one.
+const movedSession = (gap: number) => {
+  const old = { ...sessionOf('w1', 'Taşınan iş', ACTIVE - 7200, ACTIVE - 7200), account: 'work', cwd: '/w/t', firstActivity: ACTIVE - 9000 }
+  const moved = { ...sessionOf('p1', 'Taşınan iş', ACTIVE, ACTIVE), account: 'personal', cwd: '/w/t', firstActivity: ACTIVE - 7200 + gap }
+  const self = (id: string, account: string) => ({ ...sessionOf(id, `Panel ${account}`, ACTIVE + 60, null), account, cwd: '/w/self' })
+  return outputWith([moved, old, self('self-w', 'work'), self('self-p', 'personal')])
+}
+const MOVED_DESK = archiveOf([
+  { sessionId: 'local_w', title: 'Taşınan iş', cwd: '/w/t', isArchived: false, lastActivityAt: new Date(ACTIVE * 1000).toISOString() },
+])
+
+test('the Desktop session belongs to the transcript of the current account, not to the newer one of the other login', async ($, on) => {
+  on('session.id', () => ({ value: 'self-w' }))
+  const w = bulkWorld(on, { sections: [] }, undefined, movedSession(3600), MOVED_DESK)
+  const ui = await openBulk($, on)
+
+  expect(await headings(ui)).toEqual(['Panel work', 'Taşınan iş'])
+  expect(await ui.find({ type: 'Text', text: /^mac · work · .* · kapalı$/ })).toBeDefined()
+  await ui.press({ key: 'pick:desk:local_w' })
+  await ui.redraw()
+  await ui.press({ key: 'send' })
+  // The request holds the transcript of this account, so its note is the one that is followed.
+  const call = JSON.stringify(w.mcpCalls.find(c => JSON.stringify(c).includes('send_message')))
+  expect(call).toContain('local_w')
+  await ui.select({ key: 'account', value: '__all' })
+  await ui.redraw()
+  expect(await ui.find({ type: 'Button', key: 'pick:sess:mac:p1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an archived session hides only the transcript of the current account', async ($, on) => {
+  on('session.id', () => ({ value: 'self-w' }))
+  world(on, [ok(movedSession(3600))], archiveOf([
+    { sessionId: 'local_w', title: 'Taşınan iş', cwd: '/w/t', isArchived: true, lastActivityAt: new Date(ACTIVE * 1000).toISOString() },
+  ]))
+  const ui = await openBulk($, on)
+  expect(await headings(ui)).toEqual(['Panel work'])
+
+  await ui.select({ key: 'account', value: '__all' })
+  await ui.redraw()
+  expect((await headings(ui)).filter(t => t === 'Taşınan iş')).toHaveLength(1)
+  expect(await ui.find({ type: 'Text', text: /^mac · personal · .* · kapalı$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an old copy stays drawn while the filters leave its newer copy out', async ($, on) => {
+  on('session.id', () => ({ value: 'self-w' }))
+  world(on, [ok(movedSession(3600))])
+  const ui = await openBulk($, on)
+  expect(await headings(ui)).toEqual(['Panel work', 'Taşınan iş'])
+  expect(await ui.find({ type: 'Text', text: /^mac · work · .* · eski kopya$/ })).toBeDefined()
+  expect(await footerOf(ui)).not.toContain('eski kopya')
+
+  await ui.select({ key: 'account', value: '__all' })
+  await ui.redraw()
+  expect((await headings(ui)).filter(t => t === 'Taşınan iş')).toHaveLength(1)
+  expect(await footerOf(ui)).toContain(' · eski kopya 1 gizli')
+  await ui.unmount()
+})
+
+test('a move to the other login within 10 min is a /clear chain only for that login', async ($, on) => {
+  let me = 'self-w'
+  on('session.id', () => ({ value: me }))
+  world(on, [ok(movedSession(180))])
+  const ui = await openBulk($, on)
+  expect(await headings(ui)).toEqual(['Panel work', 'Taşınan iş'])
+  expect(await footerOf(ui)).not.toContain('/clear öncesi')
+
+  me = 'self-p'
+  await ui.press({ key: 'refresh' })
+  await ui.redraw()
+  expect(await headings(ui)).toEqual(['Panel personal', 'Taşınan iş'])
+  expect(await footerOf(ui)).toContain(' · /clear öncesi 1 gizli')
+  await ui.unmount()
+})
+
+test('a peer takes the session of the current account before a newer one of the other login', async ($, on) => {
+  on('session.id', () => ({ value: 'self-w' }))
+  bulkWorld(on, peersNamed({ name: 'Taşınan iş', ref: 't' }), undefined, movedSession(3600))
+  const ui = await openBulk($, on)
+  expect(await ui.find({ type: 'Text', text: /^mac · work · .* · boşta$/ })).toBeDefined()
+  await ui.unmount()
 })
