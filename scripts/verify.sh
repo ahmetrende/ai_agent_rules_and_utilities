@@ -16,7 +16,7 @@
 #   rule-check                   the answer format self test (hooks/rule_check.py)
 #   bot-export                   the sections and skills in exports/bot.json exist (scripts/bot_rules.py)
 #   codex                        the Codex setup tests (codex/tests)
-#   mod-usage, mod-oturum, mod-secret-mask   claude plugin validate, then claude plugin test. Skipped
+#   mod-usage, mod-oturum, mod-secret-mask, mod-clear-flow   claude plugin validate, then claude plugin test. Skipped
 #                           when there is no claude CLI. install.sh validates too: a
 #                           state key missing from types/index.d.ts passed the tests
 #                           here and stopped install.sh on 2026-12-18 (df739bb).
@@ -109,11 +109,12 @@ self_suite rule-check python3 "${REPO_DIR}/hooks/rule_check.py" --selftest
 self_suite bot-export python3 "${REPO_DIR}/scripts/bot_rules.py" --check
 self_suite codex python3 -u -EsB -m unittest discover -s "${REPO_DIR}/codex/tests"
 
-for mod in usage oturum secret-mask; do
+for mod in usage oturum secret-mask clear-flow; do
   case "${mod}" in
     usage) want="$(expect EXPECT_MOD)" ;;
     oturum) want="$(expect EXPECT_MOD_OTURUM)" ;;
-    *) want="$(expect EXPECT_MOD_SECRET_MASK)" ;;
+    secret-mask) want="$(expect EXPECT_MOD_SECRET_MASK)" ;;
+    *) want="$(expect EXPECT_MOD_CLEAR_FLOW)" ;;
   esac
   if ! command -v claude > /dev/null 2>&1; then
     report "mod-${mod}" skipped "no claude CLI on PATH"

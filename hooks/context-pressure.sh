@@ -55,6 +55,16 @@
 # writes of the detail note and of the handoff (JQ_WORK says which calls count). The next
 # session read such work as open. The note after a write of the handoff names an old D too.
 #
+# One-click clear (2026-12-27): the first turn that ends above the threshold must leave the
+# notes ready, so that the user can clear at once and the next session goes on. On Stop a reply
+# without the CLEAR or COMPACT line is sent back once when its turn did work. When the notes
+# are ready (handoff, complete detail note, no work after them, no running background work, no
+# COMPACT line), the hook writes <state>/<session>.ready: {"handoff", "written", "tokens",
+# "ts"}. The clear-flow mod draws its buttons from that file. Every other event of the main
+# thread removes it, except a prompt that starts with /devam (the command of that mod).
+# Not sent back: a long task, running background work, and a reply that asks the user for the
+# words "Devir notlarını yaz" (auto mode denied the write of a note).
+#
 # Bulk handoff (2026-11-25): a message from another session (or the user) that holds the
 # fixed marker [oturum:toplu-devir] asks this session for its handoff at once. On
 # UserPromptSubmit the hook then needs no threshold: it creates the pending marker, writes
@@ -76,7 +86,8 @@
 # notunu yenile", "write the handoff") gets the same paths, rules and turn checks as the bulk
 # request, with no threshold. Without them a session picked a name of its own
 # (RDS-Inventory-handoff-20261217.md), and the /oturum pane, which finds a note only by the
-# session id in its name, showed the session as closed with no note.
+# session id in its name, showed the session as closed with no note. "clear'a hazırlan" is the
+# same ask (2026-12-27).
 #
 # Long tasks (2026-12-24): a pentest that the user started with "bitene kadar durma" took the
 # 300K note for a reason to finish after 20 minutes. A prompt with #durma, or with a phrase of
@@ -123,6 +134,12 @@ LONG_RE="hi(ç|c) durma(dan)?([^[:alnum:]]|\$)"
 LONG_RE="$LONG_RE|(bitmeden|(bitene|bitirene|bitinceye|bitirinceye|tamamlanana) kadar) (hi(ç|c) |sakın |asla )?durma([^[:alnum:]]|\$)"
 LONG_RE="$LONG_RE|durmadan .{0,30}(bitir|yap|devam et|çalış|başla|ilerle|hallet)"
 LONG_RE="$LONG_RE|(don't|do not|never) stop (until|till)|keep (going|working) (until|till)"
+# "clear'a hazırlan": the user wants the notes for a clear. A negated verb is no ask. No
+# bracket with a Turkish letter (see handoff_ask).
+CLEAR_ASK_RE="(^|[^[:alnum:]])clear(('|’| )?y?(a|e)| için) +hazırlan"
+CLEAR_NEG_RE="${CLEAR_ASK_RE}m(a([^[:alnum:]]|\$|y|d|z|m(ı|i)ş)|(ı|i)yor)"
+# The words that denied_write_text asks the user for.
+DENIED_WORDS='Devir notlarını yaz'
 OPEN_ITEM_RE='^[[:space:]]*[-*] \[ \]'
 case "$0" in */*) HOOK_DIR="${0%/*}" ;; *) HOOK_DIR="." ;; esac
 DUMP_PY="$HOOK_DIR/handoff-dump.py"
@@ -410,7 +427,7 @@ def is_work:
     (.name // "" | tostring) as $n
     | ((try .input.file_path catch null) // "" | tostring) as $f
     | ((try .input.command catch null) // "" | tostring) as $c
-    | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__(get|list)_")) then false
+    | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__((get|list)_|clear_session$)")) then false
       elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
       elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
       else true end;
@@ -431,6 +448,12 @@ work_calls() { # transcript, after (epoch), until (epoch or 0)
 has_clear_line() { # reply text
     printf '%s\n' "$1" | sed -e 's/^[[:space:]>*_`#-]*//' \
         | grep -E -q '^(CLEAR|COMPACT)([^A-Za-z].*)?~ ?[0-9]+K'
+}
+
+# CLEAR or COMPACT: the first word of the last such line of the reply.
+line_kind() { # reply text
+    printf '%s\n' "$1" | sed -e 's/^[[:space:]>*_`#-]*//' \
+        | grep -E '^(CLEAR|COMPACT)([^A-Za-z].*)?~ ?[0-9]+K' | tail -n 1 | grep -o -E '^(CLEAR|COMPACT)'
 }
 
 # Epoch seconds to HH:MM in Turkey time (UTC+3 all year).
@@ -623,20 +646,19 @@ long_check() {
     return 0
 }
 
-# Stop: send the reply back once when it ends the turn with the CLEAR or COMPACT
-# line but the handoff was not written in this turn. Uses the globals of main.
-stop_check() {
-    local active msg p p_tr h hf title name want what reason hm said ds dt st
+# Print the Stop decision that sends the reply back, and log it. False when it failed.
+send_back() { # reason, log text
+    jq -n -c --arg r "$1" '{decision: "block", reason: $r}' \
+        || { log "could not build output JSON"; return 1; }
+    log "stop: $2, reply sent back"
+}
 
-    [ -e "$pending" ] || return 0
-    active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
-    [ "$active" = "true" ] && return 0
-
-    msg=$(last_reply)
-    has_clear_line "$msg" || return 0
-
-    # Turn start: the time stored by UserPromptSubmit, or the newest prompt or event
-    # record of the transcript when that is later.
+# When the turn started, in epoch seconds, or 0: the time stored by UserPromptSubmit, or the
+# newest prompt or event record of the transcript when that is later. A turn longer than the
+# transcript tail that got the handoff request itself has neither: then the time of the
+# request counts. Uses the globals of main.
+turn_start() {
+    local p p_tr
     p=$(cat "$STATE_DIR/$session.turn" 2>/dev/null)
     [[ $p =~ $re_num ]] || p=0
     p_tr=$({ tail -n "$TAIL_LINES" "$transcript"; echo; } | reverse_lines | jq -R -n -r "$JQ_KIND"'
@@ -644,45 +666,39 @@ stop_check() {
               | ts19 | select(. != "") | fromdateiso8601 | floor) // empty' 2>/dev/null)
     [[ $p_tr =~ $re_num ]] && [ "$p_tr" -gt "$p" ] && p="$p_tr"
     if [ "$p" -eq 0 ]; then
-        log "stop: no turn start for $session, no handoff check"
-        return 0
+        p=$(cat "$pending" 2>/dev/null)
+        [[ $p =~ $re_num ]] || p=0
     fi
+    printf '%s' "$p"
+}
 
-    newest_handoff "$proj" "$session"
-    h="$NH_T"
-    hf="$NH_F"
+# Stop, a reply with the CLEAR or COMPACT line: send it back when the notes do not match the
+# line. True when it was sent back. Uses the variables of stop_check.
+line_check() {
+    local title name want what reason hm said dt
+
     if [ "$h" -ge "$p" ]; then
         # Written in this turn: the line must give its write time (Turkey time).
         hm=$(tr_hhmm "$h")
-        [ -n "$hm" ] || return 0
+        [ -n "$hm" ] || return 1
         said=$(line_handoff_time "$msg")
-        ds=$(detail_state "$(detail_path "$hf")")
-        st=$(stale_notes_text "$hf" "$h")
         if [ "$said" != "$hm" ]; then
             if [ -z "$said" ]; then what="gives no handoff time"; else what="says handoff ${said}"; fi
             reason="Handoff time check (context-pressure hook): the CLEAR or COMPACT line of this reply ${what}, but the handoff ${hf} was last written at ${hm} Turkey time (UTC+3). The line shows the user when the handoff was written, so it must say \"handoff ${hm}\". End the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it: do not repeat the rest of the reply.$(detail_reason_tail "$hf" "$ds")${st}"
-            jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
-                || { log "could not build output JSON"; return 0; }
-            log "stop: handoff time in the line is '$(clean "$said" 5)', not ${hm}, in $session, reply sent back"
-            return 0
+            send_back "$reason" "handoff time in the line is '$(clean "$said" 5)', not ${hm}, in $session"
+            return
         fi
         if [ -n "$ds" ]; then
             reason="Detail note check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the detail note $(detail_path "$hf") ${ds}. A fresh session on another account, or in Codex, needs that note to go on without loss. Write it now, with every required heading and the content the Context pressure request described. Then end the reply with the CLEAR or COMPACT line again, alone, with \"handoff ${hm}\" in it (the handoff time stays the same unless you write the handoff again; this hook then gives the new time): do not repeat the rest of the reply. Required headings, in this order: $(detail_headings_text).${st}"
-            jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
-                || { log "could not build output JSON"; return 0; }
-            log "stop: detail note ${ds} in $session, reply sent back"
-            return 0
+            send_back "$reason" "detail note ${ds} in $session"
+            return
         fi
         if [ -n "$st" ]; then
             reason="Handoff freshness check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the notes are older than the work. The next session would take finished work for open work.${st} Then end the reply with the CLEAR or COMPACT line again, alone, with the last write time of the handoff as \"handoff HH:MM\" (now ${hm}; this hook gives the new time after a write): do not repeat the rest of the reply."
-            jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
-                || { log "could not build output JSON"; return 0; }
-            log "stop: notes older than the work in $session, reply sent back"
-            return 0
+            send_back "$reason" "notes older than the work in $session"
+            return
         fi
-        # Everything passes: the dump gets the last turns too.
-        start_dump "$hf"
-        return 0
+        return 1
     fi
 
     title=$(session_title "$transcript")
@@ -695,9 +711,89 @@ stop_check() {
     fi
     dt=$(draft_text "$want" "$(detail_path "$want")")
     reason="Handoff check (context-pressure hook): this reply ends with the CLEAR or COMPACT line, but the handoff ${want} ${what}. That line tells the user that the handoff is current. Update the handoff now with this turn: the user's last request and where it stands, and any message drafted or sent, decision, approval, open question or new next step. Then end the reply with the CLEAR or COMPACT line again, alone, with the new write time of the handoff as \"handoff HH:MM\" (Turkey time; this hook gives it after the write): do not repeat the rest of the reply.${dt:+ $dt}$(detail_reason_tail "$want" "$(detail_state "$(detail_path "$want")")")"
-    jq -n -c --arg r "$reason" '{decision: "block", reason: $r}' \
-        || { log "could not build output JSON"; return 0; }
-    log "stop: handoff older than the turn in $session, reply sent back"
+    send_back "$reason" "handoff older than the turn in $session"
+}
+
+# Stop, a reply without the line: send it back when the turn did work above the threshold.
+# True when it was sent back. Uses the variables of stop_check.
+no_line_check() {
+    local title name want detail reason dt n lim
+    # A long task has its own rules. Background work wakes the session again: this is no end.
+    [ -f "$STATE_DIR/$session.long" ] && return 1
+    [ "$bg" = "0" ] || return 1
+    lim=$(pick_threshold "$session")
+    [[ $size =~ $re_num ]] && [ "$size" -ge "$lim" ] || return 1
+    n=$(work_calls "$transcript" "$p" 0)
+    [[ $n =~ $re_num ]] && [ "$n" -gt 0 ] || return 1
+
+    title=$(session_title "$transcript")
+    name=$(name_part "$title" "$proj")
+    want=$(resolve_handoff "$proj" "$name" "$session")
+    detail=$(detail_path "$want")
+    if [ "$h" -ge "$p" ] && [ -z "$ds$st" ]; then
+        reason="The handoff ${want} is current, so do not write it again: its last write time is \"handoff $(tr_hhmm "$h")\"."
+    else
+        dt=$(draft_text "$want" "$detail")
+        reason="Write the detail note ${detail} (required headings, in this order: $(detail_headings_text)) and then the handoff ${want}, as the Context pressure request described. Put this turn into both: the user's last request and where it stands, and any message drafted or sent, decision, approval or new next step. A question that waits for the user goes into the notes too: the next session asks it again.${dt:+ $dt}"
+    fi
+    reason="Clear check (context-pressure hook): the main thread is above the threshold (~$(( (size + 500) / 1000 ))K tokens) and this turn did work, but the reply has no CLEAR or COMPACT line. The user wants to clear with one click when a turn ends, so the notes must be ready now. ${reason} Then end the reply with ONE line, alone: CLEAR (COMPACT only for live reasoning that cannot be written down), the context size as ~$(( (size + 500) / 1000 ))K tokens, a one-line reason, the last write time of the handoff as \"handoff HH:MM\" (Turkey time; this hook gives it after a write), and the handoff path: do not repeat the rest of the reply."
+    send_back "$reason" "no CLEAR line after work in $session"
+}
+
+# Write <state>/<session>.ready for the clear-flow mod (see the header). The mod can read at
+# any time, so the file appears whole. Uses the variables of stop_check.
+write_ready() {
+    local f="${STATE_DIR:?}/${session:?}.ready"
+    mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
+    jq -n -c --arg h "$hf" --argjson w "$h" --arg t "$size" --argjson now "$(date +%s)" \
+        '{handoff: $h, written: $w, tokens: ($t | tonumber? // null), ts: $now}' > "$f.tmp" 2>/dev/null \
+        && mv -f "$f.tmp" "$f" 2>/dev/null \
+        || log "could not write the ready file of $(clean "$session" 60)"
+}
+
+# Stop: a reply is sent back at most once (stop_hook_active). When the notes are ready for a
+# clear, leave the ready file. Uses the globals of main.
+stop_check() {
+    local active msg line p h hf ds st bg size
+
+    [ -e "$pending" ] || return 0
+    active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
+    msg=$(last_reply)
+    line=""
+    has_clear_line "$msg" && line=$(line_kind "$msg")
+    # Auto mode denied the write of a note: the user must answer first.
+    [ -z "$line" ] && [[ "$msg" == *"$DENIED_WORDS"* ]] && return 0
+
+    p=$(turn_start)
+    if [ "$p" -eq 0 ]; then
+        log "stop: no turn start for $session, no handoff check"
+        return 0
+    fi
+    bg=$(jq -r '(.background_tasks // []) | length' <<<"$input" 2>/dev/null)
+    size=$(transcript_ctx "$transcript")
+    newest_handoff "$proj" "$session"
+    h="$NH_T"
+    hf="$NH_F"
+    ds=""
+    st=""
+    if [ -n "$hf" ]; then
+        ds=$(detail_state "$(detail_path "$hf")")
+        st=$(stale_notes_text "$hf" "$h")
+    fi
+
+    if [ "$active" != "true" ]; then
+        if [ -n "$line" ]; then
+            line_check && return 0
+        else
+            no_line_check && return 0
+        fi
+    fi
+
+    [ -n "$hf" ] && [ -z "$ds$st" ] || return 0
+    # The notes are good: the dump gets the last turns too.
+    start_dump "$hf"
+    [ "$line" != "COMPACT" ] && [ "$bg" = "0" ] && write_ready
+    return 0
 }
 
 # The instructions for the detail note. Same text in usage-limit.sh (handoff_rules).
@@ -735,7 +831,7 @@ draft_dir() {
 # (Claude Code 2.1.353), and most denials of a note give none. A user message that names
 # the action clears the block, so the session asks for one.
 denied_write_text() {
-    printf '%s' "If auto mode denies a Write of a note, do not write the note another way. Do not use Bash, another path or smaller pieces. Leave out the CLEAR or COMPACT line. The app does not always ask the user about a denied call. Ask the user in this reply: say that auto mode denied the write of the note, and give the path of the note. Tell the user to answer with these words: Devir notlarını yaz. If this session has a next-step box, ask the same question there with one button: Devir notlarını yaz. When the user sends these words or allows the call, make the same Write call once."
+    printf '%s' "If auto mode denies a Write of a note, do not write the note another way. Do not use Bash, another path or smaller pieces. Leave out the CLEAR or COMPACT line. The app does not always ask the user about a denied call. Ask the user in this reply: say that auto mode denied the write of the note, and give the path of the note. Tell the user to answer with these words: ${DENIED_WORDS}. If this session has a next-step box, ask the same question there with one button: ${DENIED_WORDS}. When the user sends these words or allows the call, make the same Write call once."
 }
 
 # The paragraph about the drafts for the texts to the model, or nothing outside a worktree.
@@ -936,6 +1032,7 @@ EOF
 # ("bir oturum devir notu yazamadı"): the prompt is an ask only when it has more write words
 # than negated ones. The patterns use no bracket with a Turkish letter: in the C locale a
 # bracket matches one byte.
+# "clear'a hazırlan" (CLEAR_ASK_RE) is the same ask, with the same rule for negated words.
 HANDOFF_WRITE_RE='yaz|yenile|güncelle|hazırla|oluştur|kaydet|kayded'
 HANDOFF_NEG_RE='(yazıl|yaz|yenilen|yenile|güncellen|güncelle|hazırlan|hazırla|oluşturul|oluştur|kaydet|kayded)y?(a|e)?(ma|me|mı|mi)(dı|di|yor|mış|miş|z)'
 handoff_ask() { # prompt
@@ -945,6 +1042,11 @@ handoff_ask() { # prompt
     if grep -qiE 'devir[[:space:]]+not' <<<"$p"; then
         words=$(grep -oiE "$HANDOFF_WRITE_RE" <<<"$p" | wc -l)
         negated=$(grep -oiE "$HANDOFF_NEG_RE" <<<"$p" | wc -l)
+        [ "$((words))" -gt "$((negated))" ] && return 0
+    fi
+    if grep -qiE "$CLEAR_ASK_RE" <<<"$p"; then
+        words=$(grep -oiE "$CLEAR_ASK_RE" <<<"$p" | wc -l)
+        negated=$(grep -oiE "$CLEAR_NEG_RE" <<<"$p" | wc -l)
         [ "$((words))" -gt "$((negated))" ] && return 0
     fi
     grep -qiE '(write|update|refresh)[^.?!]{0,40}handoff|handoff[^.?!]{0,40}(write|update|refresh)' <<<"$p"
@@ -1024,6 +1126,12 @@ main() {
     esac
     agent=$(jget agent_id)
     [ -z "$agent" ] || return
+
+    # Something happens in this session: its notes are not known to be ready any more. The
+    # command of the clear-flow mod needs the file.
+    if [ "$ev" != "UserPromptSubmit" ] || ! [[ "$(jget prompt)" =~ ^[[:space:]]*/devam([[:space:]]|$) ]]; then
+        rm -f "${STATE_DIR:?}/${session:?}.ready" 2>/dev/null
+    fi
 
     # Project root first: cwd follows the shell and can sit inside an unrelated
     # clone, where a handoff file could end up in someone's commit.
@@ -1108,7 +1216,7 @@ EOF
         if handoff_ask "$prompt"; then
             turn_request
             IFS= read -r -d '' msg <<EOF
-Handoff request: the user's prompt seems to ask for this session's handoff (it names the handoff with a word for write or update). If it does not, ignore this note. If it does, write the notes now, at the exact paths below: the /oturum pane finds a handoff only by this file name, so a name of your own (for example with a date) leaves the session without a note in the pane. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, a one-line reason, the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
+Handoff request: the user's prompt seems to ask for this session's handoff (it names the handoff with a word for write or update, or it tells this session to get ready for a clear). If it does not, ignore this note. If it does, write the notes now, at the exact paths below: the /oturum pane finds a handoff only by this file name, so a name of your own (for example with a date) leaves the session without a note in the pane. End this reply with ONE final line: CLEAR, the context size as ${sizetxt}, a one-line reason, the handoff's last write time as "handoff HH:MM" in Turkey time (UTC+3; this hook sends a 'Handoff time' note after each write of the handoff), and the handoff path. Passwords, tokens and other secrets never go into the handoff.
 EOF
             msg="${msg}${BODY}${gitnote}"
             log "handoff ask for $(clean "$session" 60)"
@@ -1154,7 +1262,7 @@ EOF
         # bucket up warns again. A new 10K step gets a one-line size note.
         [ "$step" -eq "$shown" ] && return
         echo "$bucket $step" > "$state"
-        emit "$ev" "Context size: the main thread is now at about ${ctx} tokens (~${ctxk}). When this reply ends with the CLEAR or COMPACT line, write the size in it as ~${ctxk} tokens and the handoff time as 'handoff HH:MM' (Turkey time, from this hook's 'Handoff time' note), and first update the handoff with this turn."
+        emit "$ev" "Context size: the main thread is now at about ${ctx} tokens (~${ctxk}). End this turn with the CLEAR or COMPACT line when it did work. Write the size in it as ~${ctxk} tokens and the handoff time as 'handoff HH:MM' (Turkey time, from this hook's 'Handoff time' note), and first update the handoff with this turn."
         return
     fi
 
@@ -1183,7 +1291,7 @@ This is a pause of a long task, not its end. Finish the item you are on at full 
 EOF
     else
         IFS= read -r -d '' lead <<EOF
-Keep working on the current request as usual. This note is no reason to end the task, to shorten it or to lower its depth. If the user asked to go on until the work is done, go on: write the notes below and keep working. Only at a natural stopping point (a verified unit of work is done, not the middle of a task) end your reply with
+Keep working on the current request as usual. This note is no reason to end the task, to shorten it or to lower its depth. If the user asked to go on until the work is done, go on: write the notes below and keep working. The user wants to clear the session with one click as soon as a turn ends, and the next session goes on from the notes. So when this turn ends, also when it ends with a question to the user, write the notes with all of its work and end your reply the way described here. End each later turn that did work the same way: a Stop hook sends the reply back once when the line is missing. The end of the reply is
 EOF
     fi
     lead="${lead%$'\n'}"

@@ -16,6 +16,11 @@
       "name": "secret-mask",
       "source": "./secret-mask",
       "description": "Hides values that look like secrets (tokens, private keys, passwords in URLs) in the output of Bash commands before Claude reads it."
+    },
+    {
+      "name": "clear-flow",
+      "source": "./clear-flow",
+      "description": "Clears the session with one click or with /devam when the handoff notes are ready, and starts the next turn from them."
     }
   ]
 }

@@ -250,6 +250,9 @@ t_has "msg: never delete open item" "$M" "never delete an open item"
 t_has "msg: secrets" "$M" "never put them in the handoff"
 t_has "msg: not guaranteed" "$M" "not guaranteed"
 t_has "msg: confirmation line" "$M" "Handoff yüklendi"
+t_has "msg: ready at the end of this turn" "$M" "when this turn ends, also when it ends with a question to the user"
+t_no "msg: no wait for a stopping point" "$M" "natural stopping point"
+t_has "msg: later turns too" "$M" "sends the reply back once when the line is missing"
 t_no "msg: no auto-load promise (will be loaded)" "$M" "will be loaded"
 t_no "msg: no auto-load promise (automatically)" "$M" "automatically"
 t_no "msg: no auto-load promise (is loaded)" "$M" "is loaded"
@@ -260,6 +263,7 @@ mk_tr 360000; cp_run
 M=$(msg_of)
 t_has "next 10K step: size note" "$M" "about 360000 tokens"
 t_has "size note: rounded size for the CLEAR line" "$M" "as ~360K tokens"
+t_has "size note: the turn ends with the line" "$M" "End this turn with the CLEAR or COMPACT line"
 t_no "size note: no second handoff request" "$M" "Second, write the handoff"
 t_eq "size note: bucket kept" "$(cat "$S/$SID")" "3 36"
 cp_run
@@ -469,6 +473,21 @@ new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "diğer oturum d
 t_has "handoff ask: a negated verb next to a request is an ask" "$(msg_of)" "Handoff request"
 new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "[oturum:tasima v1] devir notlarını yaz")"
 t_no "handoff ask: a pane text is no ask" "$(msg_of)" "Handoff request"
+# 2026-12-27: "get ready for a clear" is the same ask, in the forms the user types.
+for p in "clear'a hazırlan" "clear’a hazırlan" "cleara hazırlan" "Clear a hazırlan" "clear için hazırlan" \
+         "işin bitince clear'a hazırlan ve dur" "clear'a hazırlanmanı istiyorum" "clear'a hazırlanma demiştim, şimdi clear'a hazırlan"; do
+    new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$p")"
+    t_has "clear ask: $p" "$(msg_of)" "Handoff request"
+    t_true "clear ask, marker: $p" test -f "$(marker_path)"
+done
+t_has "clear ask: the text names it" "$(msg_of)" "get ready for a clear"
+for p in "clear'a hazırlanma" "clear'a hazırlanma, önce testi bitir" "cleara hazırlanmayın" "oturum clear'a hazırlanmadı" \
+         "clear'a hazırlanmıyor, neden?" "clear'a hazırlanmaz" "nuclear hazırlan" "clear yap" "[oturum:x] clear'a hazırlan"; do
+    new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$p")"
+    t_no "no clear ask: $p" "$(msg_of)" "Handoff request"
+done
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "clear'a hazırlan $(printf 'x%.0s' $(seq 1 400))")"
+t_no "no clear ask: a long pasted text" "$(msg_of)" "Handoff request"
 LONG_PROMPT="devir notunu yaz $(printf 'x%.0s' $(seq 1 400))"
 new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$LONG_PROMPT")"
 t_no "handoff ask: a long pasted text is no ask" "$(msg_of)" "Handoff request"
@@ -676,8 +695,13 @@ t_eq "without last_assistant_message the transcript text is used" "$(dec_of)" "b
 
 new_env; mk_tr 350000; cp_run; mk_handoff "$SID" 300 >/dev/null
 stop_run "$CLEARLINE"
-t_eq "no turn start known: silent" "$OUT" ""
-t_has "no turn start known: logged" "$(cat "$LOGF")" "stop: no turn start for $SID"
+t_eq "no turn start known (a turn longer than the tail): the request time counts: block" "$(dec_of)" "block"
+new_env; mk_tr 350000; cp_run; HF=$(mk_handoff "$SID" 300); mk_detail "$HF" >/dev/null; printf '%s\n' $(( $(now) - 400 )) > "$(marker_path)"
+stop_run "$(tline "$HF")"
+t_eq "no turn start known, handoff written after the request: silent" "$OUT" ""
+printf 'x\n' > "$(marker_path)"; stop_run "$CLEARLINE"
+t_eq "no turn start and no request time: silent" "$OUT" ""
+t_has "no turn start and no request time: logged" "$(cat "$LOGF")" "stop: no turn start for $SID"
 
 new_env; mk_tr 350000; cp_run; turn_at 60
 mk_handoff "$SID" 300 "# MyProject" "MyProject-" >/dev/null
@@ -824,7 +848,7 @@ t_has "wrong time and work after the handoff: both in it" "$(reason_of)" "2 tool
 
 # Calls that change nothing the notes should say.
 fresh_env 300 310; T=$(now)
-{ for n in Read Glob Grep ToolSearch mcp__ccd_turn__wrap_up mcp__ccd_turn__update_plan mcp__ccd_session_mgmt__get_usage mcp__ccd_session__mark_chapter; do turec $((T - 100)) "$n"; done
+{ for n in Read Glob Grep ToolSearch mcp__ccd_turn__wrap_up mcp__ccd_turn__update_plan mcp__ccd_session_mgmt__get_usage mcp__ccd_session_mgmt__clear_session mcp__ccd_session__mark_chapter; do turec $((T - 100)) "$n"; done
   turec $((T - 100)) Write "{\"file_path\":\"$HF\"}"; turec $((T - 100)) Edit "{\"file_path\":\"$DT\"}"
   turec $((T - 100)) Write '{"file_path":"/h/.claude/projects/-x/memory/a.md"}'
   turec $((T - 100)) Bash "{\"command\":\"stat $HF\"}"; turec $((T - 100)) Bash '{"command":"TZ=Europe/Istanbul date +%H:%M"}'
@@ -835,6 +859,9 @@ t_eq "reads, notes, memory, date, subagent calls and earlier work: silent" "$OUT
 turec $((T - 100)) Bash '{"command":"date; make"}' >> "$TR"
 stop_run "$(tline "$HF")"
 t_has "date with another command counts" "$(reason_of)" "1 tool call(s) did work"
+fresh_env 300 310; turec $(( $(now) - 100 )) mcp__ccd_session_mgmt__archive_session >> "$TR"
+stop_run "$(tline "$HF")"
+t_has "another session tool counts" "$(reason_of)" "1 tool call(s) did work"
 fresh_env 300 310; turec $(( $(now) - 100 )) AskUserQuestion >> "$TR"
 stop_run "$(tline "$HF")"
 t_has "a decision of the user after the handoff counts" "$(reason_of)" "1 tool call(s) did work"
@@ -1575,6 +1602,12 @@ mk_reg 4242 "$NEWID" "$HOST_A"; mk_next "$ID_A" "$MV" "$HOST_A" 30; printf 'b\n'
 ld_run startup; C=$(ctx_of)
 t_has "size: block text present" "$C" "The transfer block"
 t_true "size: under 10000 characters" test "${#C}" -lt 10000
+# The limit counts characters, not bytes: a Turkish note of 7800 bytes stays whole.
+printf '%s' "$(printf 'ş%.0s' $(seq 1 3900))" > "$MV"; set_mtime "$MV" $(( $(now) - 600 )); mk_next "$ID_A" "$MV" "$HOST_A" 30
+ld_run startup; C=$(ctx_of)
+t_no "size: a Turkish note is not cut" "$C" "the tail was cut"
+t_no "size: a Turkish note is not cut, message" "$(sys_of)" "ilk "
+awk 'BEGIN { for (i = 0; i < 900; i++) print "plain text line " i }' > "$MV"; set_mtime "$MV" $(( $(now) - 600 ))
 T=$(now); long=$(printf 'uzun istem %.0s' $(seq 1 60)); { urec $((T - 900)) "önce"; urec $((T - 100)) "$long"; } > "$H/.claude/projects/-other/$ID_C.jsonl"
 mk_next "$ID_A" "$MV" "$HOST_A" 30
 ld_run startup; C=$(ctx_of)
@@ -1637,6 +1670,15 @@ for f in note_sid moved_ok; do
     t_true "$f found" test -n "$(fn_text handoff-load.sh "$f")"
     t_eq "$f is the same in both scripts" "$(fn_text handoff-load.sh "$f")" "$(fn_text handoff-next.sh "$f")"
 done
+
+# 2026-12-27: an approved next step starts without a second question.
+new_env; mk_handoff "$ID_A" 30 >/dev/null; mk_ended "$ID_A" 20; ld_run startup; C=$(ctx_of)
+t_has "devam rule: also with a remark of the clear-flow mod" "$C" "'devam (...)'"
+t_has "devam rule: the approval is looked up" "$C" "in the transcript of that session for the user's own message or card answer that asked for or approved the next step"
+t_has "devam rule: approved: start" "$C" "start that step after the block without asking"
+t_has "devam rule: not found: ask" "$C" "ask for approval of the next step"
+t_has "devam rule: production and deletion always ask" "$C" "never a production or destructive step"
+t_has "devam rule: a greeting stops" "$C" "only a greeting"
 
 # Every injected note: check open items before they are named as open.
 new_env; mk_handoff "$ID_A" 30 >/dev/null; mk_ended "$ID_A" 20; ld_run startup
@@ -1862,8 +1904,10 @@ if [ "$HAVE_PY" = "1" ]; then
     t_eq "hook dump: passing Stop is silent" "$OUT" ""
     t_true "hook dump: passing Stop writes the dump" test -s "$XF"
     rm -f "$XF"
-    stop_run "$CLEARLINE" true
-    t_false "hook dump: no dump on a blocked or guarded Stop" test -e "$XF"
+    stop_run "$CLEARLINE"
+    t_false "hook dump: no dump on a Stop that is sent back" test -e "$XF"
+    stop_run "$(tline "$HF")" true
+    t_true "hook dump: the second end with good notes writes the dump" test -s "$XF"
 
     new_env; mk_tr 350000; cp_run; HF=$(mk_handoff "$SID" 10); mk_detail "$HF" >/dev/null; turn_at 60; XF=$(dump_file "$HF")
     mkdir -p "$H/.claude"; printf 'x\n' > "$H/.claude/handoff-dumps"
@@ -1895,6 +1939,119 @@ printf '%s\n' "$(title_rec "Yeni Ad")" >> "$TR"
 cp_run
 t_true "rename: the detail note follows the handoff" test -f "$P/.claude/Yeni-Ad-handoff-${SID}.detay.md"
 t_false "rename: the old detail note is gone" test -e "${HF%.md}.detay.md"
+
+# =====================================================================
+CUR="clear-ready"
+# One-click clear (2026-12-27): the first turn that ends above the threshold leaves the notes
+# ready. When they are, the Stop hook writes <state>/<session>.ready and the clear-flow mod
+# draws its buttons from it. Every other event of the main thread removes the file.
+ready() { printf '%s' "$S/$SID.ready"; }
+rj() { jq -r "$1" "$(ready)" 2>/dev/null; }
+good_env() { # handoff age_s, turn start age_s: notes complete
+    new_env; mk_tr "${3:-350000}"; cp_run; HF=$(mk_handoff "$SID" "$1"); mk_detail "$HF" >/dev/null; set_mtime "${HF%.md}.detay.md" $(( $(now) - $1 - 5 )); turn_at "$2"
+}
+bg_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = [{id:"a1"}]')"; }
+
+good_env 10 60; stop_run "$(tline "$HF")"
+t_eq "good notes and CLEAR: silent" "$OUT" ""
+t_eq "ready: handoff path" "$(rj .handoff)" "$HF"
+t_eq "ready: write time of the handoff" "$(rj .written)" "$(file_mt "$HF")"
+t_eq "ready: context size" "$(rj .tokens)" "350000"
+t_true "ready: time of the flag" test "$(( $(now) - $(rj .ts) ))" -lt 60
+t_eq "ready: no temporary file left" "$(ls "$S" | grep -c 'ready.tmp')" "0"
+run context-pressure.sh "$(cp_batch_json "" a1)"
+t_true "ready: a subagent batch keeps it" test -f "$(ready)"
+run context-pressure.sh "$(cp_prompt_json "/devam")"
+t_true "ready: /devam keeps it" test -f "$(ready)"
+run context-pressure.sh "$(cp_prompt_json "/devamke")"
+t_false "ready: another command removes it" test -e "$(ready)"
+stop_run "$(tline "$HF")"; cp_run
+t_false "ready: a prompt removes it" test -e "$(ready)"
+stop_run "$(tline "$HF")"; run context-pressure.sh "$(cp_batch_json)"
+t_false "ready: a tool batch removes it" test -e "$(ready)"
+stop_run "$(tline "$HF")"; stop_run "$CLEARLINE"
+t_eq "ready: a reply that is sent back" "$(dec_of)" "block"
+t_false "ready: a reply that is sent back removes it" test -e "$(ready)"
+stop_run "$(tline "$HF")"; mk_tr 100000; cp_run
+t_false "ready: back under the threshold removes it" test -e "$(ready)"
+stop_run "$(tline "$HF")"
+t_false "ready: never without a request" test -e "$(ready)"
+
+good_env 10 60; stop_run "COMPACT ~352K tokens: canlı akıl yürütme var · handoff $(tr_hm "$(file_mt "$HF")") · $HF"
+t_eq "COMPACT line: silent" "$OUT" ""
+t_false "COMPACT line: not ready" test -e "$(ready)"
+good_env 10 60; bg_stop "$(tline "$HF")"
+t_eq "background work and CLEAR: silent" "$OUT" ""
+t_false "background work: not ready" test -e "$(ready)"
+
+# The second end after a reply that was sent back: no second block, the notes decide.
+good_env 10 60; stop_run "$(tline "$HF")" true
+t_true "second end with good notes: ready" test -f "$(ready)"
+good_env 100 900; turec $(( $(now) - 50 )) Bash '{"command":"make"}' >> "$TR"; stop_run "$(tline "$HF")" true
+t_eq "second end with old notes: silent" "$OUT" ""
+t_false "second end with old notes: not ready" test -e "$(ready)"
+new_env; mk_tr 350000; cp_run; HF=$(mk_handoff "$SID" 10); turn_at 60; stop_run "$(tline "$HF")" true
+t_false "second end without a detail note: not ready" test -e "$(ready)"
+new_env; mk_tr 350000; cp_run; turn_at 60; stop_run "$CLEARLINE" true
+t_false "second end without a handoff: not ready" test -e "$(ready)"
+
+# A turn that did work ends without the line: sent back once.
+work_env() { new_env; mk_tr "${1:-350000}"; cp_run; turn_at 60; turec $(( $(now) - 30 )) Bash '{"command":"make"}' >> "$TR"; }
+work_env; stop_run "İş bitti."
+R=$(reason_of)
+t_eq "work without the line: block" "$(dec_of)" "block"
+t_has "work without the line: why" "$R" "Clear check (context-pressure hook)"
+t_has "work without the line: size" "$R" "~350K tokens"
+t_has "work without the line: handoff path" "$R" "$P/.claude/${PNAME}-handoff-${SID}.md"
+t_has "work without the line: detail note path" "$R" "$P/.claude/${PNAME}-handoff-${SID}.detay.md"
+t_has "work without the line: an open question goes into the notes" "$R" "the next session asks it again"
+t_has "work without the line: the line alone" "$R" "do not repeat the rest of the reply"
+t_has "work without the line: logged" "$(cat "$LOGF")" "stop: no CLEAR line after work in $SID, reply sent back"
+t_false "work without the line: not ready" test -e "$(ready)"
+stop_run "İş bitti." true
+t_eq "work without the line: only once" "$OUT" ""
+HF=$(mk_handoff "$SID"); mk_detail "$HF" >/dev/null; stop_run "İş bitti." true
+t_true "second end without the line, good notes: ready" test -f "$(ready)"
+stop_run "İş bitti."
+t_eq "good notes but no line: block" "$(dec_of)" "block"
+t_has "good notes but no line: the notes are named current" "$(reason_of)" "The handoff $HF is current"
+
+work_env; bg_stop "Ajan çalışıyor."
+t_eq "work without the line, background work: silent" "$OUT" ""
+work_env; stop_run "Auto mode notu reddetti. Şunu yaz: Devir notlarını yaz"
+t_eq "work without the line, denied note: silent" "$OUT" ""
+work_env; HF=$(mk_handoff "$SID"); mk_detail "$HF" >/dev/null; stop_run "Auto mode notu reddetti. Şunu yaz: Devir notlarını yaz"
+t_false "denied note: not ready" test -e "$(ready)"
+new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "clear'a hazırlan")"; turec $(( $(now) + 1 )) Bash '{"command":"make"}' >> "$TR"
+stop_run "Bitti."
+t_eq "work without the line below the threshold: silent" "$OUT" ""
+HF=$(mk_handoff "$SID"); mk_detail "$HF" >/dev/null; set_mtime "$HF" $(( $(now) + 2 )); set_mtime "${HF%.md}.detay.md" $(( $(now) + 2 )); stop_run "$(tline "$HF")"
+t_true "clear ask below the threshold: ready" test -f "$(ready)"
+t_eq "clear ask below the threshold: size" "$(rj .tokens)" "50000"
+work_env 600000; printf '%s\non\n\n' "$P/.claude/list.md" > "$S/$SID.long"; printf -- '- [ ] a\n' > "$P/.claude/list.md"
+stop_run "DURAKLADI: karar gerekiyor, 1 madde açık"
+t_eq "long task, pause without the line: silent" "$OUT" ""
+
+# A turn without work (a question and its answer): nothing is sent back.
+good_env 300 60; stop_run "Evet, öyle."
+t_eq "no work, no line: silent" "$OUT" ""
+t_true "no work, current notes: ready" test -f "$(ready)"
+good_env 300 60; turec $(( $(now) - 100 )) Bash '{"command":"make"}' >> "$TR"; stop_run "Evet, öyle."
+t_eq "no work in this turn, old notes: silent" "$OUT" ""
+t_false "no work in this turn, old notes: not ready" test -e "$(ready)"
+new_env; mk_tr 350000; cp_run; turn_at 60; stop_run "Evet, öyle."
+t_eq "no work, no notes: silent" "$OUT" ""
+t_false "no work, no notes: not ready" test -e "$(ready)"
+
+# In a worktree the reason names the drafts.
+new_env; mk_tr 350000; wt_run UserPromptSubmit; turn_at 60; turec $(( $(now) - 30 )) Bash '{"command":"make"}' >> "$TR"
+wt_run Stop "İş bitti."
+t_has "worktree, work without the line: draft text" "$(reason_of)" "This session runs in a worktree"
+
+# The loader removes the file of the session it loads.
+new_env; mk_handoff "$ID_A" 30 >/dev/null; mk_ended "$ID_A" 20; printf '{}\n' > "$S/$ID_A.ready"; ld_run startup
+t_has "loader: note loaded" "$(ctx_of)" "body of $ID_A"
+t_false "loader: the ready file of that session is gone" test -e "$S/$ID_A.ready"
 
 # =====================================================================
 # Long tasks (2026-12-24): a pentest that the user started with "bitene kadar durma" took the

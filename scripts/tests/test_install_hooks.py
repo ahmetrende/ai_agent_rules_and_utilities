@@ -74,7 +74,7 @@ class InstallHooksTest(unittest.TestCase):
         mods = os.path.join(self.config, "local-mods")
         self.write(os.path.join(self.work, "claude"),
                    FAKE_CLAUDE % {"log": self.claude_log, "mods": mods, "plugins": self.plugins}, 0o755)
-        self.write(self.plugins, '"usage@local-mods"\n"oturum@local-mods"\n"secret-mask@local-mods"\n')
+        self.write(self.plugins, '"usage@local-mods"\n"oturum@local-mods"\n"secret-mask@local-mods"\n"clear-flow@local-mods"\n')
         # The mods are installed already: their own tests need a real claude CLI.
         shutil.copytree(os.path.join(self.repo, "local-mods"), mods)
         for folder, _, names in os.walk(mods):
@@ -152,7 +152,7 @@ class InstallHooksTest(unittest.TestCase):
         self.assertEqual(len(calls), 4, calls)
 
     def test_the_lists_are_read_again_after_a_plugin_command(self):
-        self.write(self.plugins, '"usage@local-mods"\n"secret-mask@local-mods"\n')
+        self.write(self.plugins, '"usage@local-mods"\n"secret-mask@local-mods"\n"clear-flow@local-mods"\n')
         out = self.install()
         self.assertIn("installed   plugin oturum@local-mods", out)
         calls = self.claude_calls()

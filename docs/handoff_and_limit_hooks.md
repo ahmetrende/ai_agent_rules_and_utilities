@@ -89,17 +89,17 @@ Hook kayıtları `~/.claude/settings.json` içindedir. Her kayıt `type: command
    - `<oturum-adı>`, Desktop kenar çubuğunda görünen oturum adıdır (örnek: `MyProject-handoff-8148da30-….md`). Türkçe harfler ASCII'ye döner. Boşluk ve işaretler `-` olur. Büyük-küçük harf korunur. En çok 50 karakterdir.
    - Ad kaynağı sırası: transcript'teki en yeni `customTitle` kaydı, `CLAUDE_CODE_SESSION_NAME` (Desktop SSH oturumlarında açılışta verilir), en yeni `aiTitle` kaydı. Hiçbiri yoksa proje klasörünün adı kullanılır.
    - `<proje>` klasörü değişmez: oturumun çalıştığı klasördür (örnek: `~/projects/my-project`).
-   - **Elle istenen devir notu (2026-12-17):** kullanıcı kısa bir mesajla devir notu isterse hook eşiği beklemez. Aynı yolu ve kuralları o tura ekler. Örnek mesajlar: "devir notunu yenile", "devir notu yaz", "update the handoff". Mesajda "devir not" ve yaz, yenile, güncelle, hazırla, oluştur veya kaydet sözcüklerinden biri olmalı. İngilizcede "handoff" ve write, update veya refresh yakın olmalı. 400 karakterden uzun mesaj, `[oturum:` ile başlayan panel metni ve yalnız okuma isteği ("...-handoff-<id>.md dosyasını oku") eşleşmez. Neden: hook yol vermeyince bir oturum notu kendi seçtiği adla yazdı (`RDS-Inventory-handoff-20261217.md`). `/oturum` paneli notu yalnız adındaki oturum kimliğiyle bulduğu için oturumu notsuz ve kapalı saydı.
+   - **Elle istenen devir notu (2026-12-17):** kullanıcı kısa bir mesajla devir notu isterse hook eşiği beklemez. Aynı yolu ve kuralları o tura ekler. Örnek mesajlar: "devir notunu yenile", "devir notu yaz", "update the handoff", "clear'a hazırlan" (2026-12-27). Mesajda "devir not" ve yaz, yenile, güncelle, hazırla, oluştur veya kaydet sözcüklerinden biri olmalı. İngilizcede "handoff" ve write, update veya refresh yakın olmalı. 400 karakterden uzun mesaj, `[oturum:` ile başlayan panel metni ve yalnız okuma isteği ("...-handoff-<id>.md dosyasını oku") eşleşmez. Neden: hook yol vermeyince bir oturum notu kendi seçtiği adla yazdı (`RDS-Inventory-handoff-20261217.md`). `/oturum` paneli notu yalnız adındaki oturum kimliğiyle bulduğu için oturumu notsuz ve kapalı saydı.
    - Oturumun adı değişirse hook bir sonraki uyarıda eski dosyayı yeni ada taşır. Hook'lar dosyayı oturum kimliğiyle bulur, bu yüzden eski adlı dosyalar da bulunur.
-   - Claude doğal bir durakta cevabı tek satırla bitirir: CLEAR veya COMPACT, bağlam boyutu (`~350K token`), kısa neden, devir notunun son yazılma saati (`handoff 14:32`) ve devir notu yolu. Örnek: `CLEAR · ~915K token · iş bitti · handoff 14:32 · ~/my-project/.claude/MyProject-handoff-<id>.md`.
+   - Eşiği geçen tur bitince Claude cevabı tek satırla bitirir (2026-12-27'ye kadar "doğal bir durakta" bitiriyordu): CLEAR veya COMPACT, bağlam boyutu (`~350K token`), kısa neden, devir notunun son yazılma saati (`handoff 14:32`) ve devir notu yolu. Örnek: `CLEAR · ~915K token · iş bitti · handoff 14:32 · ~/my-project/.claude/MyProject-handoff-<id>.md`.
    - **Not saati:** saat Türkiye saatidir (UTC+3, yaz-kış aynı, 2016'dan beri). Hook bölge dosyası kullanmaz, UTC'ye 3 saat ekler. Claude saati kendisi hesaplamaz: ilk uyarıdan sonra not her yazıldığında, sonraki araç grubunda (`PostToolBatch`) hook şu notu verir: `Handoff time: <dosya> was last written at 14:32 Turkey time (UTC+3)`. Not yalnız ilk uyarıdan sonra yazılan ve son nottan yeni olan yazım için gelir (`state/<session_id>.hnote`).
    - Boyut transcript'teki son ana-oturum kaydından gelir. Hook her 100K kovada bir tam uyarı verir. Kova içinde her yeni 10K adımında tek satırlık boyut notu verir. Satırdaki sayı en çok bir adım eskidir.
    - Desktop arayüzü bağlam boyutunu artık göstermiyor. Bu satır o bilgiyi verir.
    - İlk uyarıdan sonra CLEAR veya COMPACT satırıyla biten her cevap, aynı turda devir notunu günceller. En azından kullanıcının son isteği ve durumu nota girer. Taslak, gönderilen mesaj, karar, onay, açık soru ve yeni adım da girer.
    - **Stop denetimi:** cevap CLEAR veya COMPACT satırı taşıyorsa ve notun mtime'ı turun başından eskiyse hook cevabı bir kez geri gönderir. Claude notu günceller ve satırı tek başına yeniden yazar. Turun başı: `UserPromptSubmit` anında kaydedilen saat (`state/<session_id>.turn`) veya transcript'teki en yeni istem ya da olay kaydı. Hangisi yeniyse o alınır. `stop_hook_active` doğruysa hook susar, döngü olmaz.
    - **Saat denetimi:** not bu turda yazıldıysa hook satırdaki saati notun gerçek saatiyle karşılaştırır. Satırda `handoff` sözcüğünden sonra en çok 40 karakter içinde `SS:DD` aranır. `handoff güncel (14:32)` ve `Handoff 9:05` de sayılır. Saat yoksa veya farklıysa hook cevabı bir kez geri gönderir. Geri gönderim doğru saati verir, Claude satırı tek başına yeniden yazar. Satır dışındaki saatler ve yoldaki rakamlar sayılmaz.
-2. Sen `/clear` yazarsın.
-3. İlk mesajı 10 dakika içinde gönderirsin.
+2. Mesaj kutusunun üstündeki düğmeye basarsın veya `/devam` yazarsın (bkz. "Tek tıkla clear"). `/clear` da yazabilirsin.
+3. `/clear` yazdıysan ilk mesajı 10 dakika içinde gönderirsin.
 4. Projede son 10 dakikada tek oturum `/clear` (`clear`) veya Desktop'ın `/clear` kapanışıyla (`other`) bittiyse hook o oturumun notunu yükler. `prompt_input_exit`, `logout` ve `resume` kapanışları sayılmaz.
 5. Yeni oturumun ilk satırı `Handoff yüklendi: <dosya> (<yaş> önce yazılmış)` olur.
 6. **Tazelik denetimi:** hook yüklemeden önce biten oturumun transcript'ini okur. Notun mtime'ından sonraki kullanıcı istemlerini ve olayları sayar.
@@ -111,6 +111,19 @@ Hook kayıtları `~/.claude/settings.json` içindedir. Her kayıt `type: command
    - Hook transcript'in son 4 MB'ını ve son 2000 satırını okur. Bu pencere notun saatine uzanmıyorsa sayılar "en az" diye verilir.
 
 Eski notun yeni oturuma yanlış durum olarak sunulmasına karşı üç katman vardır: uyarı metni her CLEAR turunda güncelleme ister, Stop denetimi bunu zorlar, yükleyici kaçan turları bulur ve yeni oturuma okutur.
+
+#### Tek tıkla clear (2026-12-27)
+
+Amaç: 300K'yı geçen ilk tur bitince her şey hazır olsun. Kullanıcı tek tıkla temizlesin ve iş nottan sürsün. Temizlemek zorunlu değildir.
+
+1. **Satır denetimi:** eşik üstünde iş yapılan bir tur CLEAR veya COMPACT satırı olmadan biterse Stop denetimi cevabı bir kez geri gönderir. Geri göndermediği durumlar: uzun görev (`#durma`), arka planda süren iş ve "Devir notlarını yaz" sözünü içeren yanıt. Bu söz, auto modun not yazımını reddettiğini gösterir.
+2. **Hazır dosyası:** notlar güncel ve tam ise hook `state/<session_id>.ready` dosyasını yazar. İçerik: not yolu, yazılma saati, bağlam boyutu. COMPACT satırında ve arka planda iş varken yazmaz. İş yapılmayan bir turda (soru ve cevap) not eski değilse dosya yine yazılır.
+3. **Düğmeler:** `clear-flow` modu bu dosya varken iki düğme gösterir. Ana oturumdaki sonraki her olay dosyayı siler. Tek istisna `/devam` komutudur.
+4. **Yeni oturum:** ilk mesaj "devam" ise yeni oturum sıradaki adımın isteğini veya onayını biten oturumun transcript'inde arar. Bulursa sormadan başlar. Bulamazsa sorar. Prod'a dokunan veya geri alınamayan adımı her zaman sorar.
+
+Turun başı bilinmiyorsa (transcript'in son 500 satırından uzun bir tur) devir isteğinin saati turun başı sayılır. 2026-12-27'den önce hook bu turda denetim yapmıyordu.
+
+Modun kendisi, `/clear` ile farkı ve eksileri: `local-mods/clear-flow/README.md`. Düğmeleri kapatmak için: `claude plugin disable clear-flow@local-mods`.
 
 Bedel: durumu değiştirmeyen bir CLEAR turunda da Claude notu yazmak zorunda kalır. Stop denetimi bir tur ekleyebilir. Durum değişmediyse yükleyici uyarısı yeni oturuma gereksiz bir transcript okuması yaptırır.
 

@@ -33,7 +33,7 @@ Tanıtım slaytları (LinkedIn için, 7 PNG ve HTML kaynağı): [assets/social](
 
 - macOS veya Linux. Windows desteği daha sonra eklenecek.
 - git, bash, python3, jq ve iconv.
-- Claude Code. Modlar (`usage`, `/oturum` ve `secret-mask`) için 2.1.308 veya daha yeni sürüm gerekir. Sürüm eskiyse kurulum yalnız modları atlar.
+- Claude Code. Modlar (`usage`, `/oturum`, `secret-mask` ve `clear-flow`) için 2.1.308 veya daha yeni sürüm gerekir. Sürüm eskiyse kurulum yalnız modları atlar.
 - `/oturum` paneli Claude Desktop'ta açılır. Terminalde `/oturum` komutu aynı listeyi metin olarak verir.
 - Codex isteğe bağlıdır.
 - Hook'lar ve panel saatleri Türkiye saatiyle (UTC+3) yazar.
@@ -65,7 +65,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/term_profile.py` | Profili mesajlarından üretir. |
 | `scripts/install_hook.py` | Profil hook'unu `~/.claude/settings.json` dosyasına ekler. |
 | `hooks/` | Handoff, kullanım limiti ve secret-guard hook'ları, test'leriyle. |
-| `local-mods/` | usage, oturum ve secret-mask modları ve yerel marketplace'i. |
+| `local-mods/` | usage, oturum, secret-mask ve clear-flow modları ve yerel marketplace'i. |
 | `scripts/install_hooks.sh` | Hook'ları ve modları kurar. `--check` ile yalnız karşılaştırır. |
 | `scripts/hooks_settings.py` | Hook kayıtlarını `~/.claude/settings.json` dosyasına yazar. |
 | `agents/` | Subagent dosyaları: `reader`, `coder`, `reviewer`, `opus-worker`, `fable-worker`. |
@@ -158,6 +158,7 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 - `rule-watch.py` üç iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Yanıtı engellemez. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
 - `secret-guard.py`, gizli dosyaların içeriğini ve ortam değişkenlerini transcript'ten uzak tutar. Engellediği bir çağrı için Claude sana bir komut verir. Komutu Claude dışındaki bir terminalde çalıştırırsan secret'ı orada görürsün. Ayrıntı: `docs/secret_guard.md`.
 - `secret-mask` modu, Bash çıktısındaki tanınan token, özel anahtar ve URL şifrelerini Claude görmeden önce gizler. Ayrıntı: `docs/secret_guard.md` içindeki "Komut çıktısı: secret-mask modu" bölümü.
+- `clear-flow` modu, devir notları hazır olunca mesaj kutusunun üstünde iki düğme gösterir: "Clear yap ve devam et" ve "Clear yap, bekle". `/devam` komutu ilk düğmeyle aynı işi yapar. Ayrıntı: `docs/handoff_and_limit_hooks.md` içindeki "Tek tıkla clear" bölümü.
 
 ### Subagent düzeni
 

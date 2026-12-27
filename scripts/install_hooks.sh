@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the Claude Code hooks and the local mods (usage, oturum, secret-mask) of this repo.
+# Install the Claude Code hooks and the local mods (usage, oturum, secret-mask, clear-flow) of this repo.
 #
 # Usage:
 #   install_hooks.sh           Install or update. Safe to run more than once.
@@ -14,7 +14,7 @@
 #   <config>/hooks/       four hook scripts, handoff-next.sh, secret-guard.py and its Codex adapter,
 #                         rule-watch.py with rule_check.py, usage-limit.conf and the
 #                         four test suites
-#   <config>/local-mods/  the local marketplace with the usage, oturum and secret-mask mods
+#   <config>/local-mods/  the local marketplace with the usage, oturum, secret-mask and clear-flow mods
 #   <config>/settings.json  fourteen hook registrations (merged, never replaced)
 #
 # Install steps:
@@ -59,13 +59,13 @@ SETTINGS_HELPER="${REPO_DIR}/scripts/hooks_settings.py"
 HOOK_FILES="context-pressure.sh session-end-mark.sh handoff-load.sh handoff-next.sh tests/run-tests.sh usage-limit.sh tests/run-ul-tests.sh tests/shims/stat tests/shims/tail secret-guard.py secret-guard-codex.py tests/run-sg-tests.py handoff-dump.py rule-watch.py rule_check.py tests/run-rw-tests.py"
 CONF_FILE="usage-limit.conf"
 LOCAL_RULES_FILE="secret-guard.local.json"  # the user's own rules, not in the repo
-MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts secret-mask/.claude-plugin/plugin.json secret-mask/hooks/hooks.json secret-mask/hooks/register.ts secret-mask/hooks/register.test.ts secret-mask/README.md"
+MOD_FILES=".claude-plugin/marketplace.json usage/.claude-plugin/plugin.json usage/hooks/hooks.json usage/hooks/register.ts usage/hooks/register.test.ts usage/README.md oturum/.claude-plugin/plugin.json oturum/README.md oturum/bin/content_search.py oturum/bin/sessions.py oturum/bin/test_content_search.py oturum/bin/test_sessions.py oturum/hooks/hooks.json oturum/hooks/register.test.tsx oturum/hooks/register.tsx oturum/types/index.d.ts secret-mask/.claude-plugin/plugin.json secret-mask/hooks/hooks.json secret-mask/hooks/register.ts secret-mask/hooks/register.test.ts secret-mask/README.md clear-flow/.claude-plugin/plugin.json clear-flow/hooks/hooks.json clear-flow/hooks/register.tsx clear-flow/hooks/register.test.tsx clear-flow/types/index.d.ts clear-flow/README.md"
 
 MARKETPLACE="local-mods"
 PLUGIN_ID="usage@local-mods"
 PLUGIN_NAME="usage"
 # The mods of the local-mods marketplace. Each is validated, tested and registered.
-MOD_PLUGINS="usage oturum secret-mask"
+MOD_PLUGINS="usage oturum secret-mask clear-flow"
 # Old names of these mods. The installer uninstalls such a plugin and moves its folder to
 # the backup directory. usage-feed became usage on 2026-12-14: the app writes the plugin
 # name in front of the mod's status line. Its readings stay in <config>/usage-feed.
@@ -77,8 +77,8 @@ MIN_CLAUDE_VERSION="2.1.308"
 MIN_ONFAILURE_VERSION="2.1.295"
 
 # Expected number of passed tests in each run.
-EXPECT_A=885           # tests/run-tests.sh, normal PATH
-EXPECT_A_FALLBACK=822  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
+EXPECT_A=981           # tests/run-tests.sh, normal PATH
+EXPECT_A_FALLBACK=917  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
 EXPECT_B=452           # tests/run-ul-tests.sh, normal PATH
 EXPECT_B_FALLBACK=443  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=604          # tests/run-sg-tests.py, each python3
@@ -86,12 +86,13 @@ EXPECT_RW=70           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=72          # claude plugin test, usage
 EXPECT_MOD_OTURUM=202  # claude plugin test, oturum
 EXPECT_MOD_SECRET_MASK=65 # claude plugin test, secret-mask
+EXPECT_MOD_CLEAR_FLOW=25 # claude plugin test, clear-flow
 EXPECT_SESSIONS_PY=128 # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
 # "." is the directory itself. Their mode is 755. hooks/state is 700.
 HOOK_DIRS=". tests tests/shims"
-MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types secret-mask secret-mask/.claude-plugin secret-mask/hooks"
+MOD_DIRS=". .claude-plugin usage usage/.claude-plugin usage/hooks oturum oturum/.claude-plugin oturum/bin oturum/hooks oturum/types secret-mask secret-mask/.claude-plugin secret-mask/hooks clear-flow clear-flow/.claude-plugin clear-flow/hooks clear-flow/types"
 
 # The claude plugin commands run with this setting, so "claude plugin install"
 # does not start the SessionEnd hook that the installer has just registered.
@@ -641,6 +642,7 @@ mod_expect() {
     usage) echo "${EXPECT_MOD}" ;;
     oturum) echo "${EXPECT_MOD_OTURUM}" ;;
     secret-mask) echo "${EXPECT_MOD_SECRET_MASK}" ;;
+    clear-flow) echo "${EXPECT_MOD_CLEAR_FLOW}" ;;
     *) echo "-1" ;;
   esac
 }

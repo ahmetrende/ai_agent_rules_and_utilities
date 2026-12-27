@@ -22,7 +22,7 @@
 #   6. Adds a SessionStart hook to ~/.claude/settings.json. The hook builds the
 #      profile again when it is older than 7 days. It runs in the background.
 #   7. Installs the handoff, usage-limit and secret-guard hooks and the local mods
-#      (usage, oturum, secret-mask) with scripts/install_hooks.sh. See docs/handoff_and_limit_hooks.md,
+#      (usage, oturum, secret-mask, clear-flow) with scripts/install_hooks.sh. See docs/handoff_and_limit_hooks.md,
 #      docs/secret_guard.md and docs/usage_mod.md.
 #   8. Installs the subagent setup with scripts/install_subagents.sh: five agent
 #      files in ~/.claude/agents, two deny rules and one env key in

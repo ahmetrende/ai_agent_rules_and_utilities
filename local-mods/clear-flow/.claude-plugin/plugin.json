@@ -1,0 +1,6 @@
+{
+  "name": "clear-flow",
+  "version": "0.1.0",
+  "description": "Clears the session with one click or with /devam when the handoff notes are ready, and starts the next turn from them.",
+  "types": "./types/index.d.ts"
+}
