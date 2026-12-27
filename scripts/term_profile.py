@@ -12,6 +12,9 @@ The cache keeps their messages, so the counts do not drop.
 The cache also keeps the term counts of these messages. A run counts only the
 messages that are new since the last run. When terms/pairs.tsv changes, the
 next run counts all messages again.
+The text of a message goes from the cache when it is 90 days old, because a message can
+hold a password that you pasted. Its term counts stay. When terms/pairs.tsv changes, a
+new pair counts only the messages that still have text.
 A run that finds no messages does not replace a profile that was built from
 messages. Such a run usually has another HOME, CLAUDE_CONFIG_DIR or
 XDG_CACHE_HOME, for example a test in a temporary home.
@@ -85,6 +88,7 @@ COUNT_VERSION = 1
 MIN_COUNT = 10          # A pair needs this many uses in total to go into the profile.
 MIN_SHARE = 0.6         # One form needs this share of the uses to go into the profile.
 MAX_MESSAGE_CHARS = 1500  # Longer messages are usually pasted text, not your own writing.
+TEXT_MAX_DAYS = 90      # The cache keeps the text of a message for this many days, its counts for ever.
 MIN_TEST_COUNT = 5      # --evaluate: a pair needs this many uses in the test messages.
 
 EXPORT_FORMAT = "ai_agent_rules term preferences"
@@ -221,6 +225,9 @@ def cache_problem(cache):
     for value in cache["messages"].values():
         if not (isinstance(value, list) and len(value) == 2 and all(isinstance(part, str) for part in value)):
             return 'an entry of "messages" is not a list of two texts'
+    if "archived" in cache:
+        problem = imported_problem(cache["archived"])
+        return '"archived": %s' % problem if problem else None
     return None
 
 
@@ -259,12 +266,35 @@ def load_cache():
     return {"clean_version": CLEAN_VERSION, "files": {}, "messages": {}}
 
 
+def archive_old_texts(cache, pairs):
+    """Drop the text of old messages. Keep their counts in cache["archived"]. Return True on a change.
+
+    The entry of a message stays with an empty text, so a transcript that is read again
+    does not count it twice. The counts are kept for each pair by its line in terms/pairs.tsv.
+    """
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - TEXT_MAX_DAYS * 86400))
+    old = [value for value in cache["messages"].values() if value[1] and value[0] < cutoff]
+    if not old:
+        return False
+    archived = cache.setdefault("archived", {"message_count": 0, "pairs": {}})
+    for line, entry in counts_by_line(pairs, count_texts(pairs, [text for _, text in old])).items():
+        if line in archived["pairs"]:
+            add_counts([archived["pairs"][line]], [entry])
+        else:
+            archived["pairs"][line] = entry
+    archived["message_count"] += len(old)
+    for value in old:
+        value[1] = ""
+    log("the text of %d messages older than %d days was dropped from the cache, their counts stay" % (len(old), TEXT_MAX_DAYS))
+    return True
+
+
 def update_cache(pairs):
     """Read new or changed transcripts into the cache. Keep messages of deleted transcripts.
 
     The cache also keeps the term counts of all its messages ("counts"). Messages
     are only added, never removed, so the counts of the new messages are added
-    to the old counts. The counts are built again from all messages when
+    to the old counts. The counts are built again from the texts and the archived counts when
     terms/pairs.tsv or the counting rules changed, or when they do not cover
     exactly the messages that were in the cache before this run (for example,
     an older version of this script added messages).
@@ -290,7 +320,7 @@ def update_cache(pairs):
                     new_texts.append(text)
                     cache["messages"][key] = [timestamp, text]
                 elif timestamp and timestamp < known[0]:
-                    cache["messages"][key] = [timestamp, text]
+                    known[0] = timestamp   # not the text: it can be archived already
         except OSError as error:
             # Deleted since the glob, or not readable. Without a signature the next run reads it again.
             unreadable.append("%s: %s" % (path, error.strerror or type(error).__name__))
@@ -305,10 +335,12 @@ def update_cache(pairs):
             add_counts(counts["pairs"], count_texts(pairs, new_texts))
             counts["message_count"] = len(cache["messages"])
     else:
-        texts = [text for _, text in cache["messages"].values()]
-        cache["counts"] = {"key": key, "message_count": len(texts), "pairs": count_texts(pairs, texts)}
-        if texts:
+        own = count_texts(pairs, [text for _, text in cache["messages"].values() if text])
+        cache["counts"] = {"key": key, "message_count": len(cache["messages"]),
+                           "pairs": effective_counts(pairs, own, cache.get("archived"))}
+        if cache["messages"]:
             changed = True
+    changed = archive_old_texts(cache, pairs) or changed
     if changed:
         write_atomic(CACHE_FILE, json.dumps(cache, ensure_ascii=False), private=True)
     if unreadable:
@@ -719,7 +751,7 @@ def load_imported():
 
 
 def effective_counts(pairs, own, imported):
-    """Return the own counts plus the imported counts of the same pairs."""
+    """Return the own counts plus the imported (or archived) counts of the same pairs."""
     total = [[entry[0], entry[1], list(entry[2]), list(entry[3])] for entry in own]
     if not imported:
         return total
@@ -967,6 +999,8 @@ def check():
                   % (cache.get("clean_version"), CLEAN_VERSION))
         else:
             print("  ok        messages.json: %d messages from %d transcripts" % (len(cache["messages"]), len(cache["files"])))
+            print("  ok        text of %d messages kept (%d days), the others have only counts"
+                  % (sum(1 for _, text in cache["messages"].values() if text), TEXT_MAX_DAYS))
             try:
                 pairs = load_pairs()
                 problem = counts_problem(cache.get("counts"), pairs_key(), len(pairs), len(cache["messages"]))
@@ -1024,7 +1058,7 @@ def run(args):
         messages = list(cache["messages"].values())
         override_words = load_override_words()
         if args.evaluate:
-            evaluate(pairs, messages, override_words)
+            evaluate(pairs, [message for message in messages if message[1]], override_words)
             return 0
         imported, problem = load_imported()
         if problem:

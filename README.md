@@ -141,7 +141,7 @@ Durumu tek ekranda görmek için `./install.sh --status` çalıştır. Bu mod da
 - Bir makinenin commit'i bu makineninkinden farklıysa o makine için `needs a look` yazar.
 - Uzak repo'da `scripts/status.sh` yoksa `old repo` yazar. O makinede `git pull` çalıştır.
 
-Kurulumların bıraktığı eski yedekleri görmek için `./install.sh --prune-backups` çalıştır. Her türün en yeni 10 yedeği kalır. Başka bir sayı için `./install.sh --prune-backups 3` yaz. Komut yalnız listeler. Silmek için sonuna `--delete` ekle. Silinen yedek geri gelmez.
+Kurulumların bıraktığı eski yedekleri görmek için `./install.sh --prune-backups` çalıştır. Her türün en yeni 10 yedeği kalır. Başka bir sayı için `./install.sh --prune-backups 3` yaz. Komut yalnız listeler. Silmek için sonuna `--delete` ekle. Silinen yedek geri gelmez. Sana ait içerik taşıyan yedek klasörü yaşına bakılmadan kalır. Örnek: symlink olmayan bir skill klasörü.
 
 Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Çıkış kodu: bakılacak bir şey yoksa 0, varsa 1.
 
@@ -261,8 +261,8 @@ Diğer seçenekler:
 
 ### Cache
 
-- Script, temizlenmiş mesajlarını `~/.cache/ai_agent_rules/messages.json` dosyasında tutar.
-- Aynı dosya bu mesajların terim sayılarını da tutar. Script her çalışmada yalnız yeni mesajları sayar. `terms/pairs.tsv` değişirse bir sonraki çalışma bütün mesajları yeniden sayar.
+- Script, temizlenmiş mesajlarını `~/.cache/ai_agent_rules/messages.json` dosyasında tutar. Bir mesajın metni 90 gün sonra bu dosyadan silinir. Terim sayıları kalır. `terms/pairs.tsv` dosyasına yeni bir çift eklersen script o çifti yalnız metni duran mesajlarda sayar.
+- Aynı dosya bu mesajların terim sayılarını da tutar. Script her çalışmada yalnız yeni mesajları sayar. `terms/pairs.tsv` değişirse bir sonraki çalışma metni duran mesajları yeniden sayar ve eski mesajların sayılarını korur.
 - Cache klasörünün izni 700, dosyalarının izni 600'dür. Script her çalışmada bu izinleri yeniden ayarlar.
 - Cache dosyası bozuksa script onu `messages.json.broken-<zaman>` adıyla ayırır. Sonra cache'i mevcut transcript'lerden yeniden oluşturur. Ayrılan dosyadaki mesajlar sayılmaz. İşin bitince o dosyayı sil.
 - Cache'in ve son çalışmanın durumunu görmek için `python3 scripts/term_profile.py --check` çalıştır. Bu komut hiçbir şeyi değiştirmez.

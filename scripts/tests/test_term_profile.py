@@ -15,11 +15,15 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "term_profile.py")
 
 PAIRS = "dosya\tfile\nklasör\tfolder|directory\nsil\tdelete\nkod\tcode\n"
+# Messages older than 90 days lose their text, so the days are relative to today.
+DAY_1, DAY_2, DAY_3, DAY_5 = [time.strftime("%Y-%m-%d", time.gmtime(time.time() - ago * 86400)) for ago in (30, 29, 28, 26)]
+OLD_DAY = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 100 * 86400))
 OVERRIDE = "# Terim override'ları\n\nTürkçe yaz:\n\nİngilizce yaz:\n"
 
 
@@ -57,7 +61,7 @@ class TermProfileTest(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             return handle.read()
 
-    def add_transcript(self, texts, day="2026-11-01"):
+    def add_transcript(self, texts, day=DAY_1):
         """Write one transcript with one user message for each text."""
         self.transcripts += 1
         lines = []
@@ -96,7 +100,7 @@ class TermProfileTest(unittest.TestCase):
         self.add_transcript(self.turkish_messages(12))
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.add_transcript(self.turkish_messages(9, start=100), day="2026-11-02")
+        self.add_transcript(self.turkish_messages(9, start=100), day=DAY_2)
         self.assertEqual(self.run_script().returncode, 0)
         incremental = self.cache()["counts"]
         incremental_profile = self.profile_lines()
@@ -121,7 +125,7 @@ class TermProfileTest(unittest.TestCase):
         self.add_transcript(["[uzun-gorev bölüm 3]\n" + text] + self.turkish_messages(3))
         self.assertEqual(self.run_script().returncode, 0)
         self.assertEqual(self.cache()["counts"]["message_count"], 3)
-        self.add_transcript([text, "uzun-gorev bölüm 3 ne durumda, bu dosya hazır mı"], day="2026-11-02")
+        self.add_transcript([text, "uzun-gorev bölüm 3 ne durumda, bu dosya hazır mı"], day=DAY_2)
         self.assertEqual(self.run_script().returncode, 0)
         self.assertEqual(self.cache()["counts"]["message_count"], 5)
 
@@ -147,12 +151,54 @@ class TermProfileTest(unittest.TestCase):
         self.assertEqual(len(counts["pairs"]), 5)
         self.assertEqual(counts["pairs"][4][:2], [12, 0])
 
+    def test_text_older_than_90_days_goes_and_its_counts_stay(self):
+        self.add_transcript(self.turkish_messages(12), day=OLD_DAY)
+        self.add_transcript(self.turkish_messages(3, start=100), day=DAY_1)
+        self.assertIn("Messages: 15.", self.run_script().stdout)
+        cache = self.cache()
+        texts = [text for _, text in cache["messages"].values()]
+        self.assertEqual(len(texts), 15)
+        self.assertEqual(len([text for text in texts if text]), 3)
+        self.assertEqual(cache["archived"]["message_count"], 12)
+        counts, profile = cache["counts"], self.profile_lines()
+        self.assertEqual(counts["pairs"][0][0], 15)
+        # The transcript changes, so the next run reads its old messages again. They are known.
+        with open(os.path.join(self.projects, "s1.jsonl"), "a", encoding="utf-8") as handle:
+            handle.write("\n")
+        self.assertIn("Messages: 15.", self.run_script().stdout)
+        self.assertEqual(self.cache()["counts"], counts)
+        self.assertEqual(self.cache()["messages"], cache["messages"])
+        self.assertEqual(self.profile_lines(), profile)
+        self.assertIn("text of 3 messages", self.run_script("--check").stdout)
+
+    def test_new_pair_counts_the_messages_that_still_have_text(self):
+        self.add_transcript(self.turkish_messages(12), day=OLD_DAY)
+        self.add_transcript(self.turkish_messages(3, start=100), day=DAY_1)
+        self.run_script()
+        self.write(os.path.join(self.repo, "terms", "pairs.tsv"), PAIRS + "lazım\tneed\n")
+        self.run_script()
+        pairs = self.cache()["counts"]["pairs"]
+        self.assertEqual(pairs[0][0], 15)   # dosya: 12 archived and 3 live
+        self.assertEqual(pairs[-1][0], 3)   # the new pair: live messages only
+        # A second age limit pass adds to the archived counts of the same pairs.
+        self.add_transcript(self.turkish_messages(2, start=200), day=OLD_DAY)
+        self.run_script()
+        cache = self.cache()
+        self.assertEqual(cache["archived"]["message_count"], 14)
+        self.assertEqual([entry[0] for entry in (cache["counts"]["pairs"][0], cache["counts"]["pairs"][-1])], [17, 5])
+
+    def test_evaluate_leaves_out_messages_without_text(self):
+        self.add_transcript(self.turkish_messages(12), day=OLD_DAY)
+        self.add_transcript(self.turkish_messages(10, start=100), day=DAY_1)
+        self.run_script()
+        self.assertIn("Messages: 10 (train 7, test 3)", self.run_script("--evaluate").stdout)
+
     def test_stale_counts_from_an_older_version_are_built_again(self):
         self.add_transcript(self.turkish_messages(12))
         self.run_script()
         data = self.cache()
         # An older script version added a message without updating the counts.
-        data["messages"]["x" * 40] = ["2026-11-03T00:00:00Z", "bu dosya ve dosya"]
+        data["messages"]["x" * 40] = [DAY_3 + "T00:00:00Z", "bu dosya ve dosya"]
         self.write(self.cache_file, json.dumps(data, ensure_ascii=False))
         result = self.run_script("--check")
         self.assertIn("term counts: the counts are for 12 messages, not 13", result.stdout)
@@ -179,8 +225,8 @@ class TermProfileTest(unittest.TestCase):
         # Train: the first 70% of messages (by time). dosya 14 times, kod 3 times.
         train = ["bu dosya %d için kod yaz" % n if n < 3 else "bu dosya %d tamam" % n for n in range(14)]
         test = ["bu dosya %d yeni, file da var" % n for n in range(6)]
-        self.add_transcript(train, day="2026-11-01")
-        self.add_transcript(test, day="2026-11-05")
+        self.add_transcript(train, day=DAY_1)
+        self.add_transcript(test, day=DAY_5)
         self.write(os.path.join(self.repo, "local", "override.md"), "Türkçe yaz:\n\nİngilizce yaz: folder\n")
         result = self.run_script("--evaluate")
         self.assertEqual(result.returncode, 0, result.stderr)
