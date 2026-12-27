@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import type { TestBody } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 const ORG = '11111111-aaaa-bbbb-cccc-000000000001'
@@ -16,7 +17,8 @@ const HIST = `${DIR}/history-${ACCT}.jsonl`
 // The engine beneath the mod: env, store, clock, and the calls the mod makes.
 // `files` seeds the disk: fs.read answers from it and from the files written so far, and
 // rejects for a missing path. `context` is what session.usage() answers as the context.
-// `writes` holds the feed and history writes; the context files are in `ctx`.
+// `writes` holds the feed and history writes; the context files are in `ctx`, the weekly points
+// in `points`.
 const world = (
   on: On,
   env: Record<string, string>,
@@ -26,6 +28,7 @@ const world = (
 ) => {
   const writes: { path: string; text: string }[] = []
   const ctx: { path: string; text: string }[] = []
+  const points: { path: string; text: string }[] = []
   const disk = new Map<string, string>(Object.entries(files ?? {}))
   const status: (string | undefined)[] = []
   const logs: { text: string; to: string }[] = []
@@ -48,14 +51,18 @@ const world = (
     if (text === undefined) throw new Error(`ENOENT: ${e.path}`)
     return { value: text }
   })
+  // A path in `locked` cannot be written.
+  const locked = new Set<string>()
   on('fs.write', (_, e) => {
+    if (locked.has(e.path)) throw new Error(`EACCES: ${e.path}`)
     disk.set(e.path, e.text)
-    ;(e.path.includes('/context-') ? ctx : writes).push({ path: e.path, text: e.text })
+    const list = e.path.includes('/context-') ? ctx : e.path.includes('/week-') ? points : writes
+    list.push({ path: e.path, text: e.text })
     return { value: undefined }
   })
   on('ui.status', (_, e) => (status.push(e.text), { value: undefined }))
   on('ui.log', (_, e) => (logs.push({ text: e.text, to: e.to }), { value: undefined }))
-  return { writes, ctx, disk, status, logs, kept, clock }
+  return { writes, ctx, points, disk, locked, status, logs, kept, clock }
 }
 
 test('a measurement is written in the usage.json shape, per account', async ($, on) => {
@@ -174,7 +181,7 @@ test('a tool call rewrites the reading at most once per 60 seconds', async ($, o
   on('session.surfaces', () => ({ value: [] }))
   on('session.usage', () => ({ value: { startedAt: 0, context: CONTEXT, rateLimits: WINDOWS } }))
   on('session.measure', (_, e) => ({ changed: e.changed }))
-  on('fs.write', (_, e) => (e.path.includes('/context-') || writes.push(e.path), { value: undefined }))
+  on('fs.write', (_, e) => (/\/(context|week)-/.test(e.path) || writes.push(e.path), { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   on('tool.call', () => ({ result: {} }))
@@ -216,7 +223,7 @@ const heartbeatWorld = (on: On) => {
   on('session.usage', () => ({ value: { startedAt: 0, context: CONTEXT, rateLimits: WINDOWS } }))
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('fs.write', (_, e) => (e.path.includes('/context-') || writes.push(e.path), { value: undefined }))
+  on('fs.write', (_, e) => (/\/(context|week)-/.test(e.path) || writes.push(e.path), { value: undefined }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
   on('tool.call', () => ({ result: {} }))
@@ -527,4 +534,258 @@ test('invalid JSON in the existing feed file is ignored', async ($, on) => {
   const r = feedOf(w)
   expect(r.five.pct).toBe(22)
   expect(r.mts).toBe(NOW_S)
+})
+
+// Weekly forecast (2026-12-27): when the weekly window reaches the stop before its reset, the
+// status line says the day. Turkish time is UTC+3; a day begins at 06:00.
+const WEEKF = `${DIR}/week-${ACCT}.jsonl`
+const CONF = '/home/u/.claude/hooks/usage-limit.conf'
+const H = 3600
+// Tuesday 2026-10-27 12:45 in Turkey. The weekly window of WINDOWS resets on Saturday 23:00.
+const RESET_S = Date.parse('2026-10-31T20:00:00Z') / 1000
+type P = { ts: number; pct: number; reset: number }
+// Points `ago` hours before NOW_S.
+const pointsOf = (...xs: [ago: number, pct: number, reset?: number][]): P[] =>
+  xs.map(([ago, pct, reset]) => ({ ts: NOW_S - ago * H, pct, reset: reset ?? RESET_S }))
+const lines = (ps: readonly unknown[]) => ps.map(p => JSON.stringify(p)).join('\n') + '\n'
+const savedPoints = (w: { disk: Map<string, string> }): P[] =>
+  w.disk.get(WEEKF)!.trim().split('\n').map(l => JSON.parse(l) as P)
+// The status line after one reading of `pct`, with these points on disk.
+const lineFor = async ($: Parameters<TestBody>[0], on: On, points: readonly unknown[], pct: number, conf?: string) => {
+  const files: Record<string, string> = { [WEEKF]: lines(points) }
+  if (conf !== undefined) files[CONF] = conf
+  const w = world(on, ENV, undefined, files)
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(pct)], changed: ['rateLimits'] })
+  return { w, text: w.status.at(-1) }
+}
+
+test('a steady rate names the day the weekly limit reaches the stop', async ($, on) => {
+  // 24 points in 24 hours: 95 % is 45 hours away, on Thursday 09:45 in Turkey.
+  const { text } = await lineFor($, on, pointsOf([24, 26], [12, 38]), 50)
+  expect(text).toBe('W 50% (~Per)')
+})
+
+test('within 24 hours the line names the part of the day too', async ($, on) => {
+  // 95 % is 21 hours away: Wednesday 09:45 in Turkey.
+  const { text } = await lineFor($, on, pointsOf([24, 50]), 74)
+  expect(text).toBe('W 74% (~Çar sabah)')
+})
+
+test('the forecast stands at the end of the line', async ($, on) => {
+  const w = world(on, ENV, undefined, { [WEEKF]: lines(pointsOf([24, 26])) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!, week(50)], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:04) · W 50% (~Per)')
+})
+
+test('no forecast when the limit does not fill up 6 hours before the reset', async ($, on) => {
+  // The reset is 106.25 hours away. 24 points a day reach 95 % after 95 - pct hours.
+  const soon = Math.round(NOW_S + 50 * H)
+  const now = { kind: 'seven_day', percentUsed: 50, resetsAt: new Date(soon * 1000).toISOString() }
+  const w = world(on, ENV, undefined, { [WEEKF]: lines(pointsOf([24, 26, soon])) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [now], changed: ['rateLimits'] })
+  // 45 hours to the stop, 50 to the reset: inside the margin.
+  expect(w.status.at(-1)).toBe('W 50%')
+  const later = { ...now, resetsAt: new Date((soon + H + 60) * 1000).toISOString() }
+  w.disk.set(WEEKF, lines(pointsOf([24, 26, soon + H])))
+  await $.session.measure({ context: CONTEXT, rateLimits: [later], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('W 50% (~Per)')
+})
+
+test('no forecast without growth, or at the stop and above it', async ($, on) => {
+  const { w, text } = await lineFor($, on, pointsOf([24, 50]), 50)
+  expect(text).toBe('W 50%')
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(95)], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('W 95%')
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(97)], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('W 97%')
+})
+
+test('a history shorter than 12 hours gives no forecast', async ($, on) => {
+  const { w, text } = await lineFor($, on, pointsOf([11.9, 26]), 50)
+  expect(text).toBe('W 50%')
+  w.disk.set(WEEKF, lines(pointsOf([12, 38])))
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['context'] })
+  expect(w.status.at(-1)).toBe('W 50% (~Per)')
+})
+
+test('only the last 24 hours set the rate', async ($, on) => {
+  // The point of 30 hours ago would double the rate.
+  const { text } = await lineFor($, on, pointsOf([30, 0], [24, 26]), 50)
+  expect(text).toBe('W 50% (~Per)')
+})
+
+test('points from before a drop are not used', async ($, on) => {
+  // 61 % to 4 % inside one window: only the points after the drop count, and they are 10 hours old.
+  const { w, text } = await lineFor($, on, pointsOf([23, 55], [14, 61], [10, 4]), 30)
+  expect(text).toBe('W 30%')
+  w.disk.set(WEEKF, lines(pointsOf([23, 55], [14, 61], [13, 4])))
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(30)], changed: ['context'] })
+  // 26 points in 13 hours: 95 % after 32.5 hours, on Wednesday 21:15.
+  expect(w.status.at(-1)).toBe('W 30% (~Çar)')
+})
+
+test('a drop up to 2 points is no new count', async ($, on) => {
+  const { text } = await lineFor($, on, pointsOf([24, 26], [12, 40], [11, 38]), 50)
+  expect(text).toBe('W 50% (~Per)')
+})
+
+test('points of another weekly window are not used', async ($, on) => {
+  const { w, text } = await lineFor($, on, pointsOf([24, 26, RESET_S - 7 * 24 * H], [20, 27, RESET_S + 400]), 50)
+  expect(text).toBe('W 50%')
+  // A reset time up to 5 minutes away is the same window.
+  w.disk.set(WEEKF, lines(pointsOf([24, 26, RESET_S - 300])))
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['context'] })
+  expect(w.status.at(-1)).toBe('W 50% (~Per)')
+})
+
+// 95 % exactly `hours` after the reading: 24 points in the last 24 hours, one an hour.
+const arrival = async ($: Parameters<TestBody>[0], on: On, nowIso: string, atIso: string) => {
+  const w = world(on, ENV)
+  await w.clock.set(at(nowIso))
+  const nowS = at(nowIso) / 1000
+  const hours = (at(atIso) / 1000 - nowS) / H
+  const resetsAt = new Date((nowS + 100 * H) * 1000).toISOString()
+  w.disk.set(WEEKF, lines([{ ts: nowS - 24 * H, pct: 71 - hours, reset: nowS + 100 * H }]))
+  const now = { kind: 'seven_day', percentUsed: 95 - hours, resetsAt }
+  await $.session.measure({ context: CONTEXT, rateLimits: [now], changed: ['rateLimits'] })
+  return w.status.at(-1)!.replace(/^W [0-9.]+% ?/, '')
+}
+
+// 2026-10-28 is a Wednesday. The times are Turkish time; the percentages are binary fractions, so the
+// arrival is exact.
+const PARTS: [now: string, at: string, text: string][] = [
+  ['2026-10-28T12:00:00+03:00', '2026-10-29T05:45:00+03:00', '(~bu gece)'],
+  ['2026-10-28T12:00:00+03:00', '2026-10-29T06:00:00+03:00', '(~Per sabah)'],
+  ['2026-10-28T12:00:00+03:00', '2026-10-29T11:45:00+03:00', '(~Per sabah)'],
+  ['2026-10-28T12:30:00+03:00', '2026-10-29T12:00:00+03:00', '(~Per öğlen)'],
+  ['2026-10-28T06:00:00+03:00', '2026-10-28T17:45:00+03:00', '(~bugün öğlen)'],
+  ['2026-10-28T06:00:00+03:00', '2026-10-28T18:00:00+03:00', '(~bugün akşam)'],
+  ['2026-10-28T20:00:00+03:00', '2026-10-29T00:00:00+03:00', '(~bu gece)'],
+  // Before 06:00 the day of yesterday still runs.
+  ['2026-10-28T03:00:00+03:00', '2026-10-28T05:00:00+03:00', '(~bu gece)'],
+  ['2026-10-28T03:00:00+03:00', '2026-10-28T09:00:00+03:00', '(~Çar sabah)'],
+  ['2026-10-28T03:00:00+03:00', '2026-10-29T02:00:00+03:00', '(~Çar gece)'],
+  // More than 24 hours away: the day alone, and the night belongs to the day before.
+  ['2026-10-30T12:00:00+03:00', '2026-11-02T03:00:00+03:00', '(~Paz)'],
+  ['2026-10-30T12:00:00+03:00', '2026-11-02T06:00:00+03:00', '(~Pzt)'],
+]
+for (const [now, then, text] of PARTS) {
+  test(`arrival ${then.slice(5, 16)} seen at ${now.slice(5, 16)} reads ${text}`, async ($, on) => {
+    expect(await arrival($, on, now, then)).toBe(text)
+  })
+}
+
+test('the timer moves the words with the time and drops a forecast that has passed', async ($, on) => {
+  const w = world(on, ENV, undefined, { [WEEKF]: lines(pointsOf([24, 50])) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(74)], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('W 74% (~Çar sabah)')
+  await w.clock.set(at('2026-10-28T06:30:00+03:00'))
+  await w.clock.advance(60_000)
+  expect(w.status.at(-1)).toBe('W 74% (~bugün sabah)')
+  await w.clock.set(at('2026-10-28T09:46:00+03:00'))
+  await w.clock.advance(60_000)
+  expect(w.status.at(-1)).toBe('W 74%')
+})
+
+test('a bad line in the points file is skipped', async ($, on) => {
+  const text = ['not json', '{"ts": 5}', 'null', '{"ts":"1","pct":2,"reset":3}', ...pointsOf([24, 26]).map(p => JSON.stringify(p))]
+  const w = world(on, ENV, undefined, { [WEEKF]: text.join('\n') + '\n' })
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['rateLimits'] })
+  expect(w.status.at(-1)).toBe('W 50% (~Per)')
+  expect(savedPoints(w)).toEqual(pointsOf([24, 26], [0, 50]))
+})
+
+test('one point an hour is saved, also with two sessions', async ($, on) => {
+  const w = world(on, ENV)
+  const measure = (pct: number) =>
+    $.session.measure({ context: CONTEXT, rateLimits: [week(pct)], changed: ['rateLimits'] })
+  await measure(50)
+  expect(w.points.map(p => p.path)).toEqual([WEEKF])
+  await w.clock.advance(59 * 60_000)
+  await measure(51)
+  expect(savedPoints(w)).toEqual(pointsOf([0, 50]))
+  // Another session saves the next point: this one reads it from disk and adds none.
+  w.disk.set(WEEKF, lines([...pointsOf([0, 50]), { ts: NOW_S + H, pct: 52, reset: RESET_S }]))
+  await w.clock.advance(2 * 60_000)
+  await measure(52)
+  expect(w.points.length).toBe(1)
+  await w.clock.advance(60 * 60_000)
+  await measure(53)
+  expect(savedPoints(w).map(p => p.pct)).toEqual([50, 52, 53])
+})
+
+test('a reading without new figures saves no point', async ($, on) => {
+  const w = world(on, ENV)
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['rateLimits'] })
+  await w.clock.advance(2 * H * 1000)
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['context'] })
+  expect(w.points.length).toBe(1)
+})
+
+test('figures older than the last saved point are not saved', async ($, on) => {
+  const w = world(on, ENV, undefined, { [WEEKF]: lines([{ ts: NOW_S + 30, pct: 80, reset: RESET_S }]) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['rateLimits'] })
+  expect(w.points.length).toBe(0)
+})
+
+test('a new window or a drop is saved at once', async ($, on) => {
+  const w = world(on, ENV, undefined, { [WEEKF]: lines(pointsOf([0.5, 61])) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(4)], changed: ['rateLimits'] })
+  expect(savedPoints(w).map(p => p.pct)).toEqual([61, 4])
+  await w.clock.advance(60_000)
+  const next = { kind: 'seven_day', percentUsed: 5, resetsAt: '2026-11-07T20:00:00Z' }
+  await $.session.measure({ context: CONTEXT, rateLimits: [next], changed: ['rateLimits'] })
+  expect(savedPoints(w).map(p => p.pct)).toEqual([61, 4, 5])
+})
+
+test('the points file keeps the last 48 points', async ($, on) => {
+  const old = pointsOf(...Array.from({ length: 48 }, (_, i): [number, number] => [48 - i, i]))
+  const w = world(on, ENV, undefined, { [WEEKF]: lines(old) })
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(50)], changed: ['rateLimits'] })
+  const out = savedPoints(w)
+  expect(out.length).toBe(48)
+  expect(out[0]!.pct).toBe(1)
+  expect(out.at(-1)!.pct).toBe(50)
+})
+
+test('a reading without a weekly window saves no point', async ($, on) => {
+  const w = world(on, ENV)
+  await $.session.measure({ context: CONTEXT, rateLimits: [WINDOWS[0]!], changed: ['rateLimits'] })
+  await $.session.measure({ context: CONTEXT, rateLimits: [{ kind: 'seven_day', percentUsed: 9 }], changed: ['rateLimits'] })
+  expect(w.points.length).toBe(0)
+})
+
+test('the stop comes from WEEK_STOP2_PCT of usage-limit.conf', async ($, on) => {
+  // 76 % at one point an hour: 4 hours to 80 %, on the same afternoon.
+  const { w, text } = await lineFor($, on, pointsOf([24, 52]), 76, '# WEEK_STOP2_PCT=60\nWEEK_STOP1_PCT=70\nWEEK_STOP2_PCT=80\n')
+  expect(text).toBe('W 76% (~bugün öğlen)')
+  // 101 means "no stop": the limit itself is at 100. 24 hours to it.
+  w.disk.set(CONF, 'WEEK_STOP2_PCT=101\n')
+  await $.session.measure({ context: CONTEXT, rateLimits: [week(76)], changed: ['context'] })
+  expect(w.status.at(-1)).toBe('W 76% (~Çar öğlen)')
+  // A value that is no number, or 0, counts as the default 95: 19 hours, Wednesday 07:45.
+  for (const bad of ['WEEK_STOP2_PCT=abc\n', 'WEEK_STOP2_PCT=0\n', '']) {
+    w.disk.set(CONF, bad)
+    await $.session.measure({ context: CONTEXT, rateLimits: [week(76)], changed: ['context'] })
+    expect(w.status.at(-1)).toBe('W 76% (~Çar sabah)')
+  }
+})
+
+test('a reload shows the forecast of the last reading again', async ($, on) => {
+  const last = { ts: NOW_S, mts: NOW_S, by: 'sid-test', source: 'mod', windows: [week(50)] }
+  const w = world(on, ENV, { last }, { [WEEKF]: lines(pointsOf([24, 26])) })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: false })
+  expect(w.status.at(-1)).toBe('W 50% (~Per)')
+  expect(w.points.length).toBe(0)
+})
+
+test('a points file that cannot be written does not stop the reading', async ($, on) => {
+  const w = world(on, ENV)
+  w.locked.add(WEEKF)
+  await $.session.measure({ context: CONTEXT, rateLimits: WINDOWS, changed: ['rateLimits'] })
+  expect(w.writes.length).toBe(2)
+  expect(w.ctx.length).toBe(1)
+  expect(w.status.at(-1)).toBe('5h 22.5% (04:04) · W 91%')
+  expect(w.logs.some(l => l.to === 'debug' && /weekly point/.test(l.text))).toBe(true)
 })

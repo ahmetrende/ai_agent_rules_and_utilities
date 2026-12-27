@@ -9,7 +9,7 @@ Nereye kurulur: Claude Code'un çalıştığı makineye. Desktop uygulaması SSH
 SSH ile açılan Desktop oturumu bu belgelerde Desktop oturumu sayılır. Sunucu terminalinde doğrudan `claude` komutuyla açılan oturum CLI oturumudur.
 
 Belgeler (üç belge):
-1. `usage_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5h 6% (02:47) · W 45%`.
+1. `usage_mod.md` (bu belge). İsteğe bağlı. Desktop uygulaması olmayan, yalnız CLI kullanılan makinede Grup B için gerekir. Mod ayrıca durum satırında plan kullanımını ve 5 saatlik pencerenin geçen süresini (saat:dakika) gösterir: `5h 6% (02:47) · W 45%`. Haftalık limit erken dolacaksa gününü de yazar: `W 76% (~Pzt)`.
 2. `handoff_and_limit_hooks.md`: Grup A ve Grup B hook'ları.
 3. `subagent_setup.md`: subagent düzeni.
 
@@ -98,6 +98,7 @@ Durum satırı:
 - Yüzdeler yalnız yeni okumayla değişir (`session.measure` veya heartbeat). Süre ise her dakika güncellenir.
 - `resetsAt` geçtiyse satır yeni okumaya kadar `5h reset` der. Eski yüzde gösterilmez.
 - `resetsAt` yoksa veya okunamıyorsa yalnız yüzde yazılır.
+- Haftalık limit erken dolacaksa satırın sonunda tahmin vardır (aşağıda "Haftalık tahmin").
 - İlk okumadan önce satır boştur.
 - Transcript'teki soluk satır değişmedi: yalnız yüzdeleri yazar (`usage (measure): five_hour 5%, seven_day 22%`).
 - Headless `-p` oturumunda durum satırı yoktur. Motor metni debug log'a yazar: `$.ui.status (usage): 5h ...`.
@@ -106,12 +107,40 @@ Yazdığı yerler (`<config>` = `CLAUDE_CONFIG_DIR` veya `~/.claude`):
 
 - `<config>/usage-feed/feed-<org>_<hesap>.json`: son okuma. Biçim `usage-limit.sh` içindeki `usage.json` ile aynıdır: `ts`, `five.pct`, `five.reset`, `week.pct`, `week.reset`. Ek alanlar: `source: "mod"`, `by` (oturum), `event`, `windows`, `context.percent`, `changed`, `surfaces`.
 - `<config>/usage-feed/history-<org>_<hesap>.jsonl`: son 200 okuma.
+- `<config>/usage-feed/week-<org>_<hesap>.jsonl`: haftalık pencerenin son 48 noktası, saatte en çok bir satır.
 - `$.store`: `last` ve `history`.
 - Pencere bir puan değişince debug log'a bir satır: `usage (measure): five_hour 5%, seven_day 22%`. Sohbete yazılmaz: paralel agent'lar varken değer gidip geldiği için satır çoğalıyordu. Güncel değer prompt kutusunun altındaki durum satırında görünür.
 
 Hesap anahtarı hook ile aynıdır: `CLAUDE_CODE_ORGANIZATION_UUID` + `CLAUDE_CODE_ACCOUNT_UUID`, ikisi de `^[A-Za-z0-9-]{8,64}$` ile denetlenir. Biri yoksa veya biçimi bozuksa dosya yazılmaz. `$.store` yine yazılır.
 
 Geçmiş dosyası (`history-*.jsonl`) her yazışta diskten okunur, yeni okuma eklenir, son 200 satır geri yazılır (B07 değişikliğinden beri). Bozuk satırlar atlanır. Eşzamanlı iki oturum aynı anda yazarsa bir satır kaybolabilir. Hook bu dosyayı okumaz, yalnız `feed-*.json` okur.
+
+### Haftalık tahmin (0.4.0, 2026-12-27)
+
+Durum satırı, haftalık limit sıfırlanmadan önce %95'e ulaşacaksa zamanını yazar. Tasarım ve ölçüm: `docs/superpowers/specs/2026-12-27-cikti-gizleme-ve-haftalik-tahmin-design.md`.
+
+Hesap:
+
+- Hız, aynı pencerenin son 24 saatindeki en eski noktadan hesaplanır. Bu nokta en az 12 saat eski olmalı.
+- Hedef, `<config>/hooks/usage-limit.conf` içindeki `WEEK_STOP2_PCT` değeridir. Dosya okunamazsa veya değer geçersizse 95 kullanılır. 101 değeri 100 sayılır.
+- Tahmin yalnız varış sıfırlanmadan en az 6 saat önceyse görünür.
+- Yüzde pencere içinde 2 puandan çok düşerse düşüşten önceki noktalar kullanılmaz.
+
+Biçim:
+
+| Varış | Örnek |
+|---|---|
+| 24 saatten uzak | `W 76% (~Pzt)` |
+| 24 saat içinde, başka gün | `W 90% (~Pzt sabah)` |
+| Aynı gün | `W 92% (~bugün akşam)`, `W 92% (~bu gece)` |
+
+- Bölümler Türkiye saatiyledir: sabah 06-12, öğlen 12-18, akşam 18-24, gece 00-06.
+- Gün 06:00'da başlar. Pazartesi 03:00 `Paz gece` diye yazılır.
+- Tahmin geçmiş okumalarda ortanca 3-13 saat yanıldı. Gün bir kayabilir. Satır bu yüzden saat yazmaz.
+- Kurulumdan sonraki ilk 12 saatte tahmin görünmez, çünkü nokta dosyası boştur.
+- Tahmin hiçbir işi durdurmaz. `usage-limit.sh` nokta dosyasını okumaz.
+
+Mod haftalık noktayı saatte en çok bir kez yazar. Yeni pencere veya 2 puandan büyük düşüş hemen yazılır. Yazmadan önce dosyayı okur, çünkü aynı hesabın iki oturumu aynı dosyaya yazar. Bu yazma başarısız olursa hata debug log'a gider, `feed` yazımı durmaz.
 
 ### B07: eski okuma yeni okumanın üzerine yazmaz
 
