@@ -787,12 +787,10 @@ write_prompt_file() {
     pf=$(prompt_file)
     mkdir -p "$UL_INDEX_DIR" 2>/dev/null
     if build_prompt > "$pf.tmp.$$" 2>/dev/null && mv -f "$pf.tmp.$$" "$pf" 2>/dev/null; then
-        sset prompt_ok 1
         return 0
     fi
-    # An older prompt file must not be handed out as the current one.
-    rm -f "$pf.tmp.$$" 2>/dev/null
-    sset prompt_ok 0
+    # INDEX.md names this file: an older one must not pass for the current one.
+    rm -f "$pf.tmp.$$" "$pf" 2>/dev/null
     return 1
 }
 
@@ -921,26 +919,32 @@ poll_text() {
 
 reset_tr() { fmt_tr "$limit_reset"; }
 
-warn_line() {
-    local pf more
-    pf=$(prompt_file)
-    if [ -f "$pf" ] && [ "$(sget prompt_ok)" != "0" ]; then
-        more="Uzun sürüm (notun tamamı, başka diskte gerekirse): $pf"
-    else
-        more="Uzun sürüm dosyası yok: devir notunu doğrudan kullan."
-    fi
-    printf '%s' "⚠️ Kullanım limiti eşiği aşıldı: ${limit_text} (sıfırlanma $(reset_tr) TR). $(stop_pcts_text) Limiti dolmamış başka bir hesap varsa onunla yeni oturum aç ve aşağıdaki prompt'u yapıştır. Aynı hesapla devam etmek için bu oturumda tekrar yaz. ${more}"
+# limit_text with a capital first letter, for the start of a sentence.
+limit_title() {
+    case "$limit_text" in
+    haftalık*) printf '%s' "Haftalık${limit_text#haftalık}" ;;
+    *) printf '%s' "$limit_text" ;;
+    esac
 }
 
-# The thresholds in the warning, so a lowered test value is not read as a full limit.
+# One short line (user, 2026-12-27: the old one was five sentences). The file with the
+# whole note is listed in INDEX.md, so the line does not name it.
+warn_line() {
+    local reset again=""
+    reset=$(reset_tr)
+    [ -n "$(sget hold)" ] && again=" Burada sürdürmek için tekrar yaz."
+    printf '%s' "⚠️ $(limit_title) (sıfırlanma ${reset%:??} TR). Başka hesapta sürdürmek için prompt'u yapıştır.${again}$(stop_pcts_text)"
+}
+
+# The thresholds, only when they are not the defaults, so a lowered test value is not
+# read as a full limit. Starts with a space.
 stop_pcts_text() {
     if [ -n "$LEGACY" ]; then
-        printf '%s' "Durak eşikleri: %${S1} ve %${S2} (eski ayar STOP1_PCT/STOP2_PCT, usage-limit.conf)."
+        printf '%s' " Eşikler: %${S1} ve %${S2} (eski ayar STOP1_PCT/STOP2_PCT, usage-limit.conf)."
         return 0
     fi
-    printf '%s' "Durak eşikleri: 5 saatlik $(win_pcts_tr "$F1" "$F2" "$FMODE"), haftalık $(win_pcts_tr "$W1" "$W2" "$WMODE")."
     if [ "$F1 $F2 $FMODE $W1 $W2 $WMODE" != "95 101 stop 90 95 ask" ]; then
-        printf '%s' " Ayar: usage-limit.conf."
+        printf '%s' " Eşikler: 5 saatlik $(win_pcts_tr "$F1" "$F2" "$FMODE"), haftalık $(win_pcts_tr "$W1" "$W2" "$WMODE"). Ayar: usage-limit.conf."
     fi
 }
 
@@ -1392,9 +1396,9 @@ The user wrote a new message during this automatic stop. Start your reply with: 
                 msg="$(ask_text_model)
 
 $msg"
-                [ -n "$sys" ] || sys="❓ Kullanım limiti sorusu: ${ask_win}. $(stop_pcts_text)"
+                [ -n "$sys" ] || sys="❓ Kullanım limiti sorusu: ${ask_win}.$(stop_pcts_text)"
             fi
-            [ -n "$sys" ] || sys="⚠️ Kullanım limiti eşiği aşıldı: ${limit_text}. $(stop_pcts_text)"
+            [ -n "$sys" ] || sys="⚠️ $(limit_title).$(stop_pcts_text)"
         fi
         ov=$(sget poll_off_until)
         if ! { [[ $ov =~ $re_num ]] && [ "$now" -lt "$ov" ]; }; then
