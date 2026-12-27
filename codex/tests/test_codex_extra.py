@@ -84,6 +84,75 @@ class ExtraTest(unittest.TestCase):
         self.assertEqual(len(handoff.clear_candidates(self.home, self.event(third, source="clear"))), 2)
         self.assertIsNone(handoff.load(self.home, self.event(third, source="clear")))
 
+    def test_clear_skips_old_notes_and_prefers_the_one_just_written(self):
+        first = handoff.save(self.home, self.event(), "agent özeti", "one")
+        second = handoff.save(self.home, self.event(OTHER), "agent özeti", "two")
+        new = self.event("32345678-1234-1234-1234-123456789012", source="clear")
+        now = time.time()
+        os.utime(first, (now - 3600, now - 3600))
+        self.assertEqual(handoff.load(self.home, new), second)
+        os.utime(second, (now - 7200, now - 7200))
+        self.assertEqual(len(handoff.clear_candidates(self.home, new)), 2)
+        os.utime(first, (now - 4 * 86400, now - 4 * 86400))
+        self.assertEqual(handoff.load(self.home, new), second)
+        os.utime(second, (now - 4 * 86400, now - 4 * 86400))
+        self.assertIsNone(handoff.load(self.home, new))
+
+    def test_prune_deletes_old_dumps_and_state_and_keeps_notes(self):
+        note = handoff.save(self.home, self.event(), "agent özeti", "one")
+        dump = note.with_name("handoff.transcript.md")
+        state = data_dir(self.home) / "sessions" / (SESSION + ".json")
+        fresh = data_dir(self.home) / "sessions" / (OTHER + ".json")
+        state.parent.mkdir(parents=True)
+        for path in (dump, state, state.with_suffix(".lock"), fresh):
+            path.write_text("x")
+        old = time.time() - 31 * 86400
+        for path in (note, dump, state):
+            os.utime(path, (old, old))
+        handoff.prune(self.home)
+        self.assertEqual([path.exists() for path in (note, dump, state, state.with_suffix(".lock"), fresh)],
+                         [True, False, False, False, True])
+
+    def test_install_removes_files_that_left_the_repo(self):
+        skills, personal = self.root / "skills", self.root / "shared/local"
+        personal.mkdir(parents=True)
+        install.update(self.home, install.plan(self.home, skills, personal))
+        app = install.runtime(self.home)
+        gone = [app / "codex/old.py", app / "scripts/old.py", skills / "oturum/old.md"]
+        kept = [app / "hooks/state/secret-guard.log", self.home / "agents/mine.toml", skills / "other/SKILL.md"]
+        for path in gone + kept:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        agent = self.home / "agents/rules-old.toml"
+        agent.write_text(install.AGENT_OWNER + "\n")
+        install.update(self.home, install.plan(self.home, skills, personal))
+        self.assertEqual([path for path in [*gone, agent] if path.exists()], [])
+        self.assertEqual([path for path in kept if not path.exists()], [])
+
+    def test_backups_keep_the_first_and_the_newest(self):
+        base = self.root / "backups"
+        for number in range(14):
+            folder = base / f"install-{number:02}"
+            folder.mkdir(parents=True)
+            os.utime(folder, (1000 + number, 1000 + number))
+        install.prune_backups(base)
+        self.assertEqual(sorted(path.name for path in base.iterdir()),
+                         ["install-00", *(f"install-{number:02}" for number in range(4, 14))])
+        install.prune_backups(base)
+        self.assertEqual(len(list(base.iterdir())), 11)
+
+    def test_registered_python_stays_while_it_runs(self):
+        python = self.root / "python"
+        python.write_text("#!/bin/sh\n")
+        python.chmod(0o700)
+        settings = install.hook_settings(self.home, str(python))
+        (self.home / "hooks.json").write_bytes(settings)
+        self.assertEqual(install.interpreter(self.home), str(python))
+        self.assertEqual(install.hook_settings(self.home, install.interpreter(self.home)), settings)
+        python.unlink()
+        with patch.object(install, "system_python", return_value="/usr/bin/python3"):
+            self.assertEqual(install.interpreter(self.home), "/usr/bin/python3")
+
     def test_guidance_rejects_legacy_file_of_another_repo(self):
         personal = self.root / "repo" / "local"
         personal.mkdir(parents=True)

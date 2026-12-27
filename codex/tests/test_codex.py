@@ -3,6 +3,7 @@
 import io
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -250,6 +251,44 @@ class CodexTest(unittest.TestCase):
         self.assertEqual(first.args[0], "thread/list")
         self.assertTrue(first.args[1]["currentAccountOnly"])
 
+    def transfer_over(self, status, archive=None):
+        """Move a block onto an open session with the same name. Return (result, called methods)."""
+        block = {"name": "Same title", "Klasör": str(self.root), "Prompt": "Test.", "parent": None}
+        old = {"id": "old", "name": block["name"], "cwd": block["Klasör"], "status": {"type": status}}
+        server, calls = MagicMock(), []
+
+        def request(method, params=None):
+            calls.append((method, (params or {}).get("threadId")))
+            if method == "thread/list":
+                return {"data": [old]}
+            if method == "thread/start":
+                return {"thread": {"id": "new"}}
+            if method == "thread/archive" and archive:
+                raise archive
+            return {}
+
+        server.call.side_effect = request
+        with patch.object(oturum, "codex_home", return_value=self.home), \
+                patch.object(oturum, "AppServer") as connect, patch.object(oturum, "start_daemon"):
+            connect.return_value.__enter__.return_value = server
+            result = oturum.apply_transfer(self.home, [block])
+        return result, calls
+
+    def test_transfer_opens_a_new_session_and_archives_the_old_one(self):
+        result, calls = self.transfer_over("idle")
+        self.assertEqual(result, [{"name": "Same title", "session": "new", "archived": "old"}])
+        self.assertEqual(calls[-2:], [("turn/start", "new"), ("thread/archive", "old")])
+
+    def test_transfer_leaves_a_running_session_alone(self):
+        result, calls = self.transfer_over("active")
+        self.assertIn("çalışıyor", result[0]["error"])
+        self.assertEqual([method for method, _ in calls], ["thread/list"])
+
+    def test_transfer_reports_an_archive_error_and_keeps_the_new_session(self):
+        result, _ = self.transfer_over("idle", RuntimeError("no"))
+        self.assertEqual(result[0]["session"], "new")
+        self.assertIn("arşivlenemedi", result[0]["warning"])
+
     def test_remote_transfer_routes_only_to_the_configured_machine(self):
         block = {"name": "Remote title", "Makine": "lab", "Klasör": "/work/project",
                  "Prompt": "Synthetic test handoff.", "parent": None}
@@ -287,9 +326,12 @@ class CodexTest(unittest.TestCase):
         self.assertIsNone(transcript.local_transcript(self.home, str(path)))
 
     def run_main(self, payload):
+        return self.run_raw(json.dumps(payload))
+
+    def run_raw(self, raw):
         stdout = io.StringIO()
         with patch.object(sys, "argv", ["hooks.py", "--codex-home", str(self.home)]), \
-                patch.object(sys, "stdin", io.StringIO(json.dumps(payload))), \
+                patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw.encode()))), \
                 patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", io.StringIO()):
             self.assertEqual(hooks.main(), 0)
         return stdout.getvalue()
@@ -315,6 +357,57 @@ class CodexTest(unittest.TestCase):
         with patch.object(hooks, "secret_guard", side_effect=OSError("boom")):
             out = json.loads(self.run_main(safe))
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_unreadable_payload_is_denied_only_for_a_tool_call(self):
+        payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}})
+        deep = '{"hook_event_name": "PreToolUse", "tool_input": ' + "[" * 200000 + "]" * 200000 + "}"
+        for raw in (payload[:-2], deep, "", "[1]"):
+            out = json.loads(self.run_raw(raw))
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", raw[:60])
+        self.assertEqual(self.run_raw('{"hook_event_name": "Stop", "turn_id": '), "")
+
+    def test_any_guard_exception_denies(self):
+        safe = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}}
+        with patch.object(hooks, "secret_guard", side_effect=KeyError("x")):
+            out = json.loads(self.run_main(safe))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        with patch.object(hooks, "dispatch", side_effect=KeyError("x")):
+            self.assertEqual(self.run_main(safe), "")
+
+    def test_guard_knows_the_folder_and_the_text_fields(self):
+        keys = str(Path.home() / ".ssh")
+
+        def verdict(tool, value, cwd="/w"):
+            out = hooks.secret_guard({"tool_name": tool, "cwd": cwd, "tool_input": value})
+            return out["hookSpecificOutput"]["permissionDecision"] if out else None
+
+        self.assertEqual(verdict("Bash", {"command": "cat id_rsa"}, keys), "deny")
+        self.assertEqual(verdict("exec_command", {"cmd": "cat id_rsa", "workdir": keys}), "deny")
+        self.assertEqual(verdict("read_file", {"path": "id_rsa"}, keys), "deny")
+        self.assertEqual(verdict("write_stdin", {"session_id": 1, "chars": "cat ~/.ssh/id_rsa\n"}), "deny")
+        self.assertEqual(verdict("exec", {"input": "cat ~/.ssh/id_rsa"}), "deny")
+        self.assertIsNone(verdict("Bash", {"command": "ls"}))
+        self.assertIsNone(verdict("mcp__notes__add", {"input": "never run cat ~/.ssh/id_rsa"}))
+
+    @unittest.skipUnless(shutil.which("zstd"), "no zstd command")
+    def test_packed_transcript_is_listed_searched_and_dumped(self):
+        path = self.transcript(text("user", "Bu index migration için not yaz.") + text("assistant", "Migration bitti."))
+        subprocess.run(["zstd", "-q", "--rm", str(path)], check=True)
+        packed = path.with_name(path.name + ".zst")
+        self.assertEqual(transcript.local_transcript(self.home, str(path)), packed.resolve())
+        row, = oturum.entries(self.home, native=False)
+        self.assertEqual((row["id"], row["cwd"]), (SESSION, str(self.root)))
+        found, = oturum.search(self.home, [row], "INDEX migration", 10)
+        self.assertEqual(found["matches"], 1)
+        note = handoff.save(self.home, self.event("PreCompact", path), "test")
+        self.assertIn("Migration bitti.", note.read_text())
+        messages, offset = transcript.user_messages(packed)
+        self.assertEqual((len(messages), offset), (1, packed.stat().st_size))
+        packed.write_bytes(b"broken")
+        errors = io.StringIO()
+        with patch.object(sys, "stderr", errors):
+            self.assertEqual(oturum.entries(self.home, native=False), [])
+        self.assertIn("1 transcript okunamadı", errors.getvalue())
 
     def test_reset_jitter_is_the_same_window(self):
         policy = LimitPolicy()

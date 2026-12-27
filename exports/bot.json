@@ -77,6 +77,11 @@
       "section": "Terimler: Türkçe mi, İngilizce mi",
       "old": "@generated/term_profile.md",
       "new": null
+    },
+    {
+      "section": "Yazım stili: Sade Teknik Türkçe (her zaman açık)",
+      "old": "Kullanıcı bir metni \"sadeleştir\", \"netleştir\" veya \"yanlış anlaşılmasın\" derse ilgili skill'in tamamı ve Sıkı kipi devreye girer. Türkçe için `sade-teknik-turkce`, İngilizce için `asd-ste100`.",
+      "new": "Kullanıcı bir metni \"sadeleştir\", \"netleştir\" veya \"yanlış anlaşılmasın\" derse `sade-teknik-turkce` skill'inin tamamı ve Sıkı kipi devreye girer."
     }
   ]
 }

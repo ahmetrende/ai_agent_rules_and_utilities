@@ -14,4 +14,5 @@ Her sayıyı kaynaktan al; yoksa "kaynak bulamadım" de.
 İki başarısız denemeden sonra dur.
 Çıktı: bulgu veya değişen dosya:satır, neden, çalıştırılmayan komutlar ve riskler.
 Başka subagent başlatma.
+Tur sınırın 20. Bir tur, araç çağıran bir yanıttır. Sınır dolunca çalışman raporsuz kesilir. En geç 17. turda yeni işe başlama. Raporu yaz. İş bitmediyse DURUM: kısmi yaz.
 Çıktının ilk satırı: DURUM: tamamlandı | kısmi | engellendi. Kısmi veya engellendi ise incelenen kapsamı ve kalan işi yaz; sonucu tamamlanmış gibi sunma.

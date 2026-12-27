@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import handoff
-from app_server import AppServer, list_threads, start_daemon
+from app_server import AppServer, codex_binary, list_threads, start_daemon
 from common import ROOT, codex_home, data_dir, json_bytes, lock, read_json, read_text, timestamp, write_file
 from transcript import SESSION_ID, local_transcript, metadata, normalized, paths, records
 
@@ -44,9 +44,15 @@ def names(home):
     return result
 
 
+def report_unreadable(count):
+    if count:
+        print(f"{count} transcript okunamadı. Sıkıştırılmış dosyalar (.zst) için zstd komutu gerekir.", file=sys.stderr)
+
+
 def entries(home, archived=False, native=True):
     ids, by_id = names(home), {}
     parent_map = read_json(data_dir(home) / "transfer-parents.json", {})
+    unreadable = 0
     for key, path in paths(home):
         is_archived = path.parent.name == "archived_sessions"
         if is_archived and not archived:
@@ -55,6 +61,7 @@ def entries(home, archived=False, native=True):
             meta = metadata(path)
             latest = int(path.stat().st_mtime)
         except OSError:
+            unreadable += 1
             continue
         session = meta.get("id") or key
         cwd = meta.get("cwd") or ""
@@ -70,6 +77,7 @@ def entries(home, archived=False, native=True):
             "archived": is_archived, "status": "bilinmiyor",
             "handoff": str(note) if note and note.is_file() else None,
         }
+    report_unreadable(unreadable)
     if native and home == codex_home():
         try:
             with AppServer() as server:
@@ -113,7 +121,7 @@ def catalog(rows, days, match, account, machine, sort):
 
 def search(home, rows, query, maximum):
     words = parse_query(query)
-    result = []
+    result, unreadable = [], 0
     memory = home / "memories"
     for row in rows:
         number, sample = 0, ""
@@ -128,7 +136,7 @@ def search(home, rows, query, maximum):
                             number += 1
                             sample = sample or excerpt(text, words[0])
             except OSError:
-                continue
+                unreadable += 1
         hints = []
         if row.get("handoff"):
             note = Path(row["handoff"])
@@ -142,6 +150,7 @@ def search(home, rows, query, maximum):
                 sample = sample or found["excerpt"]
         if number:
             result.append({**row, "matches": number, "excerpt": sample})
+    report_unreadable(unreadable)
     for path in memory.glob("*.md"):
         found = scan_text_file(path, words)
         if found and found.get("matches"):
@@ -208,7 +217,7 @@ def find_rows(rows, ids):
 
 def queue(session, message):
     return subprocess.run(
-        ["codex", "queue", "--thread", session, "--message", message, "--resume"],
+        [codex_binary(), "queue", "--thread", session, "--message", message, "--resume"],
         timeout=30, check=False,
     ).returncode == 0
 
@@ -307,25 +316,35 @@ def target_machine(name, available):
 
 
 def local_transfer(server, threads, block):
+    """Open a session for the block and return its row.
+
+    An open session with the same name and folder is archived after that, like /clear: the moved
+    note must not run on top of its old context. thread/unarchive brings it back.
+    """
     title, folder = block["name"], block["Klasör"]
     if not Path(folder).is_absolute() or not Path(folder).is_dir():
         raise ValueError("Klasör bu makinede bulunamadı.")
     choices = [thread for thread in threads if thread.get("cwd") == folder and thread.get("name") == title]
     if len(choices) > 1:
         raise ValueError("Bu login'de aynı adlı birden çok oturum bulundu.")
+    if choices and (choices[0].get("status") or {}).get("type") == "active":
+        raise ValueError("Aynı adlı oturum şu anda çalışıyor. Bitince yeniden dene.")
     text = ("Önce devir notunu salt okunur incele ve READ FIRST bölümünü özetle. "
             "İşe başlamadan önce onay bekle.\n\n" + block["Prompt"])
-    if choices:
-        session = choices[0]["id"]
-        if not queue(session, text):
-            raise RuntimeError("Devir isteği sıraya alınamadı.")
-        return session
     thread = server.call("thread/start", {"cwd": folder, "approvalPolicy": "on-request"})["thread"]
     session = thread["id"]
     server.call("thread/name/set", {"threadId": session, "name": title})
     server.call("turn/start", {"threadId": session, "input": [{"type": "text", "text": text}]})
+    row = {"name": title, "session": session}
+    for old in choices:
+        try:
+            server.call("thread/archive", {"threadId": old["id"]})
+            row["archived"] = old["id"]
+            threads.remove(old)
+        except ERRORS as error:
+            row["warning"] = f"Eski oturum arşivlenemedi ({old['id']}, {type(error).__name__})."
     threads.append({"cwd": folder, "name": title, "id": session})
-    return session
+    return row
 
 
 def remote_transfer(machine, block, parent):
@@ -341,7 +360,7 @@ def remote_transfer(machine, block, parent):
     if not result[0].get("session"):
         error = result[0].get("error") or "durum bilinmiyor"
         raise RuntimeError(f"Uzak oturum açılamadı: {error}")
-    return result[0]["session"]
+    return {**result[0], "name": block["name"]}
 
 
 def apply_transfer(home, blocks, *, local_only=False, parent_id=None):
@@ -362,21 +381,21 @@ def apply_transfer(home, blocks, *, local_only=False, parent_id=None):
                 parent = completed.get(block["parent"]) if block["parent"] is not None else parent_id
                 machine = target_machine(block.get("Makine", ""), available)
                 if machine is not None:
-                    session = remote_transfer(machine, block, parent)
+                    row = remote_transfer(machine, block, parent)
                 else:
                     if server is None:
                         start_daemon()
                         connected = stack.enter_context(AppServer(proxy=True))
                         threads = list(list_threads(connected, current_account_only=True))
                         server = connected
-                    session = local_transfer(server, threads, block)
+                    row = local_transfer(server, threads, block)
                     if parent:
                         with lock(mappings.with_suffix(".lock")):
                             current = read_json(mappings, {})
-                            current[session] = parent
+                            current[row["session"]] = parent
                             write_file(mappings, json_bytes(current))
-                completed[index] = session
-                result.append({"name": title, "session": session})
+                completed[index] = row["session"]
+                result.append(row)
             except ERRORS as error:
                 result.append({"name": title, "error": str(error)})
     return result
@@ -445,7 +464,11 @@ def main():
                 print(json.dumps(result, ensure_ascii=False))
             else:
                 for row in result:
-                    outcome = row.get("error") or f"devir isteği sıraya alındı ({row['session']})"
+                    outcome = row.get("error") or f"yeni oturum açıldı ({row['session']})"
+                    if row.get("archived"):
+                        outcome += f", eski oturum arşivlendi ({row['archived']})"
+                    if row.get("warning"):
+                        outcome += f". {row['warning']}"
                     print(f"{row['name']}: {outcome}")
             return int(any("error" in row for row in result))
         for block in blocks:

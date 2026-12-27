@@ -55,7 +55,7 @@ def count_sessions(home, state, pairs):
             else:
                 offset, count, own = 0, 0, terms.count_texts(pairs, ())
             messages, next_offset = user_messages(path, offset)
-        except FileNotFoundError:
+        except OSError:    # gone, or packed and there is no zstd command
             continue
         cleaned = [text for value in messages if (text := terms.clean_text(value))]
         terms.add_counts(own, terms.count_texts(pairs, cleaned))

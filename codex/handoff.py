@@ -4,17 +4,22 @@ import importlib.util
 import os
 import re
 import tempfile
+import time
 from collections import deque
 from pathlib import Path
 
 from common import ROOT, data_dir, read_text, timestamp, write_file
-from transcript import SESSION_ID, local_transcript, metadata, normalized, objects, records
+from transcript import SESSION_ID, local_transcript, metadata, normalized, objects, records, tail
 
 
 NOTE_LIMIT = 6000
 HANDOFF_TEXT = re.compile(r"<codex-handoff>\s*(.+?)\s*</codex-handoff>", re.S)
 SUMMARY_LIMIT = NOTE_LIMIT - 1000
 CUT_MARK = "\n[... not 6000 karakter sınırı nedeniyle kesildi]"
+# The same limits as the Claude Code hooks: handoff-load.sh and context-pressure.sh.
+CLEAR_TTL_S = 3 * 86400     # an older note is not offered after /clear
+CLEAR_NEAR_S = 600          # the session that /clear closed wrote its note just before
+KEEP_S = 30 * 86400         # dumps and session state
 AGENT_BEGIN = "<!-- agent-summary -->"
 AGENT_END = "<!-- /agent-summary -->"
 AGENT_BLOCK = re.compile(re.escape(AGENT_BEGIN) + r".*?" + re.escape(AGENT_END), re.S)
@@ -46,20 +51,14 @@ def last_messages(path):
     if not path:
         return []
     last = deque(maxlen=6)
-    with path.open("rb") as stream:
-        end = stream.seek(0, 2)
-        start = max(0, end - 1024 * 1024)
-        stream.seek(start)
-        if start:
-            stream.readline()
-        for row in objects(stream):
-            item = normalized(row)
-            if not item:
-                continue
-            texts = [part["text"] for part in item["message"]["content"] if part["type"] == "text"]
-            if texts:
-                title = "Kullanıcı" if item["type"] == "user" else "Agent"
-                last.append((title, "\n".join(texts)[:1800]))
+    for row in objects(tail(path, 1024 * 1024)):
+        item = normalized(row)
+        if not item:
+            continue
+        texts = [part["text"] for part in item["message"]["content"] if part["type"] == "text"]
+        if texts:
+            title = "Kullanıcı" if item["type"] == "user" else "Agent"
+            last.append((title, "\n".join(texts)[:1800]))
     return list(last)
 
 
@@ -136,14 +135,37 @@ def load(home, event):
 
 
 def clear_candidates(home, event):
-    """Return the notes of the same project folder. /clear loads a note only if there is one."""
+    """Return the recent notes of the same project folder. /clear loads a note only if there is one.
+
+    When exactly one of them was written in the last minutes, it is the only candidate.
+    """
     cwd = str(event.get("cwd") or "")
     if not cwd:
         return []
-    return sorted(
-        candidate for candidate in (data_dir(home) / "handoffs").glob("*/handoff.md")
-        if f"- Proje: {cwd}\n" in read_text(candidate)
-    )
+    now, found = time.time(), {}
+    for candidate in (data_dir(home) / "handoffs").glob("*/handoff.md"):
+        age = now - candidate.stat().st_mtime
+        if age <= CLEAR_TTL_S and f"- Proje: {cwd}\n" in read_text(candidate):
+            found[candidate] = age
+    near = [candidate for candidate, age in found.items() if age <= CLEAR_NEAR_S]
+    return near if len(near) == 1 else sorted(found)
+
+
+def prune(home):
+    """Delete transcript dumps and session state that are older than KEEP_S. The notes stay.
+
+    A dump is an unmasked copy of a transcript. `oturum.py devir --dokum` writes it again.
+    """
+    base, floor = data_dir(home), time.time() - KEEP_S
+    for pattern in ("handoffs/*/handoff.transcript.md", "sessions/*.json"):
+        for path in base.glob(pattern):
+            try:
+                if path.stat().st_mtime < floor:
+                    path.unlink()
+                    if path.suffix == ".json":
+                        path.with_suffix(".lock").unlink()
+            except OSError:
+                continue
 
 
 def dump(path, folder, title, session, project):

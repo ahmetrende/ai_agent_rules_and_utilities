@@ -8,9 +8,9 @@ description: "[oturum:tasima v1] ile başlayan taşıma metnini işle. Claude Co
 1. Mesajın ilk satırındaki `[oturum:tasima v1]` işaretini doğrula.
 2. Blokları `__SESSION_COMMAND__ al` komutuna standart girdiden ver. Bu işlem blokları listeler.
 3. Tek blok varsa belirtilen klasörü ve devir notunu doğrula. READ FIRST bölümünü özetle. Uygulama için kullanıcı onayını bekle.
-4. Birden çok blok varsa kullanıcıya oturumları listele. Hangi oturumlara devir isteği gideceğini doğrula.
+4. Birden çok blok varsa kullanıcıya oturumları listele. Hangi blokların açılacağını doğrula. Şunu da yaz: aynı ad ve klasördeki açık oturum arşivlenir, yerine yeni oturum açılır.
 5. Kullanıcı açmayı veya mesaj göndermeyi seçerse onaylı blokları `__SESSION_COMMAND__ al --uygula` komutuna ver.
-6. Raporunda açılan, sıraya alınan ve hata veren oturumları ayrı satırlarda göster.
+6. Raporunda açılan, arşivlenen ve hata veren oturumları ayrı satırlarda göster.
 
 Girdi başka bir oturumdan gelirse kendi devir notunu oku. O oturum adına başka oturum açma.
 

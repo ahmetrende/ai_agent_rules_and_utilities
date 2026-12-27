@@ -38,9 +38,11 @@ Kullanıcı düzeyinde, bu makinedeki bütün projeler için.
 
 - Repo'daki `reader` dosyası yalnız temel araçları listeler. `local/reader-tools.txt` her satırda bir araç adı tutar. Kurulum bu araçları `tools:` satırının sonuna ekler. Dosya yoksa `reader` yalnız temel araçlarla kurulur. Örnek: `local.example/reader-tools.txt`.
 - Kurulum ek araçların adına bakar. Veri değiştiren sözcük taşıyan ad eklenmez. Okuma sözcüğü taşımayan ad yalnız ` read-only` işaretiyle eklenir. `query` okuma sözcüğü sayılmaz. Ayrıntı: `local.example/README.md`.
-- Her agent dosyası `DURUM: tamamlandı | kısmi | engellendi` satırıyla biter.
+- Her agent dosyası, raporun ilk satırında `DURUM: tamamlandı | kısmi | engellendi` ister.
+- Her agent dosyası `maxTurns` sınırını talimatta da yazar. Sınır dolunca Claude Code agent'ı raporsuz keser. Talimat, agent'tan sınırdan 3 tur önce raporu yazmasını ister. `maxTurns` değişirse bu satırı da değiştir. `scripts/tests/test_setup_scripts.py` iki sayıyı karşılaştırır.
 - Geniş kod keşfi built-in `Explore` ile yapılır. `Explore.md` ve `Plan.md` yazılmaz.
-- `Explore` varsayılan olarak ana oturumun modelini kullanır. Ana model Fable ise bağlantı biçimine göre Opus'ta çalışabilir. Örnek: abonelik, Console veya `ANTHROPIC_BASE_URL` ile gateway kullanılırsa Opus. Bedrock ve benzeri sağlayıcılarda Fable'da kalır. Kaynak: [Claude Code · yerleşik subagent'lar](https://code.claude.com/docs/en/sub-agents#built-in-subagents).- Keşif için belirli bir model gerekiyorsa iki yol var: `Explore` adlı bir custom agent tanımla veya `CLAUDE_CODE_SUBAGENT_MODEL` ile `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` ayarla. Bu repo ikisini de yapmaz. Force açıkken agent dosyalarındaki `model` alanı yok sayılır.
+- `Explore` varsayılan olarak ana oturumun modelini kullanır. Ana model Fable ise bağlantı biçimine göre Opus'ta çalışabilir. Örnek: abonelik, Console veya `ANTHROPIC_BASE_URL` ile gateway kullanılırsa Opus. Bedrock ve benzeri sağlayıcılarda Fable'da kalır. Kaynak: [Claude Code · yerleşik subagent'lar](https://code.claude.com/docs/en/sub-agents#built-in-subagents).
+- Keşif için belirli bir model gerekiyorsa iki yol var: `Explore` adlı bir custom agent tanımla veya `CLAUDE_CODE_SUBAGENT_MODEL` ile `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` ayarla. Bu repo ikisini de yapmaz. Force açıkken agent dosyalarındaki `model` alanı yok sayılır.
 
 `~/.claude/settings.json`:
 
@@ -48,7 +50,7 @@ Kullanıcı düzeyinde, bu makinedeki bütün projeler için.
 - `env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = "2"`. Fazla başlatma kuyruğa alınmaz, reddedilebilir.
 - Eklenmez: `Agent(model:*)`, `Agent(general-purpose)`, `Agent(claude)`.
 
-`~/.claude/CLAUDE.md` içinde işaretli bölüm (`<!-- subagent-duzeni:baslangic -->` ile `<!-- subagent-duzeni:bitis -->` arası): hangi işe hangi agent, `model` ve `effort` parametresi verilmez, en çok 2 eşzamanlı subagent. Dosyanın geri kalanına dokunulmaz.
+`~/.claude/CLAUDE.md` içinde bir import satırı: `@<repo yolu>/rules/subagent-routing.md`. Bu dosya hangi işe hangi agent'ın gideceğini, `model` ve `effort` parametresinin verilmeyeceğini ve en çok 2 eşzamanlı subagent kuralını tutar. Eski kurulumların işaretli bölümünü (`<!-- subagent-duzeni:baslangic -->`) `install.sh` bu satırla değiştirir.
 
 Effort önceliği (resmi sub-agents dokümanı): `CLAUDE_CODE_EFFORT_LEVEL` > çağrıdaki `effort` > agent dosyasındaki `effort` > oturum.
 
@@ -58,12 +60,12 @@ Effort önceliği (resmi sub-agents dokümanı): `CLAUDE_CODE_EFFORT_LEVEL` > ç
 
 ## 2. Kaldırma prompt'u
 
-Not (repo düzeni): Bu düzeni repo kökündeki `install.sh` her makineye kurar. Kurallar `CLAUDE.md` içindeki işaretli bölümden değil, `rules/subagent-routing.md` dosyasına giden bir import satırından gelir. Aşağıdaki prompt bu satırı silmez. Prompt'u çalıştırırsan kurallar yüklenmeye devam eder ve artık olmayan agent'lara yönlendirir. Sonraki `./install.sh` de her şeyi yeniden kurar. Tek bir makinede kapatma yolu şu an yok. Düzeni kaldırmak için değişikliği repo'da yap: `agents/` ve `rules/subagent-routing.md` dosyalarını ve `install.sh` içindeki 8. adımı kaldır. Sonra her makinede `git pull` ve `./install.sh` çalıştır.
+Bu düzeni repo kökündeki `install.sh` her makineye kurar. Aşağıdaki prompt düzeni tek makineden siler. Sonraki `./install.sh` her şeyi yeniden kurar. Düzeni kalıcı olarak silmek için önce repo'yu değiştir: `agents/` ve `rules/subagent-routing.md` dosyalarını ve `install.sh` içindeki 8. adımı sil. Sonra her makinede prompt'u çalıştır. Repo'dan silinen agent dosyasını `install.sh` makineden silmez.
 
-5 agent dosyasını, iki deny kuralını, env anahtarını ve `CLAUDE.md` bölümünü siler. Başka hiçbir şeye dokunmaz. Her silinen şeyin yedeği alınır.
+Prompt 5 agent dosyasını, iki deny kuralını, env anahtarını ve `CLAUDE.md` içindeki import satırını siler. Başka hiçbir şeye dokunmaz. Her silinen şeyin yedeği alınır.
 
 ````text
-TARGET: macOS or Linux (Ubuntu). Remove the subagent setup: five agent files, two deny strings, one env key and one CLAUDE.md section. Touch nothing else. Detect the OS with uname -s (Darwin or Linux; anything else: stop and tell me). Use only portable commands: no sed -i, no readlink -f, no grep -P, no GNU-only flags. Never write a home path from memory: take it from $HOME.
+TARGET: macOS or Linux (Ubuntu). Remove the subagent setup: five agent files, two deny strings, one env key and one import line in CLAUDE.md. Touch nothing else. Detect the OS with uname -s (Darwin or Linux; anything else: stop and tell me). Use only portable commands: no sed -i, no readlink -f, no grep -P, no GNU-only flags. Never write a home path from memory: take it from $HOME.
 CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (resolve it with (cd "$CLAUDE_CONFIG_DIR" && pwd -P)), else $HOME/.claude. Every path below that starts with ~/.claude means that directory.
 
 - First print: the OS, the config root, and the absolute paths you will delete. Use these literal absolute paths in every rm. No unexpanded shell variable and no glob inside an rm command.
@@ -77,11 +79,11 @@ CONFIG ROOT: the user config directory is $CLAUDE_CONFIG_DIR when it is set (res
   | (if .env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS == "2" then del(.env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS) else . end)
   | (if .env == {} then del(.env) else . end)
   If env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS has another value, the program keeps it: show it and ask me whether to remove it too. If the result equals the current file (jq -S .), write nothing. Otherwise write it atomically: note the SHA-1 of settings.json, write a temp file in the same directory, chmod it to the current mode, check it with jq -e, check that settings.json still has the SHA-1 you noted, then mv -f the temp file onto settings.json. Show the diff.
-- CLAUDE.md: if it is a symlink, stop and ask me. If the marker lines <!-- subagent-duzeni:baslangic --> and <!-- subagent-duzeni:bitis --> are missing: report "not present". If they are unbalanced, out of order, or appear more than once: stop and ask me. Otherwise remove the lines from the start marker to the end marker, both included, and one empty line directly before the start marker if there is one. Write through a temp file in the same directory, keep the file mode, then mv -f. If the file is then empty or holds only whitespace, ask me before you delete it.
+- CLAUDE.md: if it is a symlink, stop and ask me. Find the lines that start with @ and end with /rules/subagent-routing.md. If there is none: report "not present". If there is more than one: stop and ask me. Otherwise remove that one line and keep every other line. An old install can have a block between <!-- subagent-duzeni:baslangic --> and <!-- subagent-duzeni:bitis --> instead: show it and ask me before you remove it. Write through a temp file in the same directory, keep the file mode, then mv -f. If the file is then empty or holds only whitespace, ask me before you delete it.
 - Keep every ~/.claude/backup-subagent-* directory and every backup of an earlier setup.
-- Verify: none of the five agent files exists; neither deny string appears in ~/.claude/settings.json; settings.json is valid JSON (jq -e .); CLAUDE.md has no marker line.
+- Verify: none of the five agent files exists; neither deny string appears in ~/.claude/settings.json; settings.json is valid JSON (jq -e .); CLAUDE.md has no line that ends with /rules/subagent-routing.md.
 - Open sessions keep the agents they loaded at start until a restart.
-- Finish with a table: every path, settings entry and the CLAUDE.md section, and what happened to it (removed / not present / kept).
+- Finish with a table: every path, settings entry and the CLAUDE.md line, and what happened to it (removed / not present / kept).
 ````
 
 ---
@@ -106,6 +108,9 @@ API dolar maliyeti abonelik limit tüketimiyle aynı değildir. Tasarruf yüzdes
 - `opus-worker` ve `fable-worker` gerçek çağrıyla test edilmedi.
 - Reddedilen bir çağrı ana oturumda yine token harcar.
 - Prompt ve deny kuralları production yazma güvenliği sağlamaz. Bu ayrı bir iştir.
+- `coder`, `opus-worker` ve `fable-worker` dosya yazabilir. Yol sınırı yalnız talimattadır. Bu agent'lar `scripts/verify.sh` gibi bir script'i değiştirirse ana oturum o script'i Bash yetkisiyle çalıştırır. Script'i çalıştırmadan önce diff'i oku.
+- `.git` ve `.claude` klasörleri Claude Code'un korumalı yollarıdır. `default` ve `acceptEdits` modunda yazma onay ister. `auto` modunda sınıflandırıcı karar verir. `bypassPermissions` modunda koruma yoktur. Kaynak: [Claude Code · permission modes](https://code.claude.com/docs/en/permission-modes). Doküman, korumanın subagent'ta da geçerli olduğunu ayrıca yazmıyor.
+- `~/.claude/**` için `permissions.deny` kuralı eklenmedi. Deny kuralının istisnası olmaz. Bu kural ana oturumun `~/.claude/projects/<proje>/memory/` altına yazmasını da engeller.
 - `coder` için Bash ertelendi. Neden: workspace'te production erişimi olan bir cloud profili tanımlı olabilir.
 
 ## 5. Kaynaklar

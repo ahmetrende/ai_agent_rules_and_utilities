@@ -12,7 +12,7 @@ Bazı bot'lar CLAUDE.md dosyalarını okumaz. Örnek: Claude Agent SDK ile çal�
 
 - `sections`: `AGENTS.md` içindeki `## ` bölümleri. Bölümdeki import satırlarının yerine dosyanın metni gelir.
 - `skills`: `skills/` altındaki skill klasörleri.
-- `line_edits`: bot'a uymayan tek satırlar. Her düzenleme bir bölümdeki tam satırı (`old`) değiştirir (`new`). `new` değeri `null` ise satır silinir. Düzenleme import satırını da silebilir. Örnek: Kahya'ya `local/override.md` ve terim profili gitmez.
+- `line_edits`: bot'a uymayan tek satırlar. Her düzenleme bir bölümdeki tam satırı (`old`) değiştirir (`new`). `new` değeri `null` ise satır silinir. Düzenleme import satırını da silebilir. Örnek: Kahya'ya `local/override.md` ve terim profili gitmez. Bu yüzden export bugün hiçbir `local/` dosyası içermez.
 
 Desktop uygulamasına, Claude Code araçlarına ve kişisel bilgiye bağlı bölümler listede yoktur. Örnek: "Yanıt biçimi", "Ben", "Skill'ler".
 
@@ -29,7 +29,7 @@ Desktop uygulamasına, Claude Code araçlarına ve kişisel bilgiye bağlı böl
   - Metin veya `null` olmayan `new` değeri.
   - Bilinmeyen anahtar. Örnek: `nwe`.
 
-Kural metni, script'i çalıştıran makinenin `local/` dosyalarını da içerir. Örnek: `local/override.md`.
+Listedeki bir bölümde `local/` dosyasını çağıran bir import satırı kalırsa kural metni o makinenin dosyasını da içerir. `line_edits` bu satırı silebilir.
 
 ## Bot tarafında senkron
 

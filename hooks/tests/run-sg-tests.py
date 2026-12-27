@@ -554,6 +554,8 @@ def run_all(guard, codex, hooks, home):
     report(rc == 2 and decision(out)[0] == "deny", "codex relative path is blocked", "rc {} {}".format(rc, err.strip()[:80]))
     rc, out, err = run(codex, {"tool_name": "read_file", "tool_input": {"path": ".claude.json"}, "cwd": h}, h)
     report(rc == 2 and decision(out)[0] == "deny", "codex relative read is blocked", "rc {} {}".format(rc, err.strip()[:80]))
+    rc, out, err = run(codex, None, h, raw='{"tool_name": "shell", "tool_input": {"command": "ls"')
+    report(rc == 2 and "could not be checked" in err, "codex unreadable input is blocked", "rc {} {}".format(rc, err.strip()[:80]))
     check(guard, h, "Read", {"file_path": "/p/my dir/.env.local"}, "dotenv", want_cmd="cat -- '/p/my dir/.env.local'")
     check(guard, h, "Read", {"file_path": "/home/u/.claude.json"}, "claude-json", want_cmd="cat -- /home/u/.claude.json")
     check(guard, h, "Read", {"file_path": "/proc/1/environ"}, "proc-environ", want_cmd="cat -- /proc/1/environ")

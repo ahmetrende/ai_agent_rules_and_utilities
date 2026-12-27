@@ -4,12 +4,26 @@ Each test runs a copy of the script in a throwaway repo, with a throwaway HOME.
 """
 import os
 import pty
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+class AgentFileTest(unittest.TestCase):
+    def test_the_turn_limit_in_the_text_is_max_turns(self):
+        """An agent that reaches maxTurns stops without a report, so its text must give the real limit."""
+        folder = os.path.join(REPO, "agents")
+        for name in sorted(os.listdir(folder)):
+            with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                text = handle.read()
+            limit = int(re.search(r"^maxTurns: (\d+)$", text, re.M).group(1))
+            told = re.search(r"^Tur sınırın (\d+)\..* En geç (\d+)\. turda", text, re.M)
+            self.assertIsNotNone(told, name)
+            self.assertEqual((int(told.group(1)), int(told.group(2))), (limit, limit - 3), name)
 
 
 class SetupScriptTest(unittest.TestCase):

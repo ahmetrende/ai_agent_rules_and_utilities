@@ -128,7 +128,7 @@ Yolun sonuna yapışan noktalama işareti komuta girmez. Örnek: `~/.ssh,` için
 
 Timeout 15 saniyedir. Hook normalde 1 saniyenin altında biter. Endpoint security yazılımı process başlangıcını yavaşlatabilir. 5 saniyelik timeout bu yüzden çağrıları ara ara engelledi.
 
-- Codex kaydını yapmaz. Codex'te de kullanmak için `~/.codex/hooks.json` dosyasına PreToolUse altında bir kayıt elle ekle. Komut, adapter'ın mutlak yolunu kullanır. Örnek kayıt: `/usr/bin/python3 -I <home>/.claude/hooks/secret-guard-codex.py`, timeout 5. `<home>` yerine kendi ev klasörünün tam yolunu yaz. Codex onaylanan hook'ları `~/.codex/config.toml` içindeki `[hooks.state]` tablosunda `trusted_hash` ile tutar.
+- Codex kaydını yapmaz. O kaydı `python3 -EsB codex/install.py` yapar. Bu komut hook dosyalarını `~/.codex/ai-agent-rules/app/` altına kopyalar. Ayrıntı: [Codex kurulumu](../codex/README.md). Codex onaylanan hook'ları `~/.codex/config.toml` içindeki `[hooks.state]` tablosunda `trusted_hash` ile tutar.
 
 ## Hook çalışamazsa
 

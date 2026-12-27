@@ -4,7 +4,10 @@
 import argparse
 import hashlib
 import json
+import os
 import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -34,6 +37,10 @@ SHARED_ASSETS = (
 )
 SHARED_SKILLS = ("humanizer-tr", "sade-teknik-turkce", "humanizer", "ai-writing-signs", "i-have-adhd", "asd-ste100")
 OWNER = "<!-- Managed by ai-agent-rules for Codex. -->"
+AGENT_OWNER = "# Managed by ai-agent-rules for Codex."
+KEEP_BACKUPS = 10
+SIZE_LIMIT = 32 * 1024    # Codex project_doc_max_bytes default: the rest is not read
+SYSTEM_PYTHON = "/usr/bin/python3"
 
 
 @dataclass(frozen=True)
@@ -66,8 +73,37 @@ def runtime(home):
     return data_dir(home) / "app"
 
 
-def command(script, *args):
-    return shlex.join((sys.executable, "-EsB", str(script), *(str(arg) for arg in args)))
+def registered_python(home):
+    """The interpreter of our hook in hooks.json, when that file still runs."""
+    settings = read_json(home / "hooks.json", {})
+    groups = settings.get("hooks", {}).get("PreToolUse", []) if isinstance(settings.get("hooks", {}), dict) else []
+    for group in groups:
+        for entry in group.get("hooks", []):
+            if known_hook(entry, runtime(home) / "codex/hooks.py"):
+                binary = shlex.split(entry["command"])[0]
+                if "secret-guard-codex.py" not in entry["command"] and os.access(binary, os.X_OK):
+                    return binary
+    return None
+
+
+def system_python():
+    """/usr/bin/python3 when it is Python 3.9 or later. A Python upgrade does not remove that path."""
+    try:
+        code = "import sys; sys.exit(sys.version_info < (3, 9))"
+        done = subprocess.run([SYSTEM_PYTHON, "-c", code], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return SYSTEM_PYTHON if done.returncode == 0 else None
+
+
+def interpreter(home):
+    """Codex trusts the exact hook command: a new path needs a new approval, so a path that runs stays."""
+    return registered_python(home) or system_python() or sys.executable
+
+
+def command(python, script, *args):
+    return shlex.join((python, "-EsB", str(script), *(str(arg) for arg in args)))
 
 
 def known_hook(handler, hook):
@@ -86,7 +122,7 @@ def known_hook(handler, hook):
     return False
 
 
-def hook_settings(home):
+def hook_settings(home, python):
     path = home / "hooks.json"
     existing = read_json(path, {})
     if not isinstance(existing, dict) or not isinstance(existing.get("hooks", {}), dict):
@@ -95,7 +131,7 @@ def hook_settings(home):
     script = runtime(home) / "codex/hooks.py"
     for event, (matcher, label) in CONFIG_EVENT.items():
         new = []
-        handler = {"type": "command", "command": command(script, "--codex-home", home),
+        handler = {"type": "command", "command": command(python, script, "--codex-home", home),
                    "timeout": 3 if event in ("Interrupt", "SessionEnd") else 8, "statusMessage": label}
         ours = {"hooks": [handler]}
         if matcher:
@@ -115,7 +151,7 @@ def hook_settings(home):
     return json_bytes(existing)
 
 
-def skill_files(root, name, skills_dir, home):
+def skill_files(root, name, skills_dir, home, python):
     destination = skills_dir / name
     main = destination / "SKILL.md"
     if destination.is_symlink() or (destination.exists() and OWNER not in read_text(main)):
@@ -129,13 +165,29 @@ def skill_files(root, name, skills_dir, home):
         data = source.read_bytes()
         if source.name == "SKILL.md":
             text = data.decode()
-            text = text.replace("__SESSION_COMMAND__", command(runtime(home) / "codex/oturum.py", "--codex-home", home))
+            text = text.replace("__SESSION_COMMAND__", command(python, runtime(home) / "codex/oturum.py", "--codex-home", home))
             if text.startswith("---\n"):
                 front, separator, body = text[4:].partition("\n---\n")
                 if separator:
                     text = f"---\n{front}\n---\n\n{OWNER}\n{body}"
             data = text.encode()
         yield destination / source.relative_to(root), File(data)
+    for path in destination.rglob("*"):    # a file that left the repo leaves this copy too
+        if path.is_file() and "__pycache__" not in path.parts and not (root / path.relative_to(destination)).is_file():
+            yield path, None
+
+
+def stale_files(home, desired):
+    """The files of an earlier install that the repo does not have now."""
+    app = runtime(home)
+    for folder in ("codex", "hooks", "local-mods", "scripts", "skills", "terms"):
+        for path in (app / folder).rglob("*"):
+            parts = path.relative_to(app).parts
+            if path.is_file() and path not in desired and "__pycache__" not in parts and parts[:2] != ("hooks", "state"):
+                yield path
+    for path in (home / "agents").glob("*.toml"):
+        if path not in desired and not path.is_symlink() and read_text(path).startswith(AGENT_OWNER):
+            yield path
 
 
 def foreign_skill_differences(skills_dir, names=SHARED_SKILLS):
@@ -168,6 +220,7 @@ def foreign_skill_differences(skills_dir, names=SHARED_SKILLS):
 
 def plan(home, skills_dir, personal_dir):
     installed = runtime(home)
+    python = interpreter(home)
     desired = {}
     for entry in SHARED_ASSETS:
         desired[installed / entry] = File((ROOT / entry).read_bytes())
@@ -187,20 +240,36 @@ def plan(home, skills_dir, personal_dir):
     for source in sorted((ROOT / "codex/agents").glob("*.toml")):
         destination = home / "agents" / source.name
         current = read_text(destination)
-        if current and not current.startswith("# Managed by ai-agent-rules for Codex."):
+        if current and not current.startswith(AGENT_OWNER):
             raise ValueError(f"Agent dosyası başka bir kaynağa ait: {destination}")
         desired[destination] = File(source.read_bytes())
     for name in SHARED_SKILLS:
-        desired.update(skill_files(ROOT / "skills" / name, name, skills_dir, home))
+        desired.update(skill_files(ROOT / "skills" / name, name, skills_dir, home, python))
     for root in sorted((ROOT / "codex/skills").iterdir()):
-        desired.update(skill_files(root, root.name, skills_dir, home))
+        desired.update(skill_files(root, root.name, skills_dir, home, python))
+    desired.update((path, None) for path in list(stale_files(home, desired)))
 
     guidance = target(home)
     previous = read_text(guidance)
     updated = render(previous, personal_dir, existing_profile(home, personal_dir))
     desired[guidance] = File(updated.encode())
-    desired[home / "hooks.json"] = File(hook_settings(home))
+    desired[home / "hooks.json"] = File(hook_settings(home, python))
     return desired
+
+
+def warn_size(home, desired):
+    size = len(desired[target(home)].data)
+    if size > SIZE_LIMIT:
+        print(f"  uyarı: Codex kural dosyası {size} bayt. Codex varsayılan olarak ilk {SIZE_LIMIT} baytı okur "
+              "(project_doc_max_bytes).")
+
+
+def prune_backups(base):
+    """Keep the newest KEEP_BACKUPS backups, and the first one: it holds the files from before the install."""
+    found = sorted((path for path in base.glob("install-*") if path.is_dir() and not path.is_symlink()),
+                   key=lambda path: path.stat().st_mtime)
+    for path in found[1:-KEEP_BACKUPS]:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def update(home, desired):
@@ -238,6 +307,7 @@ def update(home, desired):
     write_file(data_dir(home) / "latest-backup", (backup.name + "\n").encode())
     print(f"Codex kurulumu tamamlandı. Değişen dosya: {len(changes)}.")
     print(f"Yedek: {backup}")
+    prune_backups(base)
 
 
 def rollback(home, backup_name):
@@ -267,6 +337,7 @@ def rollback(home, backup_name):
 
 
 def refresh(home, personal_dir):
+    import handoff
     import term_sync
 
     with lock(data_dir(home) / "install.lock"):
@@ -274,6 +345,7 @@ def refresh(home, personal_dir):
         current = read_text(guidance)
         if START not in current or guidance.is_symlink():
             return
+        handoff.prune(home)
         text = term_sync.update(home, personal_dir)
         previous = snapshot(guidance)
         refreshed = File(render(current, personal_dir, text).encode())
@@ -321,6 +393,7 @@ def main():
             print(f"  güncellenecek {path}")
         for name in foreign_skill_differences(skills_dir):
             print(f"  uyarı: {name} skill'inin kurulu kopyası repo kopyasından farklı. Üzerine yazılmaz.")
+        warn_size(home, desired)
         if not differences:
             print("Codex kurulumu güncel.")
         return int(bool(differences))
@@ -328,7 +401,9 @@ def main():
         if args.rollback:
             rollback(home, args.rollback)
         else:
-            update(home, plan(home, skills_dir, personal))
+            desired = plan(home, skills_dir, personal)
+            update(home, desired)
+            warn_size(home, desired)
     return 0
 
 

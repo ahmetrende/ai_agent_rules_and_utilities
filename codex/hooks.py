@@ -22,6 +22,7 @@ NOTE_REQUEST = (
     "Notu </codex-handoff> ile kapat. Not en çok 6000 karakter olsun. Gizli değerleri yazma."
 )
 ASSISTANT = re.compile(r'"role"\s*:\s*"assistant"')
+EVENT_NAME = re.compile(r'"hook_event_name"\s*:\s*"(\w+)"')
 QUESTION = re.compile(r"(?:.*__)?(?:request_user_input(?:_async)?|ask_user_question)", re.I)
 
 
@@ -44,27 +45,14 @@ def secret_guard(event):
     spec = importlib.util.spec_from_file_location("secret_guard_codex", ROOT / "hooks/secret-guard-codex.py")
     adapter = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
-    tool = str(event.get("tool_name", ""))
-    value = event.get("tool_input") or {}
-    if isinstance(value, str):
-        try:
-            value = json.loads(value)
-        except ValueError:
-            value = {"command": value}
-    if not isinstance(value, dict):
-        return None
-    shell = adapter.command_of(value)
-    cwd = str(event.get("cwd") or "") or None
-    if shell:
-        rule = adapter.sg.check_bash(shell)
-        kind, arguments = "Bash", {"command": shell}
-    else:
-        kind, arguments = "Read", value
-        rule = adapter.sg.check_path_tool(kind, value)
-    if rule:
-        adapter.sg.log(f"codex:{tool}", rule)
-        return deny(adapter.sg.deny_reason(rule, adapter.sg.safe_user_command(kind, arguments, cwd)))
-    return None
+    reason = adapter.check(event)
+    return deny(reason) if reason else None
+
+
+def may_be_tool_call(raw):
+    """True when a payload that is not valid JSON can be a PreToolUse one: it names that event or no event."""
+    names = set(EVENT_NAME.findall(raw))
+    return not names or "PreToolUse" in names
 
 
 def schedule_profile(home):
@@ -275,25 +263,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex-home", type=Path, default=codex_home())
     args = parser.parse_args()
-    event = {}
-    output = {}
-    errors = (OSError, ValueError, TypeError, RecursionError, RuntimeError)
+    event, output, raw = {}, {}, ""
     try:
-        payload = json.load(sys.stdin)
+        raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+        payload = json.loads(raw)
         if not isinstance(payload, dict):
             raise ValueError("Girdi JSON object olmalı.")
         event = payload
         if event.get("hook_event_name") == "PreToolUse":
             # Fail closed: only the secret check may deny on an internal error.
             output = secret_guard(event) or {}
-    except errors as error:
+    except Exception as error:
         print(f"Codex hook hatası: {type(error).__name__}", file=sys.stderr)
-        output = deny("Secret Guard çağrıyı denetleyemedi.") if event.get("hook_event_name") == "PreToolUse" else {}
+        tool_call = event.get("hook_event_name") == "PreToolUse" if event else may_be_tool_call(raw)
+        output = deny("Secret Guard çağrıyı denetleyemedi.") if tool_call else {}
     if event and not output:
         # Fail open: limit, state and context errors never block a safe call.
         try:
             output = dispatch(args.codex_home.resolve(), event, check_secrets=False)
-        except errors as error:
+        except Exception as error:
             print(f"Codex hook hatası: {type(error).__name__}", file=sys.stderr)
             output = {}
     if output:
