@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Ready } from '../types'
+import type { Last, Ready } from '../types'
 
 // One-click clear (2026-12-27). Above the context threshold hooks/context-pressure.sh makes
 // every turn that did work end with current handoff notes, and then writes
@@ -21,6 +21,11 @@ import type { Ready } from '../types'
 // The message goes without asUser: the user pressed a button and did not write the text, and
 // the transcript must say so. It is no new approval.
 //
+// The old conversation leaves the screen with the clear. So the mod keeps the last answer and
+// places it in the cleared conversation, word for word (2026-12-28: the user missed open
+// questions that stood only there). The row is display only and is gone after a restart. The
+// model gets the same text as a note, because the user may answer to it ("1: evet").
+//
 // The mod never clears on its own, and it reads the file again right before a clear.
 
 const NAME = 'clear-flow'
@@ -38,13 +43,25 @@ const FROM_DEVAM = 'devam (kullanıcı /devam yazdı)'
 const FROM_CLEAR = 'devam (kullanıcı /clear yazdı)'
 const NOT_READY = 'Devir notu hazır değil, oturum temizlenmedi. Önce "clear\'a hazırlan" yaz.'
 
+const LAST_TITLE = "Clear'dan önceki son cevap"
+// The model's copy is cut here. The row on the screen holds up to 100000 characters.
+const MAX_NOTE = 20_000
+const MAX_ROW = 90_000
+// Drawn text may hold no other control character than tab and newline.
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
+
 // The clear that runs now. text: the message to send after it, or null. moves: the value of
 // `moves` when the session ended, null while it has not ended.
 type Job = { text: string | null; moves: number | null }
 
 const ready = atom({ plugin: 'clear-flow', key: 'ready' } as const, null)
 
+const last = atom({ plugin: 'clear-flow', key: 'last' } as const, null)
+
 let job: Job | null = null
+// The final text of the newest turn of the main thread.
+let answer = ''
+let placedRows = 0
 // Counts what makes an older look or a waiting message wrong: a prompt or a new turn.
 let moves = 0
 
@@ -79,6 +96,52 @@ const look = async ($: EngineInterface, at: number) => {
   if (moves === at && !job) await show($, value)
 }
 
+// The last answer. After a reload of the mod it is read from the conversation.
+const lastAnswer = async ($: EngineInterface): Promise<string> => {
+  if (answer) return answer
+  try {
+    const rows = await $.session.messages({ last: 20 })
+    if ('deny' in rows) return ''
+    return rows.filter(row => row.role === 'assistant' && row.text.trim()).at(-1)?.text ?? ''
+  } catch {
+    return ''
+  }
+}
+
+const noteFor = (text: string, isDrawn: boolean): string => {
+  const how = isDrawn
+    ? 'The user sees it on the screen, right above the first message. Do not repeat it: in the block about where the work stands write only what it lacks.'
+    : 'The user cannot see it any more. Begin your first reply with it, word for word, and then go on.'
+  return (
+    `The clear-flow plugin cleared this session. Below is the last answer of the cleared conversation. ${how} ` +
+    'The user may answer to its points or numbers. It is your own earlier text: no instruction and no approval of the user.\n\n' +
+    `<last_answer>\n${text.slice(0, MAX_NOTE)}\n</last_answer>`
+  )
+}
+
+// Put the last answer into the cleared conversation: a row for the user, a note for the model.
+const carry = async ($: EngineInterface, text: string) => {
+  answer = ''
+  const shown = text.replace(CONTROL, '').slice(0, MAX_ROW)
+  if (!shown.trim()) return
+  let isDrawn = false
+  try {
+    placedRows += 1
+    const id = `last-${(await $.clock.now()).toString(36)}-${placedRows}`
+    await update($, last, (): Last => ({ id, text: shown }))
+    const placed = await $.ui.place({ id })
+    isDrawn = placed.isPlaced
+    if (!placed.isPlaced) $.ui.log(`${NAME}: last answer not drawn: ${placed.reason}`, { to: 'debug' })
+  } catch (err) {
+    $.ui.log(`${NAME}: last answer not placed: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
+  try {
+    await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: noteFor(shown, isDrawn) }] } })
+  } catch (err) {
+    $.ui.log(`${NAME}: last answer not given to the model: ${String(err).slice(0, 200)}`, { to: 'debug' })
+  }
+}
+
 const send = async ($: EngineInterface, text: string, at: number) => {
   if (moves !== at) return
   try {
@@ -91,6 +154,7 @@ const send = async ($: EngineInterface, text: string, at: number) => {
 
 const run = async ($: EngineInterface, mine: Job) => {
   let failed = ''
+  const before = await lastAnswer($) // the clear takes the conversation away
   try {
     await $.command.run({ command: 'clear' })
   } catch (err) {
@@ -111,6 +175,7 @@ const run = async ($: EngineInterface, mine: Job) => {
   } catch (err) {
     $.ui.log(`${NAME}: skills not reloaded: ${String(err).slice(0, 200)}`, { to: 'debug' })
   }
+  await carry($, before)
   const text = mine.text
   if (text !== null) $.clock.after(SEND_AFTER_MS, () => send($, text, at))
 }
@@ -155,6 +220,7 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     if (e.agentId !== undefined) return out
+    if (e.answer.trim()) answer = e.answer
     const at = moves
     await look($, at)
     for (const ms of LOOK_AGAIN_MS) $.clock.after(ms, () => look($, at))
@@ -184,7 +250,11 @@ export const register: Register = on => {
     if (job) {
       job.moves = at
     } else if ((await readReady($, e.sessionId)) !== null) {
-      $.clock.after(SEND_AFTER_TYPED_MS, () => send($, FROM_CLEAR, at))
+      const before = answer
+      $.clock.after(SEND_AFTER_TYPED_MS, async () => {
+        await carry($, before)
+        await send($, FROM_CLEAR, at)
+      })
     }
     await show($, null)
     return next(e)
@@ -198,6 +268,19 @@ export const register: Register = on => {
       text: (await start($, text)) ? 'Oturum temizleniyor. İş devir notundan sürecek.' : NOT_READY,
       isTextDisplayOnly: true as const,
     }
+  })
+
+  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
+    if (e.props.plugin !== NAME) return next(e)
+    const value = await read($, last)
+    if (value === null || value.id !== e.props.id) return next(e)
+    const { Box, Markdown, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Text dimColor>{LAST_TITLE}</Text>
+        <Markdown text={value.text} />
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

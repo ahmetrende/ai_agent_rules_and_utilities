@@ -28,7 +28,7 @@ const BAND = {
 
 // The engine beneath the mod. A clear raises session.end and gives the session a new id, as
 // Claude Code does. `clear` changes that: it can fail or do nothing.
-const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing'; reload?: 'fail' } = {}) => {
+const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing'; reload?: 'fail'; place?: 'undrawn' | 'fail'; saved?: string } = {}) => {
   const disk = new Map<string, string>()
   if (options.flag !== undefined) {
     disk.set(FLAG, typeof options.flag === 'string' ? options.flag : JSON.stringify(options.flag))
@@ -36,6 +36,8 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
   const calls: string[] = []
   const toasts: string[] = []
   const reads: string[] = []
+  const rows: string[] = [] // the ids that $.ui.place got
+  const notes: string[] = [] // the rows for the model
   let sid = SID
   mock.env(on, options.env ?? { HOME: '/home/u' })
   const clock = mock.clock(on, { now: Date.parse('2026-12-27T12:00:00Z') })
@@ -71,7 +73,26 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
   })
   on('ui.toast', (_, e) => (toasts.push(String(e.text)), { value: undefined }))
   on('ui.log', () => ({ value: undefined }))
-  return { disk, calls, toasts, reads, clock }
+  on('ui.place', (_, e) => {
+    if (options.place === 'fail') throw new Error('no place')
+    calls.push('place')
+    rows.push(e.id)
+    const requestId = `row:${e.id}`
+    return { value: options.place === 'undrawn' ? { isPlaced: false, requestId, reason: 'no app' } : { isPlaced: true, requestId } }
+  })
+  on('session.append', (_, e, next) => {
+    const message = e.message as unknown as { type: string; content: { text: string }[] }
+    notes.push(`${message.type}: ${message.content.map(b => b.text).join('')}`)
+    return next(e)
+  })
+  on('session.messages', () => ({
+    value: options.saved === undefined ? [] : [
+      { role: 'assistant', text: options.saved, toolUses: [] },
+      { role: 'assistant', text: '', toolUses: [] },
+      { role: 'user', text: 'x', toolUses: [] },
+    ],
+  }) as never)
+  return { disk, calls, toasts, reads, clock, rows, notes }
 }
 
 const end = (extra: object = {}) =>
@@ -193,9 +214,9 @@ test('"Clear yap ve devam et": clear, then one message after the clear', async (
   const ui = await mount($)
   await ui.press({ key: 'go' })
   await w.clock.advance(100)
-  expect(w.calls).toEqual(['clear', 'reload-skills'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'place'])
   await w.clock.advance(5_000)
-  expect(w.calls).toEqual(['clear', 'reload-skills', `prompt ${GO}`])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'place', `prompt ${GO}`])
   expect(await labels(ui)).toEqual([])
   await ui.unmount()
 })
@@ -206,7 +227,7 @@ test('"Clear yap, bekle": clear and no message', async ($, on) => {
   const ui = await mount($)
   await ui.press({ key: 'wait' })
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'reload-skills'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'place'])
   expect(w.toasts).toEqual([])
   await ui.unmount()
 })
@@ -219,7 +240,7 @@ test('two presses: one clear', async ($, on) => {
   await ui.press({ key: 'go' })
   await ui.press({ key: 'wait' })
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'reload-skills', `prompt ${GO}`])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'place', `prompt ${GO}`])
   await ui.unmount()
 })
 
@@ -269,7 +290,7 @@ test('a message of the user after the clear wins over the message of the mod', a
   await w.clock.advance(300)
   await $.prompt.submit(typed('başka iş'))
   await w.clock.advance(10_000)
-  expect(w.calls).toEqual(['clear', 'reload-skills', 'prompt başka iş'])
+  expect(w.calls).toEqual(['clear', 'reload-skills', 'place', 'prompt başka iş'])
   await ui.unmount()
 })
 
@@ -350,4 +371,122 @@ test('the state folder of the hook tests', async ($, on) => {
   const w = world($, on, { env: { HOME: '/home/u', CLAUDE_CONFIG_DIR: '/cfg', CTX_PRESSURE_STATE_DIR: '/st' } })
   await $.turn.complete(end())
   expect(w.reads).toEqual([`/st/${SID}.ready`])
+})
+
+// The last answer after a clear: the old conversation leaves the screen, and the answer that the
+// user was reading must not leave with it.
+const ANSWER = '🎯 Kod yazıldı.\n\n- **Bulgu:** `dms_user`\n\nSenden:\n1. Ticket numarasını yaz.'
+const placed = ($: any, id: string, surface = 'desktop', plugin = 'clear-flow') =>
+  $.ui.mount({ plugin: 'clear-flow', component: 'Placed', requestId: `row:${id}`, props: { id, plugin }, surface })
+
+const clearWith = async ($: any, w: ReturnType<typeof world>, key: 'go' | 'wait') => {
+  const ui = await mount($)
+  await ui.press({ key })
+  await w.clock.advance(10_000)
+  await ui.unmount()
+}
+
+test('after a clear the last answer stands in the conversation word for word, on every surface', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: ANSWER }))
+  await clearWith($, w, 'go')
+  expect(w.rows.length).toBe(1)
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile']) {
+    const ui = await placed($, w.rows[0]!, surface)
+    expect((await ui.find({ type: 'Markdown' }))?.text).toBe(ANSWER)
+    expect((await ui.find({ type: 'Text', text: /son cevap/ })) !== undefined).toBe(true)
+    await ui.unmount()
+  }
+})
+
+test('the model gets the last answer too, and "Clear yap, bekle" shows it as well', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: ANSWER }))
+  await clearWith($, w, 'wait')
+  expect(w.rows.length).toBe(1)
+  expect(w.notes.length).toBe(1)
+  expect(w.notes[0]!.startsWith('user: ')).toBe(true)
+  expect(w.notes[0]!).toContain(ANSWER)
+  expect(w.notes[0]!).toContain('sees it on the screen')
+})
+
+for (const place of ['undrawn', 'fail'] as const) {
+  test(`nothing draws the row (${place}): the model is asked to write the answer out`, async ($, on) => {
+    const w = world($, on, { flag: READY, place })
+    await $.turn.complete(end({ answer: ANSWER }))
+    await clearWith($, w, 'go')
+    expect(w.notes.length).toBe(1)
+    expect(w.notes[0]!).toContain('word for word')
+    expect(w.calls.at(-1)).toBe(`prompt ${GO}`)
+  })
+}
+
+test('the answer of a subagent is not the last answer, an empty one neither', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: ANSWER }))
+  await $.turn.complete(end({ answer: 'agent report', agentId: 'a1' }))
+  await $.turn.complete(end({ answer: '' }))
+  await clearWith($, w, 'go')
+  expect(w.notes[0]!).toContain(ANSWER)
+})
+
+test('after a reload of the mod the last answer comes from the conversation', async ($, on) => {
+  const w = world($, on, { flag: READY, saved: ANSWER })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clearWith($, w, 'go')
+  expect(w.notes[0]!).toContain(ANSWER)
+})
+
+test('no last answer: no row and no note, the clear goes on', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clearWith($, w, 'go')
+  expect(w.rows).toEqual([])
+  expect(w.notes).toEqual([])
+  expect(w.calls.at(-1)).toBe(`prompt ${GO}`)
+})
+
+test('a clear that failed shows no row', async ($, on) => {
+  const w = world($, on, { flag: READY, clear: 'fail' })
+  await $.turn.complete(end({ answer: ANSWER }))
+  await clearWith($, w, 'go')
+  expect(w.rows).toEqual([])
+  expect(w.notes).toEqual([])
+})
+
+test('control characters leave the text, a row of another plugin stays alone', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: 'a\r\n\u001b[1mb\tc' }))
+  await clearWith($, w, 'go')
+  const ui = await placed($, w.rows[0]!)
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe('a\n[1mb\tc')
+  await ui.unmount()
+  const other = await placed($, w.rows[0]!, 'desktop', 'notes')
+  expect(await other.find({ type: 'Markdown' })).toBe(undefined)
+  await other.unmount()
+})
+
+test('a second clear places a new row, and the old one draws nothing', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: 'first' }))
+  await clearWith($, w, 'go')
+  w.disk.set(FLAG.replace(SID, NEW), JSON.stringify(READY))
+  await $.turn.complete(end({ answer: 'second' }))
+  await clearWith($, w, 'go')
+  expect(new Set(w.rows).size).toBe(2)
+  const old = await placed($, w.rows[0]!)
+  expect(await old.find({ type: 'Markdown' })).toBe(undefined)
+  await old.unmount()
+  const now = await placed($, w.rows[1]!)
+  expect((await now.find({ type: 'Markdown' }))?.text).toBe('second')
+  await now.unmount()
+})
+
+test('a typed /clear inside the process shows the last answer when the notes are ready', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: ANSWER }))
+  await $.session.end({ reason: 'clear', sessionId: SID, resume: { id: SID } } as never)
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual(['place', 'prompt devam (kullanıcı /clear yazdı)'])
+  expect(w.notes[0]!).toContain(ANSWER)
 })
