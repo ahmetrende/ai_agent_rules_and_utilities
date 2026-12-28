@@ -80,7 +80,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `scripts/bot_rules.py` | Kuralların bir bot'a uyan kısmını verir. Liste: `exports/bot.json`. Ayrıntı: `docs/bot_export.md`. |
 | `scripts/verify.sh` | Test'leri kurulum yapmadan çalıştırır. CI da bunu çalıştırır. |
 | `hooks/rule_check.py` | Yanıt biçimini örnek görevlerle denetler. Örnekler: `scripts/tests/rule_cases.json`. `scripts/rule_check.py` eski komut için wrapper'dır. |
-| `hooks/rule-watch.py` | Açık oturuma kural değişikliğinin farkını verir. Skill çağrılarını ve yanıt biçimi sonuçlarını log'a yazar. Çok uzun kısa cevabı bir kez geri gönderir. Ayrıntı: `docs/rule_watch.md`. |
+| `hooks/rule-watch.py` | Açık oturuma kural değişikliğinin farkını verir. Skill çağrılarını ve yanıt biçimi sonuçlarını log'a yazar. Her mesajda kısa cevap ister. Ayrıntı: `docs/rule_watch.md`. |
 | `scripts/tests/` | `scripts/` altındaki Python script'lerinin test'leri. |
 | `local.example/` | `local/` klasöründeki kişiye özel dosyaların örnekleri. |
 | `scripts/subagents_settings.py` | Subagent ayarlarını `~/.claude/settings.json` dosyasına yazar. |
@@ -158,7 +158,7 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 - Değişikliği repo'da yap. Test'ini aynı commit'e koy. `~/.claude/hooks` altındaki dosyaları elle değiştirme.
 - Kurulu dosyaları repo ile karşılaştırmak için `./install.sh --check` çalıştır. Bu mod hiçbir şeyi değiştirmez. Terim profili cache'inin durumunu da gösterir.
 - Kurulum ve `--check`, `secret-guard.py` için iki şeyi de gösterir: yerel kural dosyası (`~/.claude/hooks/secret-guard.local.json`) ve PATH'teki `claude` sürümü. Kurulum yerel kural dosyasının modunu 600 yapar. Bozuk bir yerel kural veya 2.1.295'ten eski bir `claude` uyarı verir. Eski `claude`, hook çalışamadığında çağrıyı engellemez. Kurulum bu uyarıları düzeltmez.
-- `rule-watch.py` dört iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Kısa cevap 10 satırı aşarsa cevabı bir kez geri gönderir. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
+- `rule-watch.py` dört iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Her mesajda Claude'a kısa cevap notu ekler. Yanıtı engellemez. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
 - `secret-guard.py`, gizli dosyaların içeriğini ve ortam değişkenlerini transcript'ten uzak tutar. Engellediği bir çağrı için Claude sana bir komut verir. Komutu Claude dışındaki bir terminalde çalıştırırsan secret'ı orada görürsün. Ayrıntı: `docs/secret_guard.md`.
 - `secret-mask` modu, Bash çıktısındaki tanınan token, özel anahtar ve URL şifrelerini Claude görmeden önce gizler. Ayrıntı: `docs/secret_guard.md` içindeki "Komut çıktısı: secret-mask modu" bölümü.
 - `clear-flow` modu, devir notları hazır olunca mesaj kutusunun üstünde iki düğme gösterir: "Clear yap ve devam et" ve "Clear yap, bekle". `/devam` komutu ilk düğmeyle aynı işi yapar. Ayrıntı: `docs/handoff_and_limit_hooks.md` içindeki "Tek tıkla clear" bölümü.

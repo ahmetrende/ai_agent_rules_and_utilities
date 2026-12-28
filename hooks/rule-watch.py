@@ -23,17 +23,15 @@
    text is not stored, only the problem texts of rule_check.py (some quote up to 60
    characters of the answer).
 
-4. Length check (Stop). A short answer with more than SEND_BACK_OVER lines before "Senden:"
-   goes back once with decision "block", so the session writes it again, shorter. Lines in
-   code blocks do not count. An answer stays when the user's last prompt asks for details
-   (DETAIL_RX; UserPromptSubmit leaves a mark for it), when it is detailed or interim, when
-   it has no rule line, and when it is the first answer after a handoff.
-   stop_hook_active stops a loop. The other format problems are only logged.
+4. Short answer note (UserPromptSubmit). Each prompt gets a short note that asks for a short
+   first answer, unless the prompt asks for details (DETAIL_RX). A Stop check that sent long
+   answers back ran on 2026-12-28 only: the long answer stayed on the screen, so the user saw
+   two answers and turned it off.
 
 "rule-watch.py --report [DAYS]" prints the counts of both logs for the last DAYS days
 (default 7). It writes nothing.
 
-Every path exits 0, also on errors, and never blocks a tool call. Errors go to
+Every path exits 0, also on errors, and never blocks a tool call or an answer. Errors go to
 state/rule-watch.log. Snapshots older than 14 days are removed at SessionStart. A log
 over RULE_WATCH_MAX_LOG_BYTES (default 524288) keeps its newer half.
 Source: the hooks/ folder of the ai_agent_rules repo. Install with install.sh.
@@ -69,19 +67,16 @@ INTERIM_LINE = "⏳ Arka planda devam ediyor."
 # message count (the user chose to leave it out).
 NOTE_SKIP_SUFFIXES = (os.sep + os.path.join("generated", "term_profile.md"),)
 
-# The user approved this limit on 2026-12-28: 63 of the 767 answers since 2026-12-25 were over it.
-SEND_BACK_OVER = 10
+LONG_ANSWER_LINES = 10  # The report counts short answers with more lines before "Senden:".
 LENGTH_RX = re.compile(r'^(\d+) lines before "Senden:"')
 # The words of AGENTS.md that ask for a detailed answer. [ıi]: re.I does not pair "I" with "ı".
 DETAIL_RX = re.compile(r"detay|aç[ıi]kla|ad[ıi]m ad[ıi]m|anlat", re.I)
-HANDOFF_START = "Handoff yüklendi"  # handoff-load.sh asks for this first line and a block after it.
-SEND_BACK = (
-    "Answer length check (rule-watch hook): this short answer has %d lines before \"Senden:\", the limit "
-    "is %d, and the user did not ask for details. Write the whole answer again now, short, in the AGENTS.md "
-    "format. Call no tool for it and do not mention this check. Keep every error, risk, unverified fact, "
-    "user task and limiting condition, even when they need more lines than the limit. Keep the CLEAR or "
-    "COMPACT line and any block that another hook asked for at the end. If another Stop note asks for that "
-    "line alone, send the short answer first and then the line."
+SHORT_NOTE = (
+    "Answer length (rule-watch hook): write the final answer of this turn as a TL;DR from the start. One result "
+    "sentence, then at most 3 bullets of one short sentence each, then \"Senden:\". No second list, no column or "
+    "file inventory: name the main point and leave the rest out, the user asks for more. Still keep every error, "
+    "risk, unverified fact, user task and limiting condition. Requested content (code, text, a script) stays "
+    "complete. Do not mention this note."
 )
 
 NOTE_HEAD = (
@@ -222,18 +217,6 @@ def load_snapshot(session):
     return {key: value for key, value in files.items() if isinstance(key, str) and isinstance(value, str)}
 
 
-def detail_mark(session):
-    return os.path.join(SNAP_DIR, session + ".detail")
-
-
-def note_detail_request(session, prompt):
-    """Leave a mark while the user's last prompt asks for a detailed answer."""
-    if isinstance(prompt, str) and DETAIL_RX.search(prompt):
-        write_json_atomic(detail_mark(session), {"saved": int(now())})
-    elif os.path.exists(detail_mark(session)):
-        os.unlink(detail_mark(session))
-
-
 def remove_old_snapshots():
     limit = now() - SNAPSHOT_DAYS * 86400
     try:
@@ -242,7 +225,7 @@ def remove_old_snapshots():
         return
     for entry in entries:
         try:
-            if entry.name.endswith((".json", ".detail")) and entry.stat().st_mtime < limit:
+            if entry.name.endswith(".json") and entry.stat().st_mtime < limit:
                 os.unlink(entry.path)
         except OSError:
             pass
@@ -282,19 +265,28 @@ def on_session_start(payload, session):
     remove_old_snapshots()
 
 
-def on_prompt(payload, session):
-    note_detail_request(session, payload.get("prompt"))
+def rule_change(payload, session):
+    """Return the note about changed rule files, or None. Save the new copy."""
     current = collect(payload.get("cwd"))
     old = load_snapshot(session)
     if old is None:
         save_snapshot(session, current)
-        return
+        return None
     note = change_note(old, current)
-    if note is None:
-        return
-    save_snapshot(session, current)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}},
-                     ensure_ascii=False))
+    if note is not None:
+        save_snapshot(session, current)
+    return note
+
+
+def on_prompt(payload, session):
+    notes = [rule_change(payload, session)]
+    prompt = payload.get("prompt")
+    if isinstance(prompt, str) and prompt.strip() and not DETAIL_RX.search(prompt):
+        notes.append(SHORT_NOTE)
+    text = "\n\n".join(note for note in notes if note)
+    if text:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}},
+                         ensure_ascii=False))
 
 
 def max_log_bytes():
@@ -345,13 +337,10 @@ def reply_kind(text, prose):
     return "short"
 
 
-def length_over_limit(problems):
-    """Return the line count of a short answer over SEND_BACK_OVER, or 0."""
-    for problem in problems:
-        match = LENGTH_RX.match(problem) if isinstance(problem, str) else None
-        if match and int(match.group(1)) > SEND_BACK_OVER:
-            return int(match.group(1))
-    return 0
+def is_long(problems):
+    """True for a short answer with more than LONG_ANSWER_LINES lines before "Senden:"."""
+    matches = [LENGTH_RX.match(problem) for problem in problems or [] if isinstance(problem, str)]
+    return any(match and int(match.group(1)) > LONG_ANSWER_LINES for match in matches)
 
 
 def on_stop(payload, session):
@@ -359,21 +348,12 @@ def on_stop(payload, session):
     if not isinstance(text, str) or not text.strip():
         return
     sys.path.insert(0, HOOKS_DIR)
-    from rule_check import MAX_SHORT_LINES, RULE_LINE, check, prose_lines
+    from rule_check import check, prose_lines
     kind = reply_kind(text, prose_lines(text))
     problems = check(kind, text)
-    record = {"ts": int(now()), "session": session, "kind": kind,
-              "lines": len([line for line in text.split("\n") if line.strip()]),
-              "problems": problems}
-    count = length_over_limit(problems)
-    if payload.get("stop_hook_active"):
-        record["again"] = True
-    elif (count and RULE_LINE in text.split("\n") and not text.lstrip().startswith(HANDOFF_START)
-          and not os.path.exists(detail_mark(session))):
-        record["sent_back"] = True
-    append_line(REPLY_LOG, record)
-    if record.get("sent_back"):
-        print(json.dumps({"decision": "block", "reason": SEND_BACK % (count, MAX_SHORT_LINES)}))
+    append_line(REPLY_LOG, {"ts": int(now()), "session": session, "kind": kind,
+                            "lines": len([line for line in text.split("\n") if line.strip()]),
+                            "problems": problems})
 
 
 def problem_type(problem):
@@ -407,8 +387,9 @@ def report(days):
     if replies:
         bad = [r for r in replies if r.get("problems")]
         print("  with a problem: %d (%d%%)" % (len(bad), round(100.0 * len(bad) / len(replies))))
-        again = [r for r in replies if r.get("again") and length_over_limit(r.get("problems") or [])]
-        print("  sent back: %d, too long again: %d" % (len([r for r in replies if r.get("sent_back")]), len(again)))
+        long = [r for r in replies if is_long(r.get("problems"))]
+        print("  short answers over %d lines: %d (%d%%)" % (LONG_ANSWER_LINES, len(long),
+                                                            round(100.0 * len(long) / len(replies))))
         kinds = {}
         for record in replies:
             kinds[record.get("kind")] = kinds.get(record.get("kind"), 0) + 1

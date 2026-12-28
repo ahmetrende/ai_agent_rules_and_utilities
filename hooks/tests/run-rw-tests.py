@@ -19,6 +19,7 @@ import time
 PASS = 0
 FAIL = 0
 RULE = "━" * 30
+DETAILS = "detay"  # A prompt that gets no short answer note: only a rule change gives output.
 
 
 def report(ok, name, detail=""):
@@ -113,11 +114,11 @@ def test_rule_change(src):
         report(len(files) == 4, "start: 4 files (user CLAUDE.md, AGENTS.md, nested import, project)", sorted(files))
         report(oct(os.stat(snap).st_mode & 0o777) == "0o600", "start: snapshot mode 600")
 
-        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt=DETAILS)
         report(rc == 0 and out == "", "prompt without change: no output", out)
 
         env.write(os.path.join(rules, "AGENTS.md"), "# Rules\n\n- Speak Turkish.\n- Write times in TR.\n\n@local/ben.md\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt=DETAILS)
         note = note_of(out)
         report(rc == 0 and bool(note), "changed import: note sent", out)
         report(note and "+- Write times in TR." in note, "changed import: diff has the new line", note)
@@ -125,46 +126,46 @@ def test_rule_change(src):
         report(note and "Rule files changed" in note, "changed import: note head", note)
         report(note and "ben.md" not in note, "changed import: unchanged files not in the note", note)
 
-        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt=DETAILS)
         report(out == "", "same change: sent only once", out)
 
         env.write(os.path.join(rules, "local", "ben.md"), "- I am a DBA and a developer.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt=DETAILS)
         note = note_of(out) or ""
         report("+- I am a DBA and a developer." in note and "--- " in note, "nested import change noted", note)
 
         env.write(os.path.join(project, "CLAUDE.md"), "Project rule two.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=project, prompt=DETAILS)
         note = note_of(out) or ""
         report("-Project rule one." in note and "+Project rule two." in note, "project CLAUDE.md change noted", note)
 
         sub = os.path.join(project, "sub")
         os.makedirs(sub)
         env.write(os.path.join(project, "CLAUDE.md"), "Project rule three.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         report("+Project rule three." in (note_of(out) or ""), "parent directory CLAUDE.md is read", out)
 
         env.write(os.path.join(rules, "AGENTS.md"), "# Rules\n\n@local/ben.md\n@local/new.md\n")
         env.write(os.path.join(rules, "local", "new.md"), "- New file.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         note = note_of(out) or ""
         report("(new file)" in note and "+- New file." in note, "new imported file shown as new", note)
 
         os.unlink(os.path.join(rules, "local", "new.md"))
-        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         note = note_of(out) or ""
         report("(removed)" in note and "-- New file." in note, "removed file shown as removed", note)
 
         profile = os.path.join(rules, "generated", "term_profile.md")
         env.write(profile, "Kaynak: 1 mesaj.\n")
         env.write(os.path.join(rules, "AGENTS.md"), "# Rules\n\n@local/ben.md\n@generated/term_profile.md\n")
-        env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         env.write(profile, "Kaynak: 2 mesaj.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         report(rc == 0 and out == "", "term_profile.md change gives no note", out)
         env.write(profile, "Kaynak: 3 mesaj.\n")
         env.write(os.path.join(rules, "local", "ben.md"), "- I am a DBA.\n")
-        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", cwd=sub, prompt=DETAILS)
         note = note_of(out) or ""
         report("+- I am a DBA." in note and "term_profile" not in note,
                "with another change only the other file is noted", note)
@@ -205,11 +206,11 @@ def test_edges(src):
     env = Env(src)
     try:
         env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule one\n")
-        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt=DETAILS)
         report(rc == 0 and out == "", "no snapshot: no note", out)
         report(os.path.isfile(os.path.join(env.state, "rule-watch", "late.json")), "no snapshot: one is saved")
         env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule two\n")
-        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt=DETAILS)
         report("+rule two" in (note_of(out) or ""), "no snapshot: the next change is noted", out)
 
         rc, out, _ = env.event("SessionStart", session="../evil", cwd=env.root)
@@ -226,7 +227,7 @@ def test_edges(src):
         env.write(os.path.join(env.cfg, "CLAUDE.md"), big + "\n")
         env.event("SessionStart", session="big", cwd=env.root)
         env.write(os.path.join(env.cfg, "CLAUDE.md"), big.replace("line", "row") + "\n")
-        rc, out, _ = env.event("UserPromptSubmit", session="big", cwd=env.root, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", session="big", cwd=env.root, prompt=DETAILS)
         note = note_of(out) or ""
         report(0 < len(note) <= 8200, "big diff: note is capped", len(note))
         report("[diff cut here: read ~/.claude/CLAUDE.md for the full text]" in note, "big diff: says where to read", note[-200:])
@@ -242,7 +243,7 @@ def test_edges(src):
 
         os.chmod(os.path.join(env.state, "rule-watch"), 0o500)
         env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule three\n")
-        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt="hi")
+        rc, out, _ = env.event("UserPromptSubmit", session="late", cwd=env.root, prompt=DETAILS)
         os.chmod(os.path.join(env.state, "rule-watch"), 0o700)
         report(rc == 0, "unwritable state: exit 0")
         report(os.path.isfile(os.path.join(env.state, "rule-watch.log")), "unwritable state: error logged")
@@ -308,65 +309,36 @@ def test_reply_log(src):
         env.close()
 
 
-def long_answer(count, tail=""):
+def long_answer(count):
     """A short-format answer with count lines between the rule line and "Senden:"."""
     body = ["🎯 Sonuç cümlesi."] + ["Satır %d." % number for number in range(2, count + 1)]
-    return "\n".join([RULE] + body + ["", "Senden: bir şey beklenmiyor."]) + tail
+    return "\n".join([RULE] + body + ["", "Senden: bir şey beklenmiyor."])
 
 
-def reason_of(stdout):
-    """Return the reason of a Stop answer with decision "block", "" for empty output, None when bad."""
-    if not stdout.strip():
-        return ""
-    try:
-        out = json.loads(stdout)
-    except ValueError:
-        return None
-    return out.get("reason") if out.get("decision") == "block" else None
-
-
-def test_send_back(src):
+def test_short_answer_note(src):
     env = Env(src)
     try:
-        def stop(text, session="s1", active=False):
-            rc, out, _ = env.event("Stop", session=session, last_assistant_message=text, stop_hook_active=active)
-            return reason_of(out) if rc == 0 else None
+        def prompt(text, session="s1"):
+            return note_of(env.event("UserPromptSubmit", session=session, cwd=env.root, prompt=text)[1])
 
-        reason = stop(long_answer(11))
-        report(reason and "11 lines" in reason and "CLEAR" in reason, "send back: 11 lines, the reason has the count", reason)
-        report(env.lines("reply-format.jsonl")[-1].get("sent_back") is True, "send back: logged as sent_back")
-        report(stop(long_answer(11), active=True) == "", "send back: at most once in a turn")
-        last = env.lines("reply-format.jsonl")[-1]
-        report(last.get("again") is True and "sent_back" not in last, "send back: the next answer is logged as again", last)
-        report(stop(long_answer(10)) == "", "send back: 10 lines stay")
-        report("sent_back" not in env.lines("reply-format.jsonl")[-1], "send back: a kept answer has no sent_back")
-        clear = "\n\nCLEAR · ~350K tokens · iş bitti · handoff 14:32 · /p/x-handoff.md"
-        report(stop(long_answer(11, clear)), "send back: a CLEAR line at the end changes nothing")
+        env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule one\n")
+        env.event("SessionStart", session="s1", cwd=env.root)
+        note = prompt("bu tabloda hangi veriler var")
+        report(note and "at most 3" in note and len(note) < 700, "short note: a prompt gets the note", note)
+        report(note and prompt("devam") == note, "short note: each prompt gets it")
+        for text in ("detay ver", "Bunu açıkla", "AÇIKLA", "adım adım anlat", "DETAYLI yaz"):
+            report(prompt(text) == "", "short note: the user asked for details: %s" % text)
+        report(prompt("  ") == "", "short note: an empty prompt gets none")
+        env.write(os.path.join(env.cfg, "CLAUDE.md"), "rule two\n")
+        both = prompt("devam")
+        report(note and both and "+rule two" in both and note in both, "short note: sent together with a rule change", both)
 
-        block = "\n".join([RULE, "Script aşağıda.", "", "```"] + ["line"] * 40 + ["```", "", "Senden: bir şey beklenmiyor."])
-        report(stop(block) == "", "send back: lines in a code block do not count")
-        report(stop(long_answer(11).replace("Satır 3.", "## Neden")) == "", "send back: a detailed answer stays")
-        report(stop("\n".join(["Satır."] * 20)) == "", "send back: an answer without the rule line stays")
-        report(stop("Handoff yüklendi: x-handoff.md (0 dk önce yazılmış)\n" + long_answer(15)) == "",
-               "send back: the first answer after a handoff stays")
-
-        for prompt in ("detay ver", "Bunu açıkla", "AÇIKLA", "adım adım anlat", "DETAYLI yaz"):
-            env.event("UserPromptSubmit", session="d1", cwd=env.root, prompt=prompt)
-            report(stop(long_answer(20), session="d1") == "", "send back: the user asked for details: %s" % prompt)
-        report(stop(long_answer(20)), "send back: details in one session do not count for another")
-        env.event("UserPromptSubmit", session="d1", cwd=env.root, prompt="devam")
-        report(stop(long_answer(20), session="d1"), "send back: the next prompt ends the request for details")
-
-        env.event("UserPromptSubmit", session="d2", cwd=env.root, prompt="detay")
-        marks = [name for name in os.listdir(os.path.join(env.state, "rule-watch")) if name.startswith("d2.")]
-        for name in marks:
-            os.utime(os.path.join(env.state, "rule-watch", name), (1, 1))
-        env.event("SessionStart", session="s9", cwd=env.root)
-        left = [name for name in os.listdir(os.path.join(env.state, "rule-watch")) if name.startswith("d2.")]
-        report(len(marks) == 2 and not left, "send back: old marks are removed", (marks, left))
-
+        for active in (False, True):
+            rc, out, _ = env.event("Stop", last_assistant_message=long_answer(30), stop_hook_active=active)
+            report(rc == 0 and out == "", "stop: a long answer is never sent back (active %s)" % active, out)
+        env.event("Stop", last_assistant_message=long_answer(10))
         rc, out, _ = env.run(raw="", args=["--report"])
-        report("sent back: 4, too long again: 1" in out, "report: sent back count", out)
+        report("short answers over 10 lines: 2" in out, "report: long answers counted", out)
     finally:
         env.close()
 
@@ -450,7 +422,7 @@ def main():
         return 2
     src, label = sys.argv[1], sys.argv[2]
     for test in (test_rule_change, test_imports, test_edges, test_skill_log, test_reply_log,
-                 test_send_back, test_trim_and_report, test_direct, test_long_task_section):
+                 test_short_answer_note, test_trim_and_report, test_direct, test_long_task_section):
         try:
             test(src)
         except Exception as error:  # Count a crash as one failure and go on.
