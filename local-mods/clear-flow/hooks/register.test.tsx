@@ -454,6 +454,17 @@ test('a clear that failed shows no row', async ($, on) => {
   expect(w.notes).toEqual([])
 })
 
+test('the rule above an answer keeps its own line on the screen, the model gets the text as it was', async ($, on) => {
+  const rule = '\u2501'.repeat(30)
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: `Handoff\n${rule}\nResult.\n\n- a\n- b` }))
+  await clearWith($, w, 'go')
+  const ui = await placed($, w.rows[0]!)
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe(`Handoff\n\n${rule}\n\nResult.\n\n- a\n- b`)
+  await ui.unmount()
+  expect(w.notes[0]!).toContain(`Handoff\n${rule}\nResult.`)
+})
+
 test('control characters leave the text, a row of another plugin stays alone', async ($, on) => {
   const w = world($, on, { flag: READY })
   await $.turn.complete(end({ answer: 'a\r\n\u001b[1mb\tc' }))

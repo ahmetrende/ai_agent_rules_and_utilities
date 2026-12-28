@@ -50,6 +50,11 @@ const MAX_ROW = 90_000
 // Drawn text may hold no other control character than tab and newline.
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 
+// The answers of the user start with a rule of heavy bars and one newline. Markdown joins the
+// next line to the rule (seen in the Desktop app, 2026-12-28), so the rule gets a paragraph.
+const RULE = /\n*^(\u2501{5,})[ \t]*\n+/m
+const forDisplay = (text: string) => text.replace(RULE, '\n\n$1\n\n').replace(/^\n+/, '')
+
 // The clear that runs now. text: the message to send after it, or null. moves: the value of
 // `moves` when the session ended, null while it has not ended.
 type Job = { text: string | null; moves: number | null }
@@ -278,7 +283,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Text dimColor>{LAST_TITLE}</Text>
-        <Markdown text={value.text} />
+        <Markdown text={forDisplay(value.text)} />
       </Box>
     )
   })

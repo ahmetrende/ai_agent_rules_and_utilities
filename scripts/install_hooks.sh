@@ -86,7 +86,7 @@ EXPECT_RW=82           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=72          # claude plugin test, usage
 EXPECT_MOD_OTURUM=202  # claude plugin test, oturum
 EXPECT_MOD_SECRET_MASK=65 # claude plugin test, secret-mask
-EXPECT_MOD_CLEAR_FLOW=38 # claude plugin test, clear-flow
+EXPECT_MOD_CLEAR_FLOW=39 # claude plugin test, clear-flow
 EXPECT_SESSIONS_PY=128 # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.
