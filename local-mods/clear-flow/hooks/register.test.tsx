@@ -465,6 +465,29 @@ test('the rule above an answer keeps its own line on the screen, the model gets 
   expect(w.notes[0]!).toContain(`Handoff\n${rule}\nResult.`)
 })
 
+const SIZE = 'CLEAR \u00b7 ~487K tokens \u00b7 is bitti \u00b7 handoff 15:06 \u00b7 /p/x-handoff.md'
+
+test('the size line of the cleared conversation stays behind, for the user and for the model', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  await $.turn.complete(end({ answer: `Result.\n\nCLEAR yazma.\n\nSenden: yok.\n\n${SIZE}` }))
+  await clearWith($, w, 'go')
+  const ui = await placed($, w.rows[0]!)
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe('Result.\n\nCLEAR yazma.\n\nSenden: yok.')
+  await ui.unmount()
+  expect(w.notes[0]!).not.toContain('487K')
+  expect(w.notes[0]!).toContain('Senden: yok.')
+})
+
+test('a turn that ended with the size line alone: the answer before it is carried', async ($, on) => {
+  const w = world($, on, { flag: READY, saved: `The answer.\n\n${SIZE}` })
+  await $.turn.complete(end({ answer: 'an older answer' }))
+  await $.turn.complete(end({ answer: SIZE }))
+  await clearWith($, w, 'go')
+  const ui = await placed($, w.rows[0]!)
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe('The answer.')
+  await ui.unmount()
+})
+
 test('control characters leave the text, a row of another plugin stays alone', async ($, on) => {
   const w = world($, on, { flag: READY })
   await $.turn.complete(end({ answer: 'a\r\n\u001b[1mb\tc' }))

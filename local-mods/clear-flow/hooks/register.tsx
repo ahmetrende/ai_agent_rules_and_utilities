@@ -55,6 +55,12 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g
 const RULE = /\n*^(\u2501{5,})[ \t]*\n+/m
 const forDisplay = (text: string) => text.replace(RULE, '\n\n$1\n\n').replace(/^\n+/, '')
 
+// The line that hooks/context-pressure.sh asks for at the end of a reply: "CLEAR · ~487K tokens ·
+// ...". It is about the cleared conversation: in the new one the old size looked like the size of
+// the new conversation (the user, 2026-12-28). Same pattern as in that hook.
+const SIZE_LINE = /^(?:CLEAR|COMPACT)(?:[^A-Za-z\n][^\n]*)?~ ?[0-9]+K[^\n]*(?:\n|$)/gm
+const withoutSize = (text: string) => text.replace(SIZE_LINE, '').trimEnd()
+
 // The clear that runs now. text: the message to send after it, or null. moves: the value of
 // `moves` when the session ended, null while it has not ended.
 type Job = { text: string | null; moves: number | null }
@@ -101,13 +107,15 @@ const look = async ($: EngineInterface, at: number) => {
   if (moves === at && !job) await show($, value)
 }
 
-// The last answer. After a reload of the mod it is read from the conversation.
+// The last answer, without the size line. It is read from the conversation after a reload of the
+// mod, and when the turn ended with the size line alone: the Stop hook asked for that line after
+// the answer (11 of 76 ended sessions, 2026-12-28).
 const lastAnswer = async ($: EngineInterface): Promise<string> => {
   if (answer) return answer
   try {
-    const rows = await $.session.messages({ last: 20 })
+    const rows = await $.session.messages({ last: 40 })
     if ('deny' in rows) return ''
-    return rows.filter(row => row.role === 'assistant' && row.text.trim()).at(-1)?.text ?? ''
+    return rows.filter(row => row.role === 'assistant').map(row => withoutSize(row.text)).filter(text => text.trim()).at(-1) ?? ''
   } catch {
     return ''
   }
@@ -225,7 +233,11 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     if (e.agentId !== undefined) return out
-    if (e.answer.trim()) answer = e.answer
+    if (e.answer.trim()) {
+      answer = withoutSize(e.answer)
+      // Now, not at the clear: a typed /clear takes the conversation away first.
+      if (!answer.trim()) answer = await lastAnswer($)
+    }
     const at = moves
     await look($, at)
     for (const ms of LOOK_AGAIN_MS) $.clock.after(ms, () => look($, at))

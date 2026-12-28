@@ -37,6 +37,7 @@ Terminalde `/clear` Claude Code'u kapatmaz. Not hazırsa mod orada `/clear` sonr
 Mod temizlemeden önceki son cevabı yeni konuşmanın başına aynen koyar. Satırın başlığı "Clear'dan önceki son cevap" olur. İki düğme ve `/devam` bunu yapar.
 
 - Claude aynı metni not olarak alır. Bu yüzden eski cevaptaki maddeye yeni oturumda cevap verebilirsin. Örnek: "1: evet".
+- Cevabın sonundaki `CLEAR · ~487K tokens · ...` satırı taşınmaz. O sayı eski konuşmanın boyutudur.
 - Uygulama satırı çizemezse Claude ilk cevabına bu metinle başlar.
 - Satır yalnız ekrandadır. Claude Code yeniden başlayınca kaybolur. Eski konuşmanın tamamı transcript dosyasında kalır.
 - Desktop'ta elle yazılan `/clear` Claude Code'u kapatır. O yolda satır çıkmaz.
