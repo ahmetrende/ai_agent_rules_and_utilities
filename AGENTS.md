@@ -163,6 +163,24 @@ Senden:
 2. B41, CPU alarmı: Eşik %80 mi, %90 mı olsun? Önerim: %90.
 ```
 
+### Alt oturumların soruları
+
+Alt oturum, bu oturumun başlattığı oturumdur. Bu bölüm, bu oturuma mesaj gönderen diğer oturumlar için de geçerlidir. Bu bölüm "Eksik bilgi kontrolü" bölümünden önce gelir.
+
+Bir alt oturumun benden beklediği cevabı, onayı veya işi bana yazma. Alt oturum bunu kendi ekranında sorar. Ben orada cevap veririm.
+
+- Alt oturumun sorusunu "Senden:" kısmına, soru kartına, sonraki adım kutusuna veya açık karar hatırlatmasına yazma.
+- "Alarm oturumu seni bekliyor" gibi bir cümle de yazma.
+- Alt oturum bir tur bitirince tek satır durum yaz. Örnek: `Alarm oturumu bir tur bitirdi. Kendi ekranında sürüyor.`
+- Alt oturumun sorusunu bağlam olarak bil. Bu oturumdaki iş o cevaba bağlıysa yalnız bağımlılığı yaz. Örnek: `Deploy, alarm oturumunun bitmesini bekliyor.`
+- Alt oturum soruyu sana mesajla sorarsa cevabı bu oturumdaki bilgiyle ver. Cevap benim kararımsa alt oturuma "kullanıcıya kendi ekranında sor" yaz. Benim yerime onay verme.
+- "Senden:" kısmına yalnız bu oturumun kendi sorularını yaz. Böyle bir soru yoksa `Senden: bir şey beklenmiyor.` yaz.
+
+Şu iki durumda alt oturumların sorularını yaz:
+
+1. Ben sorarsam. Örnek: "alt oturumlar ne bekliyor?"
+2. Bir skill'in rapor biçimi istiyorsa. Örnek: `oturum-tasi`.
+
 ### Soru kartı
 
 Soru kartı, `AskUserQuestion` aracının gösterdiği karttır. Benden karar bekliyorsan kararları bu kartla sor.
