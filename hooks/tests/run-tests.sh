@@ -2022,6 +2022,31 @@ good_env 10 60; run context-pressure.sh "$(stop_json "$(tline "$HF")" | jq -c '.
 t_false "a background list that is no list: not ready" test -e "$(ready)"
 t_has "a background list that is no list: logged" "$(cat "$LOGF" 2>/dev/null)" "background list not readable"
 
+# The watch that a published artifact arms never ends: it does not hold the file back
+# (2026-12-30: the row was missing in every session that had published a page). A job of the
+# Monitor tool has a command and counts as running work.
+WATCH='{id:"s1", type:"monitor", status:"running", description:"live updates for artifact https://claude.ai/artifact/abc (auto-armed on publish)"}'
+# Single quotes around the jq text: bash 3.2 loses \" inside "$(... "...")".
+watch_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = ['"$WATCH"']')"; }
+monitor_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = ['"$WATCH"' + {command: "tail -f x"}]')"; }
+watch_agent_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = ['"$WATCH"', {id:"a2", type:"subagent", status:"running"}]')"; }
+good_env 10 60; watch_stop "$(tline "$HF")"
+t_eq "artifact watch and CLEAR: silent" "$OUT" ""
+t_eq "artifact watch: ready" "$(rj .handoff)" "$HF"
+t_false "artifact watch: no held file" test -e "$(held)"
+t_has "artifact watch: logged" "$(cat "$LOGF" 2>/dev/null)" "artifact watcher not counted in $SID: x1"
+good_env 10 60; monitor_stop "$(tline "$HF")"
+t_false "Monitor job with the same words: not ready" test -e "$(ready)"
+t_eq "Monitor job: the held file names the kind" "$(jq -r .kinds "$(held)" 2>/dev/null)" "monitor:running"
+good_env 10 60; run context-pressure.sh "$(stop_json "$(tline "$HF")" | jq -c '.background_tasks = [{id:"s1", type:"monitor", status:"running", description:"another watch"}]')"
+t_false "a monitor with other words: not ready" test -e "$(ready)"
+good_env 10 60; watch_agent_stop "$(tline "$HF")"
+t_false "artifact watch and a running agent: not ready" test -e "$(ready)"
+t_eq "artifact watch and a running agent: only the agent holds" "$(jq -r .kinds "$(held)" 2>/dev/null)" "subagent:running"
+good_env 10 60; run context-pressure.sh "$(stop_json "$(tline "$HF")" | jq -c '.background_tasks = ["x"]')"
+t_false "a background entry that is no object: not ready" test -e "$(ready)"
+t_eq "a background entry that is no object: held" "$(jq -r .kinds "$(held)" 2>/dev/null)" "task:?"
+
 # The second end after a reply that was sent back: no second block, the notes decide.
 good_env 10 60; stop_run "$(tline "$HF")" true
 t_true "second end with good notes: ready" test -f "$(ready)"
@@ -2058,6 +2083,8 @@ work_env; bg_stop "Ajan çalışıyor."
 t_eq "work without the line, background work: silent" "$OUT" ""
 work_env; cron_stop "Bir sonraki kontrol 20 dakika sonra."
 t_eq "work without the line, scheduled wake-up: silent" "$OUT" ""
+work_env; watch_stop "İş bitti."
+t_eq "work without the line, artifact watch: block" "$(dec_of)" "block"
 # Work that the notes need not name (a read-only command): the model may leave the notes, and
 # the line in the second end says that they are current.
 good_env 300 60; turec $(( $(now) - 30 )) Bash '{"command":"git log -1"}' >> "$TR"; stop_run "Son commit b84e512."

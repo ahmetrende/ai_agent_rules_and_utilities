@@ -17,6 +17,10 @@ import type { Last, Ready } from '../types'
 // that it starts, and clears when the ready file is there. One request for each /devam: the wait
 // ends with a clear or with one toast. Every prompt that is not the mod's own ends the wait.
 //
+// Ready notes and running background work (2026-12-30): the Stop hook writes
+// <state>/<session id>.held and no ready file. The mod then draws the row without buttons and
+// with the reason. Before that, the screen did not say why no button came.
+//
 // Why the mod clears the session itself: in the Desktop app a typed /clear ends the Claude
 // Code process, and only a new message starts it again (239 of 239 clears in the app's log).
 // $.command.run({ command: 'clear' }) clears inside the process: the variables here stay, the
@@ -58,9 +62,15 @@ const ASKED = 'Devir notu güncel değil. Önce not yazılıyor, sonra oturum ke
 const NO_NOTE = 'Devir notu yazılamadı, oturum temizlenmedi.'
 const NO_ASK = 'Devir notu isteği gitmedi, oturum temizlenmedi.'
 // The Stop hook found the notes ready, but running background work or a scheduled wake-up
-// holds the clear back (<state>/<session id>.held of hooks/context-pressure.sh).
+// holds the clear back (<state>/<session id>.held of hooks/context-pressure.sh). Some of that
+// work never ends (a /loop, a long watch). "İş bitince /devam yaz" alone gave the user no next
+// step there (2026-12-30: "yine tokenlar düşmedi"). So the text names /clear too.
+const NO_WAIT = 'Beklemeden temizlemek için /clear, sonra "devam" yaz.'
 const held = (kinds: string) =>
-  `Notlar hazır, ama arka planda iş sürüyor${kinds ? ` (${kinds})` : ''}. Oturum temizlenmedi. İş bitince /devam yaz.`
+  `Notlar hazır, ama arka planda iş sürüyor${kinds ? ` (${kinds})` : ''}. Oturum temizlenmedi. İş bitince /devam yaz. ${NO_WAIT}`
+// The same reason in the row above the prompt, where the buttons would be.
+const heldRow = (kinds: string) =>
+  `Clear düğmesi yok: arka planda iş sürüyor${kinds ? ` (${kinds})` : ''}. İş bitince /devam yaz. ${NO_WAIT}`
 // After the end of the note turn: look for the ready file now and after these times. Longer
 // than LOOK_AGAIN_MS, because a miss here ends the wait with a toast.
 const NOTE_LOOK_MS = [1_000, 3_000, 8_000]
@@ -94,6 +104,9 @@ type Job = { text: string | null; moves: number | null; before: string }
 type Wait = { text: string; before: string; isAsked: boolean; isStarted: boolean }
 
 const ready = atom({ plugin: 'clear-flow', key: 'ready' } as const, null)
+
+// What holds the clear back while the notes are ready: the kinds of the held file, or null.
+const heldBy = atom({ plugin: 'clear-flow', key: 'heldBy' } as const, null)
 
 const last = atom({ plugin: 'clear-flow', key: 'last' } as const, null)
 
@@ -152,12 +165,17 @@ const fail = ($: EngineInterface, text: string) => {
   $.ui.log(text)
 }
 
-const show = ($: EngineInterface, value: Ready | null) => update($, ready, () => value)
+const show = async ($: EngineInterface, value: Ready | null, why: string | null = null) => {
+  await update($, ready, () => value)
+  await update($, heldBy, () => why)
+}
 
-// Read the file and show the row, unless something moved on since.
+// Read the files and show the row, unless something moved on since. Without a ready file the
+// row says what holds the clear back, when the Stop hook wrote that.
 const look = async ($: EngineInterface, at: number) => {
   const value = await readReady($)
-  if (moves === at && !job) await show($, value)
+  const why = value === null ? await readHeld($) : null
+  if (moves === at && !job) await show($, value, why)
 }
 
 // The last answer, without the size line. It is read from the conversation after a reload of the
@@ -307,6 +325,8 @@ const settle = async ($: EngineInterface, mine: Wait, at: number, isLast: boolea
   if (wait !== mine) return
   wait = null
   fail($, kinds === null ? NO_NOTE : held(kinds))
+  // The toast is gone after seconds: the row keeps the reason on the screen.
+  if (kinds !== null && moves === at && !job) await show($, null, kinds)
 }
 
 const hhmm = (epoch: number) => new Date((epoch + TR_OFFSET_S) * 1000).toISOString().slice(11, 16)
@@ -423,9 +443,18 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || e.props.isWorking || e.props.view.agentId !== undefined) return next(e)
     const value = await read($, ready)
-    if (value === null || e.props.hasSurvey || e.props.isWorking || e.props.view.agentId !== undefined) return next(e)
+    const why = value === null ? await read($, heldBy) : null
+    if (value === null && why === null) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
+    if (value === null) {
+      return (
+        <Box gap="sm">
+          <Text dimColor>{heldRow(why ?? '')}</Text>
+        </Box>
+      )
+    }
     const size = value.tokens === null ? '' : `~${Math.round(value.tokens / 1000)}K · `
     return (
       <Box gap="sm">

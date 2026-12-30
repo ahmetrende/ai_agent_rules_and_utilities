@@ -62,8 +62,9 @@
 # COMPACT line), the hook writes <state>/<session>.ready: {"handoff", "written", "tokens",
 # "ts"}. The clear-flow mod draws its buttons from that file. Every other event of the main
 # thread removes it. When only running background work or a wake-up holds the file back, the
-# hook writes <state>/<session>.held: {"kinds", "ts"}, and the mod shows that reason. Local slash commands such as /devam run no UserPromptSubmit hook (tested
-# with 2.1.354), so /devam still finds the file.
+# hook writes <state>/<session>.held: {"kinds", "ts"}, and the mod shows that reason. The
+# watch that a published artifact arms is no such work (JQ_BG). Local slash commands such as
+# /devam run no UserPromptSubmit hook (tested with 2.1.354), so /devam still finds the file.
 # A turn that an event started (the result of background work) counts as work when the notes
 # are older. Not sent back: a long task, running background work, a scheduled wake-up, and a
 # reply that asks the user for the words "Devir notlarını yaz" (auto mode denied the write of a
@@ -808,7 +809,8 @@ stop_check() {
         return 0
     fi
     # Work in the background and scheduled wake-ups (/loop, CronCreate) start the next turn.
-    # Work that ended starts no turn, so it does not count (JQ_BG).
+    # Work that ended starts no turn, so it does not count. The watch of a published artifact
+    # never ends, so it does not count either (JQ_BG).
     bg=$(jq -r "$JQ_BG"'(live | length) + ((.session_crons // []) | length)' <<<"$input" 2>/dev/null)
     [[ $bg =~ $re_num ]] || log "stop: background list not readable in $(clean "$session" 60)"
     size=$(transcript_ctx "$transcript")
@@ -847,6 +849,8 @@ stop_check() {
         write_ready
         n=$(jq -r "$JQ_BG"'gone | kinds' <<<"$input" 2>/dev/null)
         [ -n "$n" ] && log "stop: ended background work not counted in $(clean "$session" 60): $(clean "$n" 200)"
+        n=$(jq -r "$JQ_BG"'watchers | length' <<<"$input" 2>/dev/null)
+        [[ $n =~ $re_num ]] && [ "$n" -gt 0 ] && log "stop: artifact watcher not counted in $(clean "$session" 60): x$n"
     elif [[ $bg =~ $re_num ]]; then
         write_held
     fi
@@ -1093,10 +1097,17 @@ EOF
 # Background work of a Stop payload. Each entry of background_tasks has a type and a status
 # ({"type":"subagent","status":"running"} seen with CLI 2.1.355). Work that ended cannot start
 # a turn: live leaves it out. kinds: type and status of the entries, never their description.
+# watcher: the watch that the artifact server arms by itself when a page is published. Seen
+# 2026-12-30 with CLI 2.1.355: {"id","type":"monitor","status":"running","description":"live
+# updates for artifact <url> (auto-armed on publish)"}. It runs for as long as the process
+# does. So it held every clear back in a session that published a page. live leaves it out
+# (decision of the user, 2026-12-30). A job of the Monitor tool has a "command" and counts.
 JQ_BG='
 def ended: type == "object" and ((.status // "" | tostring) as $s | ["completed", "failed", "killed", "stopped"] | index($s) != null);
-def live: [(.background_tasks // [])[] | select(ended | not)];
+def watcher: type == "object" and .type == "monitor" and (has("command") | not) and ((.description // "" | tostring) | startswith("live updates for artifact"));
+def live: [(.background_tasks // [])[] | select((ended or watcher) | not)];
 def gone: [(.background_tasks // [])[] | select(ended)];
+def watchers: [(.background_tasks // [])[] | select((ended | not) and watcher)];
 def kinds: map(if type == "object" then "\(.type // "task"):\(.status // "?")" else "task:?" end) | join(", ");
 '
 HANDOFF_WRITE_RE='yaz|yenile|güncelle|hazırla|oluştur|kaydet|kayded'

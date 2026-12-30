@@ -8,6 +8,9 @@ type Kit = Parameters<TestBody>[0]
 const SID = 'aaaaaaaa-0000-4000-8000-000000000001'
 const NEW = 'bbbbbbbb-0000-4000-8000-000000000002'
 const FLAG = `/home/u/.claude/hooks/state/${SID}.ready`
+// What the Stop hook writes when the notes are ready and running background work holds the clear back.
+const HELD = `/home/u/.claude/hooks/state/${SID}.held`
+const HELD_ROW = 'Clear düğmesi yok: arka planda iş sürüyor (subagent:running). İş bitince /devam yaz. Beklemeden temizlemek için /clear, sonra "devam" yaz.'
 // 2026-12-27 11:42 UTC is 14:42 in Turkey.
 const READY = { handoff: '/p/.claude/x-handoff.md', written: Date.parse('2026-12-27T11:42:00Z') / 1000, tokens: 349_600, ts: 1 }
 const GO = 'devam (kullanıcı "Clear yap ve devam et" düğmesine bastı)'
@@ -119,6 +122,8 @@ const labels = async (ui: any) => {
   for (const key of ['go', 'wait']) if (await ui.find({ key })) out.push(key)
   return out
 }
+// True when the row says what holds the clear back.
+const hasReason = async (ui: any, text = /arka planda/) => Boolean(await ui.find({ type: 'Text', text }))
 
 test('ready notes: the row has the size, the write time and two buttons, on every surface', async ($, on) => {
   world($, on, { flag: READY })
@@ -168,6 +173,82 @@ test('a survey, a running turn or the transcript of an agent: no row', async ($,
     expect(await labels(ui)).toEqual([])
     await ui.unmount()
   }
+})
+
+// Ready notes that running background work holds back: the row says so, where the buttons would
+// be (2026-12-30: no button came and nothing on the screen said why).
+test('a held file and no flag: the row gives the reason, without buttons', async ($, on) => {
+  const w = world($, on)
+  w.disk.set(HELD, JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
+  await $.turn.complete(end())
+  for (const surface of ['terminal', 'desktop']) {
+    const ui = await mount($, {}, surface)
+    expect((await ui.find({ type: 'Text', text: /arka planda/ }))?.text).toBe(HELD_ROW)
+    expect(await labels(ui)).toEqual([])
+    await ui.unmount()
+  }
+})
+
+test('a held file without kinds or a broken one: a reason without brackets, or no row', async ($, on) => {
+  const w = world($, on)
+  w.disk.set(HELD, JSON.stringify({ ts: 1 }))
+  await $.turn.complete(end())
+  let ui = await mount($)
+  expect((await ui.find({ type: 'Text', text: /arka planda/ }))?.text).toBe('Clear düğmesi yok: arka planda iş sürüyor. İş bitince /devam yaz. Beklemeden temizlemek için /clear, sonra "devam" yaz.')
+  await ui.unmount()
+  w.disk.set(HELD, '{"kinds": "sub')
+  await $.turn.complete(end())
+  ui = await mount($)
+  expect(await hasReason(ui)).toBe(false)
+  await ui.unmount()
+})
+
+test('a flag wins over a held file: the buttons, not the reason', async ($, on) => {
+  const w = world($, on, { flag: READY })
+  w.disk.set(HELD, JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
+  await $.turn.complete(end())
+  const ui = await mount($)
+  expect(await labels(ui)).toEqual(['go', 'wait'])
+  expect(await hasReason(ui)).toBe(false)
+  await ui.unmount()
+})
+
+test('the reason goes away with a prompt, a new turn, a survey and a running turn', async ($, on) => {
+  const w = world($, on)
+  w.disk.set(HELD, JSON.stringify({ kinds: 'monitor:running', ts: 1 }))
+  await $.turn.complete(end())
+  for (const props of [{ hasSurvey: true }, { isWorking: true }, { view: { agentId: 'a1' } }]) {
+    const ui = await mount($, props)
+    expect(await hasReason(ui)).toBe(false)
+    await ui.unmount()
+  }
+  let ui = await mount($)
+  expect(await hasReason(ui, /monitor:running/)).toBe(true)
+  await ui.unmount()
+  await $.prompt.submit(typed('soru'))
+  ui = await mount($)
+  expect(await hasReason(ui)).toBe(false)
+  await ui.unmount()
+  await $.turn.complete(end())
+  await $.turn.start({ text: '', turnId: 't2' })
+  await w.clock.advance(5_000)
+  ui = await mount($)
+  expect(await hasReason(ui)).toBe(false)
+  await ui.unmount()
+})
+
+test('the work ended and the hook wrote the flag: the buttons replace the reason', async ($, on) => {
+  const w = world($, on)
+  w.disk.set(HELD, JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
+  await $.turn.complete(end())
+  await $.turn.start({ text: '', turnId: 't2' })
+  w.disk.delete(HELD)
+  w.disk.set(FLAG, JSON.stringify(READY))
+  await $.turn.complete(end({ turnId: 't2' }))
+  const ui = await mount($)
+  expect(await labels(ui)).toEqual(['go', 'wait'])
+  expect(await hasReason(ui)).toBe(false)
+  await ui.unmount()
 })
 
 test('the Stop hook writes the flag late: the row comes with a later look', async ($, on) => {
@@ -368,13 +449,13 @@ test('after a reload the row comes back from the flag', async ($, on) => {
 test('the state folder: CTX_PRESSURE_STATE_DIR, then CLAUDE_CONFIG_DIR, then HOME', async ($, on) => {
   const w = world($, on, { env: { HOME: '/home/u', CLAUDE_CONFIG_DIR: '/cfg' } })
   await $.turn.complete(end())
-  expect(w.reads).toEqual([`/cfg/hooks/state/${SID}.ready`])
+  expect(w.reads).toEqual([`/cfg/hooks/state/${SID}.ready`, `/cfg/hooks/state/${SID}.held`])
 })
 
 test('the state folder of the hook tests', async ($, on) => {
   const w = world($, on, { env: { HOME: '/home/u', CLAUDE_CONFIG_DIR: '/cfg', CTX_PRESSURE_STATE_DIR: '/st' } })
   await $.turn.complete(end())
-  expect(w.reads).toEqual([`/st/${SID}.ready`])
+  expect(w.reads).toEqual([`/st/${SID}.ready`, `/st/${SID}.held`])
 })
 
 // The last answer after a clear: the old conversation leaves the screen, and the answer that the
@@ -581,12 +662,17 @@ test('ready notes that background work holds back: the toast gives that reason, 
   await devam($)
   await w.clock.advance(100)
   await noteTurn($, w, null)
-  w.disk.set(FLAG.replace(/\.ready$/, '.held'), JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
+  w.disk.set(HELD, JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
   await w.clock.advance(20_000)
   expect(w.calls).toEqual([`prompt ${ASK}`])
   expect(w.toasts).toEqual([
-    'Notlar hazır, ama arka planda iş sürüyor (subagent:running). Oturum temizlenmedi. İş bitince /devam yaz.',
+    'Notlar hazır, ama arka planda iş sürüyor (subagent:running). Oturum temizlenmedi. İş bitince /devam yaz. Beklemeden temizlemek için /clear, sonra "devam" yaz.',
   ])
+  // The toast is gone after seconds: the row keeps the reason.
+  const ui = await mount($)
+  expect((await ui.find({ type: 'Text', text: /arka planda/ }))?.text).toBe(HELD_ROW)
+  expect(await labels(ui)).toEqual([])
+  await ui.unmount()
 })
 
 test('the notes are not written: one toast, no clear and no second request', async ($, on) => {

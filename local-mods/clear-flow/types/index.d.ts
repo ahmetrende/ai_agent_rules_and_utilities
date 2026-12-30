@@ -8,6 +8,8 @@ export type Last = { id: string; text: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    'clear-flow': { ready: Ready | null; last: Last | null }
+    // heldBy: the kinds of running background work that hold the clear back while the notes
+    // are ready (<state>/<session id>.held of that hook), or null.
+    'clear-flow': { ready: Ready | null; last: Last | null; heldBy: string | null }
   }
 }

@@ -24,8 +24,16 @@ Mod yalnız düğmeye basınca veya `/devam` yazınca temizler. Temizlemeden hem
 ## Satır ne zaman çıkmaz
 
 - Not yok, eksik veya son işten eski.
-- Arka planda iş sürüyor veya zamanlanmış bir uyanma var (`/loop`). O iş temizlikten sonra da sürerdi.
 - Tur sürüyor.
+
+## Düğmesiz satır
+
+Not hazırken arka planda iş sürüyorsa satır düğmesiz çıkar ve nedeni yazar. Örnek: "Clear düğmesi yok: arka planda iş sürüyor (subagent:running). İş bitince /devam yaz. Beklemeden temizlemek için /clear, sonra "devam" yaz."
+
+- Bazı işler bitmez. Örnek: `/loop` veya uzun bir izleme. O zaman `/clear` yaz, sonra "devam" yaz. Not hazır olduğu için iş nottan sürer. Arka plandaki iş `/clear` sonrasında da sürebilir. O zaman sonucu yeni konuşmaya düşer.
+- Sayılan işler: çalışan agent, arka plan komutu, Monitor aracının işi ve zamanlanmış uyanma (`/loop`). Bu işler temizlikten sonra da sürer. Sonuçları yeni konuşmaya düşer.
+- Biten iş sayılmaz.
+- Yayınlanan bir artifact'in canlı izleyicisi sayılmaz. Bu izleyici oturum açık kaldıkça çalışır. Temizlikten sonra gelen artifact yorumu yeni konuşmada tur başlatır.
 
 Notun hazır olduğunu `hooks/context-pressure.sh` belirler. Hook, tur biterken `~/.claude/hooks/state/<session_id>.ready` dosyasını yazar. Oturumdaki sonraki olay dosyayı siler.
 
