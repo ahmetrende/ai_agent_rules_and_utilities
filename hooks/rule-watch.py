@@ -24,9 +24,11 @@
    characters of the answer).
 
 4. Short answer note (UserPromptSubmit). Each prompt gets a short note that asks for a short
-   first answer, unless the prompt asks for details (DETAIL_RX). A Stop check that sent long
-   answers back ran on 2026-12-28 only: the long answer stayed on the screen, so the user saw
-   two answers and turned it off.
+   first answer, unless the prompt asks for details (DETAIL_RX). A turn that the report of a
+   session this one started begins gets a different note: one status line, no bullets. The
+   prompt of that turn, without its reminders, starts with <side-sessions-event>. A Stop
+   check that sent long answers back ran on 2026-12-28 only: the long answer stayed on the
+   screen, so the user saw two answers and turned it off.
 
 "rule-watch.py --report [DAYS]" prints the counts of both logs for the last DAYS days
 (default 7). It writes nothing.
@@ -77,6 +79,20 @@ SHORT_NOTE = (
     "file inventory: name the main point and leave the rest out, the user asks for more. Still keep every error, "
     "risk, unverified fact, user task and limiting condition. Requested content (code, text, a script) stays "
     "complete. Do not mention this note."
+)
+# The turn that the app starts when a session this one started ends a turn. Its prompt holds
+# reminders with the report of that session, then the event text. AGENTS.md asks for one
+# status line there (section "Alt oturumların soruları"). Before 2026-12-30 this turn got
+# SHORT_NOTE, which asks for up to 3 bullets. The prompt holds the reminders too: in 66 such
+# turns of 3 days, none of the 6 with a detail word in the report got SHORT_NOTE.
+REMINDER_RX = re.compile(r"<system-reminder>[\s\S]*?</system-reminder>")
+SIDE_EVENT_TAG = "<side-sessions-event>"
+SIDE_NOTE = (
+    "Answer length (rule-watch hook): a session that you started began this turn. The user sent no message. Write "
+    "the body of the answer as one status line: the name of that session and its result in a few words. Do not "
+    "write bullets. Do not write the answer, the approval or the task that the session wants from the user. You "
+    "can write a second short line in two cases only. Case 1: the result unblocks a step of your own work. Case "
+    "2: your own work has an error or a risk. The other format rules stay. Do not mention this note."
 )
 
 NOTE_HEAD = (
@@ -281,8 +297,11 @@ def rule_change(payload, session):
 def on_prompt(payload, session):
     notes = [rule_change(payload, session)]
     prompt = payload.get("prompt")
-    if isinstance(prompt, str) and prompt.strip() and not DETAIL_RX.search(prompt):
-        notes.append(SHORT_NOTE)
+    if isinstance(prompt, str) and prompt.strip():
+        if REMINDER_RX.sub("", prompt).lstrip().startswith(SIDE_EVENT_TAG):
+            notes.append(SIDE_NOTE)
+        elif not DETAIL_RX.search(prompt):
+            notes.append(SHORT_NOTE)
     text = "\n\n".join(note for note in notes if note)
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}},

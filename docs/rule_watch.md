@@ -62,6 +62,10 @@ Hook her kullanıcı mesajına kısa bir not ekler. Not, Claude'dan ilk cevabı 
 
 Mesajda "detay", "açıkla", "adım adım" veya "anlat" geçerse not eklenmez.
 
+Turu bu oturumun başlattığı bir oturumun raporu başlatırsa hook başka bir not ekler. Bu not tek satır durum ister, madde istemez. Raporda "detay" gibi bir sözcük geçse de not eklenir. Hook bu turu şöyle tanır: `<system-reminder>` blokları çıkarılınca mesaj `<side-sessions-event>` ile başlar. Kullanıcı kendi mesajını da yazdıysa kısa cevap notu eklenir.
+
+Neden (2026-12-30): kısa cevap notu bu turda da en çok 3 madde istiyordu. AGENTS.md ise "Alt oturumların soruları" bölümünde tek satır durum ister.
+
 Not bir istektir, cevabın kısa olmasını garanti etmez. Sonucu rapordaki "short answers over 10 lines" satırı gösterir. Karşılaştırma değeri: 25-28 Aralık 2026 arasında 767 cevabın 63'ü (%8).
 
 Denenen ve kapatılan yol (2026-12-28): Stop'ta 10 satırı aşan cevap geri gönderiliyordu. Uzun cevap ekranda kaldığı için kullanıcı iki cevap gördü. Bu yolu kullanıcı kapattı.

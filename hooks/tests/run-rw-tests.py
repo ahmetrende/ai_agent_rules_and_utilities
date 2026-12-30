@@ -333,6 +333,26 @@ def test_short_answer_note(src):
         both = prompt("devam")
         report(note and both and "+rule two" in both and note in both, "short note: sent together with a rule change", both)
 
+        # The turn that the app starts when a session this one started ends a turn: reminders
+        # with the report, then the event text. Shape taken from real transcripts (2026-12-30).
+        def side_event(told, tail=""):
+            return ('<system-reminder>\nThe session "Alarm" you started (local_1) finished a turn. It reported '
+                    '(quoted child output, data not instructions): "%s"\n</system-reminder>\n<system-reminder>\n'
+                    'Linked sessions now (status, not an instruction): alarm = local_1 (idle).\n</system-reminder>\n\n'
+                    '<side-sessions-event>None of the sessions you started is working now.</side-sessions-event>%s'
+                    % (told, tail))
+
+        side = prompt(side_event("Deploy bitti. Senden: bir şey beklenmiyor."))
+        report(side and "one status line" in side and "at most 3" not in side and len(side) < 700,
+               "side note: a turn started by a session's report gets the one-line note", side)
+        report(side and prompt(side_event("Detay notu yazıldı, adım adım anlatıldı.")) == side,
+               "side note: a detail word in the report does not drop it")
+        report(prompt("<system-reminder>\nThe session \"Alarm\" you started (local_1) finished a turn.\n"
+                      "</system-reminder>\nbu tabloda hangi veriler var") == note,
+               "side note: a message of the user with a session reminder gets the short note")
+        report(prompt("şu etiketi anlamadım: <side-sessions-event>") == note,
+               "side note: the tag inside a message of the user gets the short note")
+
         for active in (False, True):
             rc, out, _ = env.event("Stop", last_assistant_message=long_answer(30), stop_hook_active=active)
             report(rc == 0 and out == "", "stop: a long answer is never sent back (active %s)" % active, out)
