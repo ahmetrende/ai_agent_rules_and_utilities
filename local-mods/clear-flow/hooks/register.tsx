@@ -57,6 +57,10 @@ const CLEARING = 'Oturum temizleniyor. İş devir notundan sürecek.'
 const ASKED = 'Devir notu güncel değil. Önce not yazılıyor, sonra oturum kendiliğinden temizlenecek.'
 const NO_NOTE = 'Devir notu yazılamadı, oturum temizlenmedi.'
 const NO_ASK = 'Devir notu isteği gitmedi, oturum temizlenmedi.'
+// The Stop hook found the notes ready, but running background work or a scheduled wake-up
+// holds the clear back (<state>/<session id>.held of hooks/context-pressure.sh).
+const held = (kinds: string) =>
+  `Notlar hazır, ama arka planda iş sürüyor${kinds ? ` (${kinds})` : ''}. Oturum temizlenmedi. İş bitince /devam yaz.`
 // After the end of the note turn: look for the ready file now and after these times. Longer
 // than LOOK_AGAIN_MS, because a miss here ends the wait with a toast.
 const NOTE_LOOK_MS = [1_000, 3_000, 8_000]
@@ -111,17 +115,41 @@ const parse = (text: string): Ready | null => {
   }
 }
 
+// A state file of the Stop hook for a session. Throws when the id is not safe or the file is
+// missing.
+const readState = async ($: EngineInterface, suffix: string, sessionId?: string): Promise<string> => {
+  const id = sessionId ?? (await $.session.id())
+  if (!SID.test(id)) throw new Error('unsafe session id')
+  const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
+  const state = (await $.env.get('CTX_PRESSURE_STATE_DIR')) || `${cfg}/hooks/state`
+  return $.fs.read(`${state}/${id}.${suffix}`)
+}
+
 // The ready file of a session, or null when it is missing, broken or cannot be read.
 const readReady = async ($: EngineInterface, sessionId?: string): Promise<Ready | null> => {
   try {
-    const id = sessionId ?? (await $.session.id())
-    if (!SID.test(id)) return null
-    const cfg = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${(await $.env.get('HOME')) ?? ''}/.claude`
-    const state = (await $.env.get('CTX_PRESSURE_STATE_DIR')) || `${cfg}/hooks/state`
-    return parse(await $.fs.read(`${state}/${id}.ready`))
+    return parse(await readState($, 'ready', sessionId))
   } catch {
     return null
   }
+}
+
+// What holds the clear back, as the Stop hook wrote it, or null when it wrote no such file.
+const readHeld = async ($: EngineInterface): Promise<string | null> => {
+  try {
+    const o = JSON.parse(await readState($, 'held')) as { kinds?: unknown } | null
+    if (!o) return null
+    return typeof o.kinds === 'string' ? o.kinds.replace(CONTROL, '').slice(0, 200) : ''
+  } catch {
+    return null
+  }
+}
+
+// The end of a wait without a clear. The line stays in the transcript: a toast alone is gone
+// after seconds (2026-12-30: the user saw no reason on the screen).
+const fail = ($: EngineInterface, text: string) => {
+  $.ui.toast(text)
+  $.ui.log(text)
 }
 
 const show = ($: EngineInterface, value: Ready | null) => update($, ready, () => value)
@@ -253,7 +281,7 @@ const ask = async ($: EngineInterface, mine: Wait) => {
   $.ui.log(`${NAME}: note request not sent: ${failed.slice(0, 200)}`, { to: 'debug' })
   if (wait !== mine) return
   wait = null
-  $.ui.toast(NO_ASK)
+  fail($, NO_ASK)
 }
 
 const isBusy = async ($: EngineInterface): Promise<boolean> => {
@@ -271,13 +299,14 @@ const settle = async ($: EngineInterface, mine: Wait, at: number, isLast: boolea
   if (wait !== mine || moves !== at || job) return
   if ((await readReady($)) !== null) {
     wait = null
-    if (!(await start($, mine.text, mine.before))) $.ui.toast(NO_NOTE)
+    if (!(await start($, mine.text, mine.before))) fail($, NO_NOTE)
     return
   }
   if (!isLast || wait !== mine || moves !== at || (await isBusy($))) return
+  const kinds = await readHeld($)
   if (wait !== mine) return
   wait = null
-  $.ui.toast(NO_NOTE)
+  fail($, kinds === null ? NO_NOTE : held(kinds))
 }
 
 const hhmm = (epoch: number) => new Date((epoch + TR_OFFSET_S) * 1000).toISOString().slice(11, 16)

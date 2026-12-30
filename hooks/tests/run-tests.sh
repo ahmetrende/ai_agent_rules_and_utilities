@@ -1996,6 +1996,32 @@ good_env 10 60; cron_stop "$(tline "$HF")"
 t_eq "scheduled wake-up and CLEAR: silent" "$OUT" ""
 t_false "scheduled wake-up: not ready" test -e "$(ready)"
 
+# Why the ready file is missing goes to <state>/<session>.held: the clear-flow mod shows it
+# after a /devam. Work that ended cannot start a turn, so it does not hold the file back
+# (2026-12-30: a /devam wrote the notes and the session was not cleared).
+held() { printf '%s' "$S/$SID.held"; }
+ended_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = [{id:"a1", type:"subagent", status:"completed"}, {id:"b1", type:"shell", status:"killed"}]')"; }
+mixed_stop() { run context-pressure.sh "$(stop_json "$@" | jq -c '.background_tasks = [{id:"a1", type:"subagent", status:"completed", description:"gizli ad"}, {id:"a2", type:"subagent", status:"running", description:"gizli ad"}] | .session_crons = [{id:"c1"}]')"; }
+good_env 10 60; bg_stop "$(tline "$HF")"
+t_eq "background work: the held file names the kind" "$(jq -r .kinds "$(held)" 2>/dev/null)" "task:?"
+t_has "background work: logged" "$(cat "$LOGF" 2>/dev/null)" "no ready file: task:?"
+cp_run
+t_false "held: a prompt removes it" test -e "$(held)"
+good_env 10 60; ended_stop "$(tline "$HF")"
+t_eq "ended background work and CLEAR: silent" "$OUT" ""
+t_eq "ended background work: ready" "$(rj .handoff)" "$HF"
+t_false "ended background work: no held file" test -e "$(held)"
+t_has "ended background work: logged" "$(cat "$LOGF" 2>/dev/null)" "ended background work not counted"
+good_env 10 60; mixed_stop "$(tline "$HF")"
+t_false "running and ended work: not ready" test -e "$(ready)"
+t_eq "running and ended work: the running kind and the wake-up" "$(jq -r .kinds "$(held)" 2>/dev/null)" "subagent:running, scheduled wake-up x1"
+t_false "held: no description of the work" grep -q "gizli" "$(held)"
+good_env 10 60; stop_run "$(tline "$HF")"
+t_false "no background work: no held file" test -e "$(held)"
+good_env 10 60; run context-pressure.sh "$(stop_json "$(tline "$HF")" | jq -c '.background_tasks = 5')"
+t_false "a background list that is no list: not ready" test -e "$(ready)"
+t_has "a background list that is no list: logged" "$(cat "$LOGF" 2>/dev/null)" "background list not readable"
+
 # The second end after a reply that was sent back: no second block, the notes decide.
 good_env 10 60; stop_run "$(tline "$HF")" true
 t_true "second end with good notes: ready" test -f "$(ready)"

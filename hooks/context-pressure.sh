@@ -61,7 +61,8 @@
 # are ready (handoff, complete detail note, no work after them, no running background work, no
 # COMPACT line), the hook writes <state>/<session>.ready: {"handoff", "written", "tokens",
 # "ts"}. The clear-flow mod draws its buttons from that file. Every other event of the main
-# thread removes it. Local slash commands such as /devam run no UserPromptSubmit hook (tested
+# thread removes it. When only running background work or a wake-up holds the file back, the
+# hook writes <state>/<session>.held: {"kinds", "ts"}, and the mod shows that reason. Local slash commands such as /devam run no UserPromptSubmit hook (tested
 # with 2.1.354), so /devam still finds the file.
 # A turn that an event started (the result of background work) counts as work when the notes
 # are older. Not sent back: a long task, running background work, a scheduled wake-up, and a
@@ -771,6 +772,23 @@ write_ready() {
         || log "could not write the ready file of $(clean "$session" 60)"
 }
 
+# The notes are ready, but work in the background or a scheduled wake-up holds the clear back.
+# Write why to <state>/<session>.held and to the log: the clear-flow mod shows it after a
+# /devam (2026-12-30: a /devam wrote the notes, the session was not cleared, and nothing said
+# why). Uses the variables of stop_check.
+write_held() {
+    local f="${STATE_DIR:?}/${session:?}.held" kinds
+    kinds=$(jq -r "$JQ_BG"'((.session_crons // []) | length) as $c
+        | [(live | kinds), (if $c > 0 then "scheduled wake-up x\($c)" else "" end)]
+        | map(select(. != "")) | join(", ")' <<<"$input" 2>/dev/null)
+    kinds=$(clean "$kinds" 200)
+    log "stop: notes ready in $(clean "$session" 60), no ready file: ${kinds:-background work}"
+    mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
+    jq -n -c --arg k "$kinds" --argjson now "$(date +%s)" '{kinds: $k, ts: $now}' > "$f.tmp" 2>/dev/null \
+        && mv -f "$f.tmp" "$f" 2>/dev/null \
+        || log "could not write the held file of $(clean "$session" 60)"
+}
+
 # Stop: a reply is sent back at most once (stop_hook_active). When the notes are ready for a
 # clear, leave the ready file. Uses the globals of main.
 stop_check() {
@@ -790,7 +808,9 @@ stop_check() {
         return 0
     fi
     # Work in the background and scheduled wake-ups (/loop, CronCreate) start the next turn.
-    bg=$(jq -r '((.background_tasks // []) | length) + ((.session_crons // []) | length)' <<<"$input" 2>/dev/null)
+    # Work that ended starts no turn, so it does not count (JQ_BG).
+    bg=$(jq -r "$JQ_BG"'(live | length) + ((.session_crons // []) | length)' <<<"$input" 2>/dev/null)
+    [[ $bg =~ $re_num ]] || log "stop: background list not readable in $(clean "$session" 60)"
     size=$(transcript_ctx "$transcript")
     newest_handoff "$proj" "$session"
     h="$NH_T"
@@ -822,7 +842,14 @@ stop_check() {
     [ -n "$hf" ] && [ -z "$ds$st" ] || return 0
     # The notes are good: the dump gets the last turns too.
     start_dump "$hf"
-    [ "$line" != "COMPACT" ] && [ "$bg" = "0" ] && write_ready
+    [ "$line" = "COMPACT" ] && return 0
+    if [ "$bg" = "0" ]; then
+        write_ready
+        n=$(jq -r "$JQ_BG"'gone | kinds' <<<"$input" 2>/dev/null)
+        [ -n "$n" ] && log "stop: ended background work not counted in $(clean "$session" 60): $(clean "$n" 200)"
+    elif [[ $bg =~ $re_num ]]; then
+        write_held
+    fi
     return 0
 }
 
@@ -1063,6 +1090,15 @@ EOF
 # than negated ones. The patterns use no bracket with a Turkish letter: in the C locale a
 # bracket matches one byte.
 # "clear'a hazırlan" (CLEAR_ASK_RE) is the same ask, with the same rule for negated words.
+# Background work of a Stop payload. Each entry of background_tasks has a type and a status
+# ({"type":"subagent","status":"running"} seen with CLI 2.1.355). Work that ended cannot start
+# a turn: live leaves it out. kinds: type and status of the entries, never their description.
+JQ_BG='
+def ended: type == "object" and ((.status // "" | tostring) as $s | ["completed", "failed", "killed", "stopped"] | index($s) != null);
+def live: [(.background_tasks // [])[] | select(ended | not)];
+def gone: [(.background_tasks // [])[] | select(ended)];
+def kinds: map(if type == "object" then "\(.type // "task"):\(.status // "?")" else "task:?" end) | join(", ");
+'
 HANDOFF_WRITE_RE='yaz|yenile|güncelle|hazırla|oluştur|kaydet|kayded'
 HANDOFF_NEG_RE='(yazıl|yaz|yenilen|yenile|güncellen|güncelle|hazırlan|hazırla|oluşturul|oluştur|kaydet|kayded)y?(a|e)?(ma|me|mı|mi)(dı|di|yor|mış|miş|z)'
 handoff_ask() { # prompt
@@ -1158,7 +1194,7 @@ main() {
     [ -z "$agent" ] || return
 
     # Something happens in this session: its notes are not known to be ready any more.
-    rm -f "${STATE_DIR:?}/${session:?}.ready" 2>/dev/null
+    rm -f "${STATE_DIR:?}/${session:?}.ready" "${STATE_DIR:?}/${session:?}.held" 2>/dev/null
 
     # Project root first: cwd follows the shell and can sit inside an unrelated
     # clone, where a handoff file could end up in someone's commit.

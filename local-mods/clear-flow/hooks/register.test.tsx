@@ -576,6 +576,19 @@ test('/devam without ready notes: a flag that the Stop hook writes late still cl
   expect(w.toasts).toEqual([])
 })
 
+test('ready notes that background work holds back: the toast gives that reason, no clear', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  await noteTurn($, w, null)
+  w.disk.set(FLAG.replace(/\.ready$/, '.held'), JSON.stringify({ kinds: 'subagent:running', ts: 1 }))
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  expect(w.toasts).toEqual([
+    'Notlar hazır, ama arka planda iş sürüyor (subagent:running). Oturum temizlenmedi. İş bitince /devam yaz.',
+  ])
+})
+
 test('the notes are not written: one toast, no clear and no second request', async ($, on) => {
   const w = world($, on)
   await devam($)
