@@ -108,6 +108,7 @@ Hook kayıtları `~/.claude/settings.json` içindedir. Her kayıt `type: command
    - En az bir istem varsa notun önüne uyarı gelir: sayılar, son turun saati, transcript yolu ve son istemin ilk 300 baytı. İlk satır şöyle olur: `Handoff yüklendi: <dosya> (<yaş> önce yazılmış; sonrasında 3 istem, 1 olay var)`.
    - Uyarı varken yeni oturum ilk cevapta transcript'in o kayıtlarını okur ve notu tamamlar. Not gövdesi 8000 yerine 7000 bayta kesilir.
    - Yalnız olay varsa uyarı gelmez. Transcript okunamazsa uyarı gelmez, not yine yüklenir, log bir satır yazar.
+   - Bilinen sapma (2026-12-30): uygulama `side-sessions-event` kaydını `<system-reminder>` bloklarıyla başlatır. Hook kaydın başına bakar, bu yüzden bu kaydı istem sayar. Alt oturum raporundan sonra clear yapılırsa uyarı gelir ve "son istem" yerinde rapor metni görünür. Yeni oturum eksik turu yine transcript'ten okur. Stop denetimi aynı tanımı kullanır: bu turda olay koruması çalışmaz, clear düğmesi çıkabilir. Ölçüm: Platform'da 3 günde 80 kaydın 80'i istem sayıldı. Kullanıcı kararı: olduğu gibi kalır.
    - Hook transcript'in son 4 MB'ını ve son 2000 satırını okur. Bu pencere notun saatine uzanmıyorsa sayılar "en az" diye verilir.
 
 Eski notun yeni oturuma yanlış durum olarak sunulmasına karşı üç katman vardır: uyarı metni her CLEAR turunda güncelleme ister, Stop denetimi bunu zorlar, yükleyici kaçan turları bulur ve yeni oturuma okutur.
