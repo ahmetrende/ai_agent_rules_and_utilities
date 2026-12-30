@@ -628,8 +628,9 @@ long_check() {
         return 1
     fi
     [ "$on" = "on" ] || return 1
-    # Work in the background wakes the session again: this is no end.
-    [ "$(jq -r '(.background_tasks // []) | length' <<<"$input" 2>/dev/null)" = "0" ] || return 1
+    # Work in the background wakes the session again: this is no end. The watch of a published
+    # artifact never ends, so it does not count (JQ_BG).
+    [ "$(jq -r "$JQ_BG"'[(.background_tasks // [])[] | select(watcher | not)] | length' <<<"$input" 2>/dev/null)" = "0" ] || return 1
     last_reply | sed -e 's/^[[:space:]>*_`#-]*//' | grep -q '^DURAKLADI' && return 1
     active=$(jq -r '.stop_hook_active == true' <<<"$input" 2>/dev/null)
     if [ "$active" = "true" ] && [ -n "$last" ]; then

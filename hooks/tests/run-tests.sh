@@ -2243,6 +2243,8 @@ t_eq "a pause line ends the turn" "$OUT" ""
 t_true "a pause keeps the long task" test -f "$(long_file)"
 run context-pressure.sh "$(stop_json "Ajanlar çalışıyor." | jq -c '.background_tasks = [{id:"a1"}]')"
 t_eq "background work: the turn may end" "$OUT" ""
+watch_stop "Bitti."
+t_eq "long task, artifact watch: sent back" "$(dec_of)" "block"
 run context-pressure.sh "$(stop_json "Bitti." | jq -c '.background_tasks = []')"
 t_eq "no background work: sent back" "$(dec_of)" "block"
 

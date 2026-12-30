@@ -68,7 +68,7 @@ Uzun görevde ne değişir:
 - `/clear` sonrası yeni oturum aynı listeyi alır. "devam" yazınca onay sormadan ilk açık işten sürer. Açık onay isteyen adımlar yine onay ister.
 - Listede açık iş varken biten tur geri gönderilir. Liste kısaldıkça bu tekrarlanır. İlerleme yoksa tur biter, böylece hook oturumu döngüde tutmaz.
 
-Tur şu durumlarda geri gönderilmez: `DURAKLADI:` satırı var, arka planda iş sürüyor, kullanıcının mesajı soru işareti içeriyor veya "dur", "bekle", "iptal" ile başlıyor. Listede açık iş kalmayınca uzun görev kendiliğinden kapanır.
+Tur şu durumlarda geri gönderilmez: `DURAKLADI:` satırı var, arka planda iş sürüyor (yayınlanan artifact'in canlı izleyicisi iş sayılmaz), kullanıcının mesajı soru işareti içeriyor veya "dur", "bekle", "iptal" ile başlıyor. Listede açık iş kalmayınca uzun görev kendiliğinden kapanır.
 
 Bayrak dosyası: `<state>/<session_id>.long`. Satırları: liste yolu, kontrol açık mı (`on` veya `off`), son geri göndermedeki açık iş sayısı.
 

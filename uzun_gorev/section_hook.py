@@ -20,6 +20,16 @@ from uzun_gorev.task import Task  # noqa: E402
 
 MAX_OPEN_BLOCKS = 3  # in a row, without a closed job in between
 ENDED_WORK = ("completed", "failed", "killed", "stopped")
+# The watch that the artifact server arms when a page is published. Its entry in the Stop
+# payload: {"type": "monitor", "status": "running", "description": "live updates for artifact
+# <url> (auto-armed on publish)"}, without a "command". It never ends, so it is no running work.
+# Same rule as JQ_BG in hooks/context-pressure.sh.
+ARTIFACT_WATCH = "live updates for artifact"
+
+
+def is_artifact_watch(work) -> bool:
+    return (isinstance(work, dict) and work.get("type") == "monitor" and "command" not in work
+            and str(work.get("description") or "").startswith(ARTIFACT_WATCH))
 
 
 class SectionHook:
@@ -83,7 +93,8 @@ class SectionHook:
             self._save(not_geri=1)
             return "Durmadan önce notları tamamla. Eksik: %s" % ". ".join(missing)
         running = [work for work in payload.get("background_tasks") or []
-                   if not isinstance(work, dict) or work.get("status") not in ENDED_WORK]
+                   if not isinstance(work, dict)
+                   or (work.get("status") not in ENDED_WORK and not is_artifact_watch(work))]
         if running:  # the end of the background work wakes the section again
             return ""
         # The next section gets these decisions in its first message and does what was denied here.

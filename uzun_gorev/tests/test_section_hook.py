@@ -187,6 +187,13 @@ class StopTest(SectionHookTest):
         self.assertIsNone(self.call("Stop", background_tasks=[{"id": "b1", "status": "running"}]))
         self.assertIsNotNone(self.call("Stop", background_tasks=[{"id": "b1", "status": "completed"}]))
 
+    def test_the_watch_of_a_published_artifact_is_no_running_work(self):
+        watch = {"id": "s1", "type": "monitor", "status": "running",
+                 "description": "live updates for artifact https://claude.ai/artifact/abc (auto-armed on publish)"}
+        self.assertIsNotNone(self.call("Stop", background_tasks=[watch]))
+        # A job of the Monitor tool has a command: it is running work.
+        self.assertIsNone(self.call("Stop", background_tasks=[dict(watch, command="tail -f x")]))
+
     def test_broken_input_never_fails(self):
         before = len(self.read(self.task.path("olaylar.log")).splitlines())
         self.assertEqual(self.raw("x"), "")
