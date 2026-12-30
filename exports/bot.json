@@ -20,12 +20,12 @@
     },
     {
       "section": "Dil",
-      "old": "- Düşünme (thinking) metnini de Türkçe yaz. Desktop uygulaması bu metni bazen ekranda mesaj gibi gösterir.",
+      "old": "- Düşünme (thinking) metnini de Türkçe yaz.",
       "new": null
     },
     {
       "section": "Dil",
-      "old": "- Uygulamanın sana gösterdiği kısa metinleri de Türkçe yaz: sonraki adım kutusu (özet, soru, düğmeler), görev listesi maddeleri, araç çağrısı açıklamaları. Bunlar proje dosyası değildir. \"Projelerin dili\" kuralı bunlara uygulanmaz.",
+      "old": "- Uygulamanın gösterdiği kısa metinleri de Türkçe yaz: sonraki adım kutusu, görev listesi, araç çağrısı açıklaması. \"Projelerin dili\" kuralı bunlara uygulanmaz.",
       "new": null
     },
     {

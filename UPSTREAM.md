@@ -12,7 +12,7 @@ Bu repo'daki İngilizce skill'ler, aşağıdaki repo'lardan değiştirilmeden ko
 
 | Türkçe skill | Kaynağı | Not |
 |---|---|---|
-| `adhd-tr` | i-have-adhd | Kurallar korundu. Örnekler Türkçeye çevrildi. Öncelik bölümü eklendi. |
+| `adhd-tr` | i-have-adhd | Kurallar korundu. Örneklerin çoğu çıkarıldı, kalanlar Türkçeye çevrildi. Öncelik bölümü eklendi. |
 | `humanizer-tr` | humanizer | Örüntüler Türkçe karşılıklarıyla değiştirildi. Türkçe örüntü listeleri gözleme dayanır, ölçülmedi. |
 | `sade-teknik-turkce` | asd-ste100 (ilke olarak) | Bu repo'dan önce ayrıca yazılmıştı. `~/.agents/skills` klasöründen taşındı. |
 
