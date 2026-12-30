@@ -481,6 +481,18 @@ for p in "clear'a hazırlan" "clear’a hazırlan" "cleara hazırlan" "Clear a h
     t_true "clear ask, marker: $p" test -f "$(marker_path)"
 done
 t_has "clear ask: the text names it" "$(msg_of)" "get ready for a clear"
+# 2026-12-30: /devam without ready notes. The clear-flow mod sends this text (ASK in
+# local-mods/clear-flow/hooks/register.tsx), and Claude Code puts a frame around it.
+MOD_ASK="clear'a hazırlan (kullanıcı /devam yazdı). Yalnız devir notlarını yaz: not hazır olunca oturum kendiliğinden temizlenir ve iş sürer."
+MOD_FRAMED="The clear-flow plugin sent a message:
+${MOD_ASK}
+
+This is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user's place. Address the message above."
+for p in "$MOD_ASK" "$MOD_FRAMED"; do
+    new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$p")"
+    t_has "clear ask of the clear-flow mod (${#p} characters)" "$(msg_of)" "Handoff request"
+    t_true "clear ask of the clear-flow mod, marker (${#p} characters)" test -f "$(marker_path)"
+done
 for p in "clear'a hazırlanma" "clear'a hazırlanma, önce testi bitir" "cleara hazırlanmayın" "oturum clear'a hazırlanmadı" \
          "clear'a hazırlanmıyor, neden?" "clear'a hazırlanmaz" "nuclear hazırlan" "clear yap" "[oturum:x] clear'a hazırlan"; do
     new_env; mk_tr 50000; run context-pressure.sh "$(cp_prompt_json "$p")"

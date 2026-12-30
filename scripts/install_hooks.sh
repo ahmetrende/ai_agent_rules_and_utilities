@@ -77,8 +77,8 @@ MIN_CLAUDE_VERSION="2.1.308"
 MIN_ONFAILURE_VERSION="2.1.295"
 
 # Expected number of passed tests in each run.
-EXPECT_A=1002          # tests/run-tests.sh, normal PATH
-EXPECT_A_FALLBACK=938  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
+EXPECT_A=1006          # tests/run-tests.sh, normal PATH
+EXPECT_A_FALLBACK=942  # tests/run-tests.sh, fallback PATH (no git, no python3: their tests are skipped)
 EXPECT_B=454           # tests/run-ul-tests.sh, normal PATH
 EXPECT_B_FALLBACK=445  # tests/run-ul-tests.sh, fallback PATH (no python3: the dump tests are skipped)
 EXPECT_SG=604          # tests/run-sg-tests.py, each python3
@@ -86,7 +86,7 @@ EXPECT_RW=82           # tests/run-rw-tests.py, each python3
 EXPECT_MOD=72          # claude plugin test, usage
 EXPECT_MOD_OTURUM=202  # claude plugin test, oturum
 EXPECT_MOD_SECRET_MASK=65 # claude plugin test, secret-mask
-EXPECT_MOD_CLEAR_FLOW=41 # claude plugin test, clear-flow
+EXPECT_MOD_CLEAR_FLOW=54 # claude plugin test, clear-flow
 EXPECT_SESSIONS_PY=128 # python3 -m unittest, local-mods/oturum/bin
 
 # Directories the installer manages, below <config>/hooks and <config>/local-mods.

@@ -12,6 +12,11 @@ import type { Last, Ready } from '../types'
 // /devam does the same as the first button. handoff-load.sh loads the notes into the cleared
 // session and says there that an approved next step starts without a second question.
 //
+// /devam without ready notes (2026-12-30): the command used to refuse, and the user had to write
+// "clear'a hazırlan" first. Now the mod sends that request itself, waits for the end of the turn
+// that it starts, and clears when the ready file is there. One request for each /devam: the wait
+// ends with a clear or with one toast. Every prompt that is not the mod's own ends the wait.
+//
 // Why the mod clears the session itself: in the Desktop app a typed /clear ends the Claude
 // Code process, and only a new message starts it again (239 of 239 clears in the app's log).
 // $.command.run({ command: 'clear' }) clears inside the process: the variables here stay, the
@@ -26,7 +31,8 @@ import type { Last, Ready } from '../types'
 // questions that stood only there). The row is display only and is gone after a restart. The
 // model gets the same text as a note, because the user may answer to it ("1: evet").
 //
-// The mod never clears on its own, and it reads the file again right before a clear.
+// The mod clears only after a press or a /devam of the user, and it reads the file again right
+// before a clear.
 
 const NAME = 'clear-flow'
 const SID = /^[A-Za-z0-9_-]{1,128}$/
@@ -41,7 +47,19 @@ const SEND_AFTER_TYPED_MS = 2_000
 const FROM_BUTTON = 'devam (kullanıcı "Clear yap ve devam et" düğmesine bastı)'
 const FROM_DEVAM = 'devam (kullanıcı /devam yazdı)'
 const FROM_CLEAR = 'devam (kullanıcı /clear yazdı)'
-const NOT_READY = 'Devir notu hazır değil, oturum temizlenmedi. Önce "clear\'a hazırlan" yaz.'
+const NOT_READY = 'Devir notu hazır değil, oturum temizlenmedi. /devam yaz.'
+// The request for the notes. hooks/context-pressure.sh takes "clear'a hazırlan" in a prompt of
+// at most 400 characters for a handoff ask at any context size, and Claude Code puts about 190
+// characters around a prompt of a plugin: keep this text short.
+const ASK =
+  "clear'a hazırlan (kullanıcı /devam yazdı). Yalnız devir notlarını yaz: not hazır olunca oturum kendiliğinden temizlenir ve iş sürer."
+const CLEARING = 'Oturum temizleniyor. İş devir notundan sürecek.'
+const ASKED = 'Devir notu güncel değil. Önce not yazılıyor, sonra oturum kendiliğinden temizlenecek.'
+const NO_NOTE = 'Devir notu yazılamadı, oturum temizlenmedi.'
+const NO_ASK = 'Devir notu isteği gitmedi, oturum temizlenmedi.'
+// After the end of the note turn: look for the ready file now and after these times. Longer
+// than LOOK_AGAIN_MS, because a miss here ends the wait with a toast.
+const NOTE_LOOK_MS = [1_000, 3_000, 8_000]
 
 const LAST_TITLE = "Clear'dan önceki son cevap"
 // The model's copy is cut here. The row on the screen holds up to 100000 characters.
@@ -62,14 +80,21 @@ const SIZE_LINE = /^(?:CLEAR|COMPACT)(?:[^A-Za-z\n][^\n]*)?~ ?[0-9]+K[^\n]*(?:\n
 const withoutSize = (text: string) => text.replace(SIZE_LINE, '').trimEnd()
 
 // The clear that runs now. text: the message to send after it, or null. moves: the value of
-// `moves` when the session ended, null while it has not ended.
-type Job = { text: string | null; moves: number | null }
+// `moves` when the session ended, null while it has not ended. before: the answer to carry, or
+// "" for the last answer at the clear.
+type Job = { text: string | null; moves: number | null; before: string }
+
+// A /devam that found no ready notes. text: the message to send after the clear. before: the
+// answer that stood on the screen at /devam. isAsked: the request went to Claude Code.
+// isStarted: the turn of the request began, so the next end of a turn can be its end.
+type Wait = { text: string; before: string; isAsked: boolean; isStarted: boolean }
 
 const ready = atom({ plugin: 'clear-flow', key: 'ready' } as const, null)
 
 const last = atom({ plugin: 'clear-flow', key: 'last' } as const, null)
 
 let job: Job | null = null
+let wait: Wait | null = null
 // The final text of the newest turn of the main thread.
 let answer = ''
 let placedRows = 0
@@ -167,7 +192,7 @@ const send = async ($: EngineInterface, text: string, at: number) => {
 
 const run = async ($: EngineInterface, mine: Job) => {
   let failed = ''
-  const before = await lastAnswer($) // the clear takes the conversation away
+  const before = mine.before || (await lastAnswer($)) // the clear takes the conversation away
   try {
     await $.command.run({ command: 'clear' })
   } catch (err) {
@@ -194,9 +219,9 @@ const run = async ($: EngineInterface, mine: Job) => {
 }
 
 // Start a clear. False when the notes are not ready, or a clear runs already.
-const start = async ($: EngineInterface, text: string | null): Promise<boolean> => {
+const start = async ($: EngineInterface, text: string | null, before = ''): Promise<boolean> => {
   if (job) return false
-  const mine: Job = { text, moves: null }
+  const mine: Job = { text, moves: null, before }
   job = mine
   if ((await readReady($)) === null) {
     job = null
@@ -213,6 +238,48 @@ const press = async ($: EngineInterface, text: string | null) => {
   if (!(await start($, text))) $.ui.toast(NOT_READY)
 }
 
+// Send the request for the notes. It waits behind a running turn.
+const ask = async ($: EngineInterface, mine: Wait) => {
+  if (wait !== mine) return
+  mine.isAsked = true
+  let failed = ''
+  try {
+    const sent = await $.prompt.submit({ text: ASK })
+    if (sent.drop === undefined) return
+    failed = `dropped: ${sent.drop}`
+  } catch (err) {
+    failed = String(err)
+  }
+  $.ui.log(`${NAME}: note request not sent: ${failed.slice(0, 200)}`, { to: 'debug' })
+  if (wait !== mine) return
+  wait = null
+  $.ui.toast(NO_ASK)
+}
+
+const isBusy = async ($: EngineInterface): Promise<boolean> => {
+  try {
+    return (await $.session.info()).state?.status === 'busy'
+  } catch {
+    return false
+  }
+}
+
+// The note turn ended: clear when the ready file is there. At the last look without the file
+// the wait ends with a toast, unless the session still works: the Stop hook sent the reply
+// back, and the next end of a turn looks again.
+const settle = async ($: EngineInterface, mine: Wait, at: number, isLast: boolean) => {
+  if (wait !== mine || moves !== at || job) return
+  if ((await readReady($)) !== null) {
+    wait = null
+    if (!(await start($, mine.text, mine.before))) $.ui.toast(NO_NOTE)
+    return
+  }
+  if (!isLast || wait !== mine || moves !== at || (await isBusy($))) return
+  if (wait !== mine) return
+  wait = null
+  $.ui.toast(NO_NOTE)
+}
+
 const hhmm = (epoch: number) => new Date((epoch + TR_OFFSET_S) * 1000).toISOString().slice(11, 16)
 
 export const register: Register = on => {
@@ -220,7 +287,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'devam',
-        description: 'Oturumu temizler ve işi devir notundan sürdürür (not hazırsa)',
+        description: 'Oturumu temizler ve işi devir notundan sürdürür. Not güncel değilse önce notu yazdırır',
       })
     } catch (err) {
       $.ui.log(`${NAME}: command not registered: ${String(err).slice(0, 200)}`, { to: 'debug' })
@@ -233,12 +300,25 @@ export const register: Register = on => {
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     if (e.agentId !== undefined) return out
+    const at = moves
+    const mine = wait
+    if (mine?.isStarted) {
+      // The reply of the note turn is not the answer that the user was reading: it is not kept.
+      await settle($, mine, at, false)
+      NOTE_LOOK_MS.forEach((ms, i) => $.clock.after(ms, () => settle($, mine, at, i === NOTE_LOOK_MS.length - 1)))
+      return out
+    }
     if (e.answer.trim()) {
       answer = withoutSize(e.answer)
       // Now, not at the clear: a typed /clear takes the conversation away first.
       if (!answer.trim()) answer = await lastAnswer($)
     }
-    const at = moves
+    if (mine) {
+      // A turn that ran when /devam came. Its answer is the one to carry. No row while the
+      // request is on its way: a press would clear, and the request would enter the new session.
+      mine.before = answer || mine.before
+      return out
+    }
     await look($, at)
     for (const ms of LOOK_AGAIN_MS) $.clock.after(ms, () => look($, at))
     return out
@@ -247,6 +327,9 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
       moves += 1
+      // The turn of the request, or the same turn going on after the Stop hook (no text). A
+      // turn with another text belongs to a prompt that waited before the request.
+      if (wait?.isAsked && (!e.text || e.text.includes(ASK))) wait.isStarted = true
       await show($, null)
     }
     return next(e)
@@ -256,6 +339,7 @@ export const register: Register = on => {
     const isOwn = e.origin.kind === 'plugin' && e.origin.name === NAME
     if (!isOwn && e.command === undefined) {
       moves += 1
+      wait = null
       await show($, null)
     }
     return next(e)
@@ -264,6 +348,7 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     if (e.reason !== 'clear') return next(e)
     const at = moves
+    wait = null
     if (job) {
       job.moves = at
     } else if ((await readReady($, e.sessionId)) !== null) {
@@ -281,10 +366,18 @@ export const register: Register = on => {
     // The words after /devam are the user's own: the new session must get them.
     const added = String(e.args ?? '').trim()
     const text = added ? `${FROM_DEVAM}. Kullanıcının eklediği metin: ${added}` : FROM_DEVAM
-    return {
-      text: (await start($, text)) ? 'Oturum temizleniyor. İş devir notundan sürecek.' : NOT_READY,
-      isTextDisplayOnly: true as const,
+    if (job) return { text: CLEARING, isTextDisplayOnly: true as const }
+    if (wait) {
+      // The request is on its way: no second one, and no clear before its turn ended.
+      wait.text = text
+      return { text: ASKED, isTextDisplayOnly: true as const }
     }
+    if (await start($, text)) return { text: CLEARING, isTextDisplayOnly: true as const }
+    const mine: Wait = { text, before: await lastAnswer($), isAsked: false, isStarted: false }
+    wait = mine
+    // Not inside the command: that one ends first.
+    $.clock.after(50, () => ask($, mine))
+    return { text: ASKED, isTextDisplayOnly: true as const }
   })
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {

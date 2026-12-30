@@ -11,6 +11,10 @@ const FLAG = `/home/u/.claude/hooks/state/${SID}.ready`
 // 2026-12-27 11:42 UTC is 14:42 in Turkey.
 const READY = { handoff: '/p/.claude/x-handoff.md', written: Date.parse('2026-12-27T11:42:00Z') / 1000, tokens: 349_600, ts: 1 }
 const GO = 'devam (kullanıcı "Clear yap ve devam et" düğmesine bastı)'
+const DEVAM = 'devam (kullanıcı /devam yazdı)'
+// What the mod sends when /devam finds no ready notes. hooks/context-pressure.sh takes the first
+// words for a handoff ask (CLEAR_ASK_RE) in a prompt of at most 400 characters.
+const ASK = "clear'a hazırlan (kullanıcı /devam yazdı). Yalnız devir notlarını yaz: not hazır olunca oturum kendiliğinden temizlenir ve iş sürer."
 
 const BAND = {
   plugin: 'clear-flow',
@@ -28,7 +32,7 @@ const BAND = {
 
 // The engine beneath the mod. A clear raises session.end and gives the session a new id, as
 // Claude Code does. `clear` changes that: it can fail or do nothing.
-const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing'; reload?: 'fail'; place?: 'undrawn' | 'fail'; saved?: string } = {}) => {
+const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, string>; clear?: 'fail' | 'nothing'; reload?: 'fail'; place?: 'undrawn' | 'fail'; saved?: string; ask?: 'fail' | 'drop' } = {}) => {
   const disk = new Map<string, string>()
   if (options.flag !== undefined) {
     disk.set(FLAG, typeof options.flag === 'string' ? options.flag : JSON.stringify(options.flag))
@@ -39,9 +43,12 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
   const rows: string[] = [] // the ids that $.ui.place got
   const notes: string[] = [] // the rows for the model
   let sid = SID
+  // What $.session.info says: busy while a turn runs.
+  const state: { status: 'idle' | 'busy' } = { status: 'idle' }
   mock.env(on, options.env ?? { HOME: '/home/u' })
   const clock = mock.clock(on, { now: Date.parse('2026-12-27T12:00:00Z') })
   on('session.id', () => ({ value: sid }))
+  on('session.info', () => ({ value: { state: { status: state.status } } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => {
     if (e.reason === 'clear') {
@@ -62,7 +69,12 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
     if (options.clear !== 'nothing') await $.session.end({ reason: 'clear', sessionId: sid, resume: { id: sid } } as never)
     return { text: '' }
   })
-  on('prompt.submit', (_, e) => (calls.push(`prompt ${e.text}`), { text: e.text }))
+  on('prompt.submit', (_, e) => {
+    calls.push(`prompt ${e.text}`)
+    if (e.text === ASK && options.ask === 'fail') throw new Error('no prompt')
+    if (e.text === ASK && options.ask === 'drop') return { drop: 'held' }
+    return { text: e.text }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('fs.read', (_, e) => {
@@ -92,7 +104,7 @@ const world = ($: Kit, on: On, options: { flag?: unknown; env?: Record<string, s
       { role: 'user', text: 'x', toolUses: [] },
     ],
   }) as never)
-  return { disk, calls, toasts, reads, clock, rows, notes }
+  return { disk, calls, toasts, reads, clock, rows, notes, state }
 }
 
 const end = (extra: object = {}) =>
@@ -327,14 +339,6 @@ test('skills that cannot be reloaded do not stop the message', async ($, on) => 
   expect(w.toasts).toEqual([])
 })
 
-test('/devam without ready notes: no clear, the text says what to do', async ($, on) => {
-  const w = world($, on)
-  const r = await $.command.run({ command: 'devam', args: '' } as never)
-  expect(r.text).toMatch(/clear'a hazırlan/)
-  await w.clock.advance(10_000)
-  expect(w.calls).toEqual([])
-})
-
 test('a typed /clear inside the process goes on when the notes are ready', async ($, on) => {
   const w = world($, on, { flag: READY })
   await $.session.end({ reason: 'clear', sessionId: SID, resume: { id: SID } } as never)
@@ -523,4 +527,186 @@ test('a typed /clear inside the process shows the last answer when the notes are
   await w.clock.advance(10_000)
   expect(w.calls).toEqual(['place', 'prompt devam (kullanıcı /clear yazdı)'])
   expect(w.notes[0]!).toContain(ANSWER)
+})
+
+// /devam without ready notes: the mod asks the session for the notes, and clears when they are
+// there. One request for each /devam: the wait ends with a clear or with one toast.
+const devam = ($: Kit, args = '') => $.command.run({ command: 'devam', args } as never)
+// A prompt of a plugin as the turn gets it.
+const framed = (text: string) => `The clear-flow plugin sent a message:\n${text}\n\nAddress the message above.`
+// The turn that the request starts. The Stop hook of a turn that wrote good notes leaves the flag.
+const noteTurn = async ($: Kit, w: ReturnType<typeof world>, flag: string | null = FLAG) => {
+  await $.turn.start({ text: framed(ASK), turnId: 'n1' })
+  if (flag !== null) w.disk.set(flag, JSON.stringify(READY))
+  await $.turn.complete(end({ answer: 'Notlar yazıldı.', turnId: 'n1' }))
+}
+
+test('/devam without ready notes: asks for the notes, then clears and goes on', async ($, on) => {
+  const w = world($, on)
+  const r = await devam($)
+  expect(r.text).toMatch(/not yazılıyor/)
+  await w.clock.advance(100)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  await noteTurn($, w)
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`, 'clear', 'reload-skills', `prompt ${DEVAM}`])
+  expect(w.toasts).toEqual([])
+})
+
+test('the answer that stood on the screen at /devam is carried, not the reply of the note turn', async ($, on) => {
+  const w = world($, on)
+  await $.turn.complete(end({ answer: ANSWER }))
+  await devam($)
+  await w.clock.advance(100)
+  await noteTurn($, w)
+  await w.clock.advance(10_000)
+  expect(w.notes.length).toBe(1)
+  expect(w.notes[0]!).toContain(ANSWER)
+  expect(w.notes[0]!).not.toContain('Notlar yazıldı.')
+})
+
+test('/devam without ready notes: a flag that the Stop hook writes late still clears', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  await noteTurn($, w, null)
+  w.disk.set(FLAG, JSON.stringify(READY))
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`, 'clear', 'reload-skills', `prompt ${DEVAM}`])
+  expect(w.toasts).toEqual([])
+})
+
+test('the notes are not written: one toast, no clear and no second request', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  await noteTurn($, w, null)
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  expect(w.toasts).toEqual(['Devir notu yazılamadı, oturum temizlenmedi.'])
+  // The wait is over: a later turn with ready notes shows the row and clears nothing.
+  await $.turn.start({ text: 'soru', turnId: 't9' })
+  w.disk.set(FLAG, JSON.stringify(READY))
+  await $.turn.complete(end({ turnId: 't9' }))
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  expect(w.toasts.length).toBe(1)
+  const ui = await mount($)
+  expect(await labels(ui)).toEqual(['go', 'wait'])
+  await ui.unmount()
+})
+
+for (const isContinued of [false, true]) {
+  test(`the Stop hook sends the reply of the note turn back (${isContinued ? 'a new turn' : 'the same turn'}): the next end clears`, async ($, on) => {
+    const w = world($, on)
+    await devam($)
+    await w.clock.advance(100)
+    w.state.status = 'busy'
+    await noteTurn($, w, null)
+    if (isContinued) await $.turn.start({ text: '', turnId: 'n2' })
+    await w.clock.advance(20_000)
+    expect(w.calls).toEqual([`prompt ${ASK}`])
+    expect(w.toasts).toEqual([])
+    w.state.status = 'idle'
+    w.disk.set(FLAG, JSON.stringify(READY))
+    await $.turn.complete(end({ answer: SIZE, turnId: isContinued ? 'n2' : 'n1' }))
+    await w.clock.advance(10_000)
+    expect(w.calls).toEqual([`prompt ${ASK}`, 'clear', 'reload-skills', `prompt ${DEVAM}`])
+    expect(w.toasts).toEqual([])
+  })
+}
+
+test('a message of the user ends the wait: no clear, and the row comes as before', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  await $.prompt.submit(typed('başka iş'))
+  await $.turn.start({ text: 'başka iş', turnId: 't2' })
+  w.disk.set(FLAG, JSON.stringify(READY))
+  await $.turn.complete(end({ turnId: 't2' }))
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`, 'prompt başka iş'])
+  expect(w.toasts).toEqual([])
+  const ui = await mount($)
+  expect(await labels(ui)).toEqual(['go', 'wait'])
+  await ui.unmount()
+})
+
+test('/devam while a turn runs: the turns before the request clear nothing and show no row', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  // The running turn ends with ready notes, then a prompt that waited longer gets its turn.
+  w.disk.set(FLAG, JSON.stringify(READY))
+  await $.turn.complete(end({ turnId: 't1' }))
+  await $.turn.start({ text: 'eski soru', turnId: 't2' })
+  await $.turn.complete(end({ turnId: 't2' }))
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  expect(w.toasts).toEqual([])
+  const ui = await mount($)
+  expect(await labels(ui)).toEqual([])
+  await ui.unmount()
+  await noteTurn($, w)
+  await w.clock.advance(10_000)
+  expect(w.calls.at(-1)).toBe(`prompt ${DEVAM}`)
+})
+
+test('/devam twice without ready notes: one request, and the newest text goes along', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  const r = await devam($, 'önce testleri çalıştır')
+  expect(r.text).toMatch(/not yazılıyor/)
+  await w.clock.advance(100)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  await noteTurn($, w)
+  await w.clock.advance(10_000)
+  expect(w.calls.at(-1)).toBe(`prompt ${DEVAM}. Kullanıcının eklediği metin: önce testleri çalıştır`)
+  expect(w.calls.filter(call => call === 'clear').length).toBe(1)
+})
+
+for (const ask of ['fail', 'drop'] as const) {
+  test(`the request for the notes does not go out (${ask}): a toast, and the next /devam asks again`, async ($, on) => {
+    const w = world($, on, { ask })
+    await devam($)
+    await w.clock.advance(100)
+    expect(w.toasts).toEqual(['Devir notu isteği gitmedi, oturum temizlenmedi.'])
+    await devam($)
+    await w.clock.advance(100)
+    expect(w.calls).toEqual([`prompt ${ASK}`, `prompt ${ASK}`])
+  })
+}
+
+test('a typed /clear ends the wait', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  await $.session.end({ reason: 'clear', sessionId: SID, resume: { id: SID } } as never)
+  await noteTurn($, w, FLAG.replace(SID, NEW))
+  await w.clock.advance(20_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
+  expect(w.toasts).toEqual([])
+})
+
+test('/devam while a turn runs: the answer of that turn is the one that is carried', async ($, on) => {
+  const w = world($, on)
+  await $.turn.complete(end({ answer: 'an older answer' }))
+  await devam($)
+  await w.clock.advance(100)
+  await $.turn.complete(end({ answer: ANSWER, turnId: 't1' }))
+  await noteTurn($, w)
+  await w.clock.advance(10_000)
+  expect(w.notes.length).toBe(1)
+  expect(w.notes[0]!).toContain(ANSWER)
+})
+
+test('a second /devam while the request waits clears nothing, also with a ready flag', async ($, on) => {
+  const w = world($, on)
+  await devam($)
+  await w.clock.advance(100)
+  w.disk.set(FLAG, JSON.stringify(READY))
+  const r = await devam($)
+  expect(r.text).toMatch(/not yazılıyor/)
+  await w.clock.advance(10_000)
+  expect(w.calls).toEqual([`prompt ${ASK}`])
 })

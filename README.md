@@ -162,7 +162,7 @@ Bir makine `needs a look` ise o makinede `./install.sh --check` çalıştır. Ç
 - `rule-watch.py` dört iş yapar. Açık bir oturumda kural dosyası değişirse farkı bir sonraki mesaja ekler. Claude'un yüklediği skill'leri ve her yanıtın biçim denetimini log'a yazar. Her mesajda Claude'a kısa cevap notu ekler. Yanıtı engellemez. `./install.sh --status` son 7 günün sayılarını gösterir. Ayrıntı: `docs/rule_watch.md`.
 - `secret-guard.py`, gizli dosyaların içeriğini ve ortam değişkenlerini transcript'ten uzak tutar. Engellediği bir çağrı için Claude sana bir komut verir. Komutu Claude dışındaki bir terminalde çalıştırırsan secret'ı orada görürsün. Ayrıntı: `docs/secret_guard.md`.
 - `secret-mask` modu, Bash çıktısındaki tanınan token, özel anahtar ve URL şifrelerini Claude görmeden önce gizler. Ayrıntı: `docs/secret_guard.md` içindeki "Komut çıktısı: secret-mask modu" bölümü.
-- `clear-flow` modu, devir notları hazır olunca mesaj kutusunun üstünde iki düğme gösterir: "Clear yap ve devam et" ve "Clear yap, bekle". `/devam` komutu ilk düğmeyle aynı işi yapar. Ayrıntı: `docs/handoff_and_limit_hooks.md` içindeki "Tek tıkla clear" bölümü.
+- `clear-flow` modu, devir notları hazır olunca mesaj kutusunun üstünde iki düğme gösterir: "Clear yap ve devam et" ve "Clear yap, bekle". `/devam` komutu ilk düğmeyle aynı işi yapar. Not hazır değilse önce notu yazdırır. Ayrıntı: `docs/handoff_and_limit_hooks.md` içindeki "Tek tıkla clear" bölümü.
 
 ### Subagent düzeni
 

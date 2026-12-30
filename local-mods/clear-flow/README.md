@@ -7,9 +7,19 @@ Bir tur bittiğinde devir notları hazırsa mesaj kutusunun üstünde bir satır
 - **Clear yap ve devam et:** oturumu temizler. Sonra `devam (...)` mesajını gönderir ve iş nottan sürer.
 - **Clear yap, bekle:** yalnız temizler.
 
-`/devam` yazmak ilk düğmeyle aynı işi yapar. Arkasına metin yazarsan metin de yeni oturuma gider. Örnek: `/devam önce testleri çalıştır`. Not hazır değilse mod temizlemez ve "clear'a hazırlan" yazmanı ister.
+`/devam` yazmak ilk düğmeyle aynı işi yapar. Arkasına metin yazarsan metin de yeni oturuma gider. Örnek: `/devam önce testleri çalıştır`.
 
-Mod kendiliğinden temizlemez. Temizlemeden hemen önce notun hâlâ hazır olduğunu yeniden denetler.
+Mod yalnız düğmeye basınca veya `/devam` yazınca temizler. Temizlemeden hemen önce notun hâlâ hazır olduğunu yeniden denetler.
+
+## Not hazır değilken `/devam`
+
+`/devam` önce notu yazdırır. Mod oturuma "clear'a hazırlan" mesajını gönderir. Not yazılınca mod oturumu temizler ve işi sürdürür. İkinci bir tıklama gerekmez.
+
+- Mod notu bir kez ister. Not yazılamazsa oturum temizlenmez ve şu satır çıkar: "Devir notu yazılamadı, oturum temizlenmedi."
+- Beklerken yazdığın her mesaj beklemeyi bitirir. O zaman oturum temizlenmez.
+- Tur sürerken `/devam` yazarsan istek o turun bitmesini bekler.
+- Yeni konuşmanın başına `/devam` yazdığın andaki son cevap gelir. Notu yazan turun cevabı gelmez.
+- Düğme satırı beklerken çıkmaz.
 
 ## Satır ne zaman çıkmaz
 
