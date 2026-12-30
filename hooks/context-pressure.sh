@@ -438,16 +438,33 @@ def is_work:
       elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
       elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
       else true end;
+# denied: the result of a call that auto mode refused. That call never ran, so it is no work
+# (2026-12-30: one refused call after the notes sent a reply with the CLEAR line back).
+def result_text: (.content // "")
+    | if type == "string" then .
+      elif type == "array" then ([.[]? | select(type == "object") | (.text // "") | strings] | join("\n"))
+      else "" end;
+def denied: type == "object" and .type == "tool_result" and .is_error == true
+    and (result_text | test("^\\s*Permission for this action was denied by the Claude Code auto mode classifier"));
+# work_ids: the ids of the tool calls of the main thread that did work after $a and up to $b
+# (0: no end), without the refused ones. The input is the transcript records.
+def work_ids($a; $b):
+    reduce (inputs | fromjson? | select(type == "object")) as $d ({no: [], w: []};
+        if $d.type == "user" then
+            .no += [$d | (try .message.content catch null) | arrays | .[] | select(denied) | (.tool_use_id // "") | strings]
+        elif $d.type == "assistant" and $d.isSidechain != true then
+            .w += [$d | at as $t | select($t > $a and ($b == 0 or $t <= $b))
+                   | (try .message.content catch null) | arrays | .[] | select(type == "object" and .type == "tool_use")
+                   | select(is_work) | (.id // "" | tostring)]
+        else . end)
+    | . as $s | [$s.w[] | . as $i | select(any($s.no[]; . == $i) | not)];
 '
 
 # How many tool calls of the main thread did work after one time and up to another
 # (0: no end). Counts in the last TAIL_LINES lines of the transcript.
 work_calls() { # transcript, after (epoch), until (epoch or 0)
-    { tail -n "$TAIL_LINES" "$1" 2>/dev/null; echo; } | jq -R -n -r --argjson a "$2" --argjson b "$3" "$JQ_WORK"'
-        [inputs | fromjson? | select(type == "object" and .type == "assistant" and .isSidechain != true)
-         | at as $t | select($t > $a and ($b == 0 or $t <= $b))
-         | (try .message.content catch null) | arrays | .[] | select(type == "object" and .type == "tool_use")
-         | select(is_work)] | length' 2>/dev/null
+    { tail -n "$TAIL_LINES" "$1" 2>/dev/null; echo; } \
+        | jq -R -n -r --argjson a "$2" --argjson b "$3" "$JQ_WORK"'work_ids($a; $b) | length' 2>/dev/null
 }
 
 # True when a line of the reply is the CLEAR or COMPACT line this hook asks for,

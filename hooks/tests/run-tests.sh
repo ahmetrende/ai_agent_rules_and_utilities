@@ -878,6 +878,26 @@ fresh_env 300 310; turec $(( $(now) - 100 )) AskUserQuestion >> "$TR"
 stop_run "$(tline "$HF")"
 t_has "a decision of the user after the handoff counts" "$(reason_of)" "1 tool call(s) did work"
 
+# A call that auto mode refused never ran (2026-12-30): it is no work. A call that failed is.
+tres() { # epoch, tool call id, result (a JSON string or array)  ->  user record with an error result
+    jq -n -c --arg ts "$(iso_ms "$1")" --arg i "$2" --argjson c "$3" \
+        '{type:"user", timestamp:$ts, message:{role:"user", content:[{type:"tool_result", tool_use_id:$i, is_error:true, content:$c}]}}'
+}
+DENIED_RES='"Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight]."'
+fresh_env 300 310; T=$(now)
+{ turec $((T - 100)) Bash '{"command":"sudo systemctl enable x"}'; tres $((T - 95)) t1 "$DENIED_RES"; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "a call that auto mode denied is no work: silent" "$OUT" ""
+fresh_env 300 310; T=$(now)
+{ turec $((T - 100)) Bash '{"command":"sudo systemctl enable x"}'; tres $((T - 95)) t1 "[{\"type\":\"text\",\"text\":$DENIED_RES}]"
+  turec $((T - 90)) Bash '{"command":"git push"}' | jq -c '.message.content[0].id = "t2"'; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_has "a denied call next to real work: only the work counts" "$(reason_of)" "1 tool call(s) did work"
+fresh_env 300 310; T=$(now)
+{ turec $((T - 100)) Bash '{"command":"make"}'; tres $((T - 95)) t1 '"Exit code 2"'; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "a call that failed is still work: block" "$(dec_of)" "block"
+
 # The detail note is older than the handoff and work ran between the two.
 fresh_env 100 500; T=$(now); { turec $((T - 700)) Bash '{"command":"x"}'; turec $((T - 300)) Bash '{"command":"psql -c drop"}'; } >> "$TR"
 stop_run "$(tline "$HF")"

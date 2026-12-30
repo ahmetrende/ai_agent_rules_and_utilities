@@ -161,6 +161,7 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
 - Limit prompt'u "devir notunu ve bağlı detay notunu tamamen oku" der. Uzun prompt dosyası (`.prompt.txt`) detay notunun metnini de taşır.
 - `/clear` sonrası yükleyici yeni oturuma detay notunu tamamen okumasını söyler. Açık işleri yazmadan önce git log ve dosyalarla doğrulamasını da söyler.
 - Okuma, arama, görev listesi, not ve memory yazımı iş yapan araç çağrısı sayılmaz. Tanım iki hook'ta `JQ_WORK` değişkenindedir.
+- Auto mode'un reddettiği çağrı da iş sayılmaz: o çağrı hiç çalışmamıştır. Hata veren çağrı iş sayılır. Neden (2026-12-30): notlardan sonraki tek çağrı reddedilmişti, hook yine de CLEAR satırlı cevabı geri gönderdi ve ekranda ikinci bir cevap çıktı.
 - Devir notu ve detay notunu model yazar. Modele secret yazmaması söylenir, ama bunu hiçbir hook denetlemez.
 
 ### Grup B (kullanım limiti)

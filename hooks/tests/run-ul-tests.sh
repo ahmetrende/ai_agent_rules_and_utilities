@@ -981,6 +981,13 @@ old_note $((T - 100))
 run "$(post_write "$HF")"
 t_has "detail note newer than the work: saved" "$(ctx_of)" "The handoff is saved: ${HF}."
 t_no "detail note newer than the work: nothing said" "$(ctx_of)" "did work between"
+# A call that auto mode refused never ran (2026-12-30): it is no work.
+new_env; mk_usage 92 7000 42 200000 30; run "$(batch)"; HF=$(sv handoff); DET="${HF%.md}.detay.md"
+printf "$HDR" > "$HF"; mk_detail "$HF" >/dev/null
+T=$(now); old_note $((T - 600)); tool_rec $((T - 300)) Bash >> "$TR"
+jq -n -c --arg ts "$(iso $((T - 295)))" '{type:"user", timestamp:$ts, message:{role:"user", content:[{type:"tool_result", tool_use_id:"t", is_error:true, content:"Permission for this action was denied by the Claude Code auto mode classifier. Reason: x"}]}}' >> "$TR"
+run "$(post_write "$HF")"
+t_no "old detail note, the only call was denied: nothing said" "$(ctx_of)" "did work between"
 
 CUR="per-window"
 # Defaults of 2026-12-13 (empty conf): 5-hour stop at 95, weekly question at 90, stop at 95.
