@@ -5,7 +5,7 @@ Bu repo'daki İngilizce skill'ler, aşağıdaki repo'lardan değiştirilmeden ko
 | Skill | Kaynak repo | Commit | Lisans | Repo'daki klasör |
 |---|---|---|---|---|
 | i-have-adhd | https://github.com/ayghri/i-have-adhd | `1ecea1993b7fce257ffbd686c070948b5e07eda6` | MIT, Ayoub Ghriss | `skills/i-have-adhd` |
-| humanizer | https://github.com/blader/humanizer | `a7d8ee075f06e624024beac0d4485b179a5e16ab` | MIT, Siqi Chen | `skills/humanizer` |
+| humanizer | https://github.com/blader/humanizer | `4440bf266fc1958ed52729e830c0c9139f6dbfc3` | MIT, Siqi Chen | `skills/humanizer` |
 | asd-ste100 | https://github.com/danyuchn/asd-ste100-skill | `c5026c9e262e62bf8c500a46a195a92b2469765f` | MIT, Dustin Yuchen Teng | `skills/asd-ste100` |
 
 ## Türkçe sürümler
