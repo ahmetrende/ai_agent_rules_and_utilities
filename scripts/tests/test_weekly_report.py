@@ -1,5 +1,8 @@
 """Tests of scripts/weekly_report.py with real git repositories in a throwaway folder."""
 
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -74,6 +77,92 @@ class WeeklyReport(unittest.TestCase):
         os.remove(os.path.join(path, ".git"))
         os.rmdir(path)
         self.assertEqual(self.states(set()), {"gone": "missing"})
+
+
+class MemoryLint(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.projects = os.path.realpath(temp.name)
+
+    def folder(self, project, index, files):
+        """A memory folder with its index text (None: no MEMORY.md) and its files."""
+        path = os.path.join(self.projects, project, "memory")
+        os.makedirs(path)
+        for name in files:
+            with open(os.path.join(path, name), "w") as handle:
+                handle.write("x")
+        if index is not None:
+            with open(os.path.join(path, "MEMORY.md"), "w", encoding="utf-8") as handle:
+                handle.write(index)
+        return path
+
+    def report(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(weekly_report.main([self.projects, *args]), 0)
+        return out.getvalue()
+
+    def test_a_clean_folder(self):
+        path = self.folder("p", "- [A](a.md) — short\n- [B](b.md)\n", ["a.md", "b.md"])
+        row = weekly_report.inspect_memory(path)
+        self.assertEqual((row["index_lines"], row["entries"], row["broken"], row["unlisted"],
+                          row["long"]), (2, 2, [], [], 0))
+        self.assertFalse(weekly_report.has_problem(row))
+
+    def test_a_broken_link_and_a_file_that_the_index_does_not_list(self):
+        path = self.folder("p", "- [A](a.md) — short\n- [Gone](gone.md) — short\n",
+                           ["a.md", "extra.md"])
+        row = weekly_report.inspect_memory(path)
+        self.assertEqual((row["broken"], row["unlisted"]), (["gone.md"], ["extra.md"]))
+        self.assertTrue(weekly_report.has_problem(row))
+
+    def test_a_line_with_several_links(self):
+        index = "## Group\n- Masking: [A](a.md), [B](b.md), [Gone](gone.md) OPEN\n"
+        row = weekly_report.inspect_memory(self.folder("p", index, ["a.md", "b.md", "c.md"]))
+        self.assertEqual((row["broken"], row["unlisted"], row["entries"]),
+                         (["gone.md"], ["c.md"], 0))
+
+    def test_a_long_description_is_counted_and_is_no_problem(self):
+        index = "- [A](a.md) — %s\n- [B](b.md) — %s\n" % ("x" * 70, "x" * 71)
+        row = weekly_report.inspect_memory(self.folder("p", index, ["a.md", "b.md"]))
+        self.assertEqual(row["long"], 1)
+        self.assertFalse(weekly_report.has_problem(row))
+
+    def test_an_index_over_the_line_limit(self):
+        def row(count):
+            index = "".join("- [N](n%d.md) — x\n" % i for i in range(count))
+            files = ["n%d.md" % i for i in range(count)]
+            return weekly_report.inspect_memory(self.folder("p%d" % count, index, files))
+        self.assertFalse(row(200)["over_limit"])
+        self.assertTrue(row(201)["over_limit"])
+        self.assertTrue(weekly_report.has_problem(row(202)))
+
+    def test_files_without_an_index(self):
+        row = weekly_report.inspect_memory(self.folder("p", None, ["a.md"]))
+        self.assertTrue(row["no_index"])
+        self.assertEqual(row["unlisted"], [])
+        self.assertTrue(weekly_report.has_problem(row))
+
+    def test_the_report_names_only_the_folders_with_a_problem(self):
+        self.folder("clean", "- [A](a.md) — %s\n" % ("x" * 80), ["a.md"])
+        bad = self.folder("bad", "- [Gone](gone.md) — short\n", ["extra.md"])
+        text = self.report("--memory", self.projects)
+        self.assertIn("memory folders: 2, with a problem: 1", text)
+        self.assertIn("descriptions over 70 characters: 1 of 2 index entries", text)
+        self.assertIn("  %s" % bad, text)
+        self.assertIn("    broken link: gone.md", text)
+        self.assertIn("    not in the index: extra.md", text)
+        self.assertNotIn(os.path.join("clean", "memory"), text)
+
+    def test_no_memory_turns_the_check_off(self):
+        self.folder("bad", "- [Gone](gone.md) — short\n", [])
+        self.assertNotIn("memory", self.report("--memory", self.projects, "--no-memory"))
+
+    def test_json_carries_every_folder(self):
+        self.folder("clean", "- [A](a.md) — short\n", ["a.md"])
+        rows = json.loads(self.report("--memory", self.projects, "--json"))["memory"]
+        self.assertEqual([r["broken"] for r in rows], [[]])
 
 
 if __name__ == "__main__":

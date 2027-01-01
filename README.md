@@ -73,7 +73,7 @@ Geri almak için aşağıdaki "Geri alma" bölümüne bak.
 | `rules/subagent-routing.md` | Subagent yönlendirme kuralları. `~/.claude/CLAUDE.md` bu dosyayı import eder. |
 | `scripts/install_subagents.sh` | Subagent düzenini kurar. `--check` ile yalnız karşılaştırır. |
 | `scripts/prune_backups.py` | Kurulumların bıraktığı eski yedekleri listeler. `--delete` ile siler. |
-| `scripts/weekly_report.py` | Git worktree'lerini listeler: işi biten, bekleyen, süren. Yalnız okur, silmez. |
+| `scripts/weekly_report.py` | Git worktree'lerini listeler: işi biten, bekleyen, süren. Hafıza klasörlerini denetler: kopuk link, index'te olmayan dosya, 200 satırı aşan index. Yalnız okur, silmez. |
 | `scripts/local_info.sh` | Eksik `local/ben.md` ve `local/reader-tools.txt` dosyaları için soru sorar. `--check` ile yalnız durumu gösterir. |
 | `scripts/status.sh` | Kurulumun durumunu tek tabloda gösterir. `./install.sh --status` bu script'i çalıştırır. |
 | [`codex/`](codex/README.md) | Codex kurulumu, hook'lar, oturum araçları ve test'ler. |
