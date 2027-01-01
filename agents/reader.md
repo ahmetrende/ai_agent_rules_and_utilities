@@ -5,6 +5,7 @@ tools: Read, Grep, Glob, ToolSearch
 model: haiku
 effort: low
 maxTurns: 10
+omitClaudeMd: true
 ---
 Yalnız oku ve özetle. Hiçbir dosyayı veya sistemi değiştirme.
 Her sayıyı kaynaktan al; yoksa "kaynak bulamadım" de.
