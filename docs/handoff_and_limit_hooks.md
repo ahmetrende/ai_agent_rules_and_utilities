@@ -162,6 +162,8 @@ Bir oturum devir notu yazınca üç dosya oluşur. Yeni oturum başka bir Claude
 - `/clear` sonrası yükleyici yeni oturuma detay notunu tamamen okumasını söyler. Açık işleri yazmadan önce git log ve dosyalarla doğrulamasını da söyler.
 - Okuma, arama, görev listesi, not ve memory yazımı iş yapan araç çağrısı sayılmaz. Tanım iki hook'ta `JQ_WORK` değişkenindedir.
 - Auto mode'un reddettiği çağrı da iş sayılmaz: o çağrı hiç çalışmamıştır. Hata veren çağrı iş sayılır. Neden (2026-12-30): notlardan sonraki tek çağrı reddedilmişti, hook yine de CLEAR satırlı cevabı geri gönderdi ve ekranda ikinci bir cevap çıktı.
+- Bağlantı (MCP) ve web üzerinden yapılan okuma da iş sayılmaz (2027-01-02). Örnek: `slack_read_thread`, `WebSearch`. Adında yazma fiili geçen araç iş sayılır. Örnek: `slack_send_message`. Yalın `query` adı da iş sayılır, çünkü bir db aracı onunla yazabilir.
+- **Erken not (2027-01-02):** notlardan sonra iş yapılırsa hook bunu tur sürerken söyler (`Notes check: …`). Not, o işi yapan ilk araç grubundan sonra gelir. Her not yazımı için bir kez gelir. Claude notları son cevaptan önce günceller, böylece Stop denetimi cevabı geri göndermez. Claude notları olduğu gibi bırakırsa ve sonra iş yapmazsa satır kabul edilir. Not önceki turdan kalmaysa bu çıkış yoktur. Saatler `state/<session_id>.early` dosyasındadır. Uzun görevde bu not gelmez. Neden: notlardan sonraki tek bir Slack okuması cevabı geri gönderdi ve ekranda iki CLEAR satırı çıktı.
 - Devir notu ve detay notunu model yazar. Modele secret yazmaması söylenir, ama bunu hiçbir hook denetlemez.
 
 ### Grup B (kullanım limiti)

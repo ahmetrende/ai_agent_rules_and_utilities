@@ -306,7 +306,7 @@ main() {
     # A taken ended record is left behind only when a loader died mid-run.
     find "$STATE_DIR/ended" -type f -name '*.taken.*' -mmin +10 -delete 2>/dev/null
     # Turn start times and handoff time notes of context-pressure.sh of sessions that are gone.
-    find "$STATE_DIR" -maxdepth 1 -type f \( -name '*.turn' -o -name '*.hnote' -o -name '*.nodump' \) -mmin +10080 -delete 2>/dev/null
+    find "$STATE_DIR" -maxdepth 1 -type f \( -name '*.turn' -o -name '*.hnote' -o -name '*.early' -o -name '*.nodump' \) -mmin +10080 -delete 2>/dev/null
 
     phash=$(sha1_16 "$proj")
     dir="$PENDING_DIR/$phash"
@@ -563,7 +563,7 @@ ${body}
 
         if jq -n -c --arg ctx "$ctx" --arg sys "$sys" \
             '{systemMessage: $sys, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $ctx}}'; then
-            rm -f "$dir/$sid" "$dir/$sid.offered" "$STATE_DIR/$sid.turn" "$STATE_DIR/$sid.hnote" "${STATE_DIR:?}/${sid:?}.ready" "${STATE_DIR:?}/${sid:?}.asked"
+            rm -f "$dir/$sid" "$dir/$sid.offered" "$STATE_DIR/$sid.turn" "$STATE_DIR/$sid.hnote" "$STATE_DIR/$sid.early" "${STATE_DIR:?}/${sid:?}.ready" "${STATE_DIR:?}/${sid:?}.asked"
             [ -n "$old" ] && rm -f "$dir/$old" "$dir/$old.offered"
             rmdir "$dir" 2>/dev/null
         else

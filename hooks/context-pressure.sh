@@ -54,6 +54,10 @@
 # once when tool calls did work after the last write of the handoff, or between the last
 # writes of the detail note and of the handoff (JQ_WORK says which calls count). The next
 # session read such work as open. The note after a write of the handoff names an old D too.
+# Early note (2027-01-02): the user saw two answers each time. So the first tool batch with work
+# after the notes gets a "Notes check" note (early_note) while the turn still runs. When the
+# model then leaves the notes as they are and no more work runs, the line passes. Reads through
+# connectors (Slack, for example) are no work.
 #
 # One-click clear (2026-12-27): the first turn that ends above the threshold must leave the
 # notes ready, so that the user can clear at once and the next session goes on. On Stop a reply
@@ -430,6 +434,12 @@ def kind:
 # record in epoch seconds, or nothing. Same text in usage-limit.sh.
 JQ_WORK='
 def at: (.timestamp // "") | if type == "string" and length >= 19 then (.[0:19] + "Z" | fromdateiso8601) else empty end;
+# is_read: a read through a connector or the web. A name that also holds a writing verb, and a
+# plain "query" (a db server can write with it), is work (2027-01-02: one slack_read_thread
+# after the notes sent a reply with the CLEAR line back).
+def is_read: test("^Web(Search|Fetch)$")
+    or (test("^mcp__.+_(read|search|list|get|describe)(_|$)")
+        and (test("_(add|create|update|delete|remove|set|send|move|edit|write|run|apply|execute)(_|$)") | not));
 def is_work:
     (.name // "" | tostring) as $n
     | ((try .input.file_path catch null) // "" | tostring) as $f
@@ -437,7 +447,7 @@ def is_work:
     | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__((get|list)_|clear_session$)")) then false
       elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
       elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
-      else true end;
+      else ($n | is_read | not) end;
 # denied: the result of a call that auto mode refused. That call never ran, so it is no work
 # (2026-12-30: one refused call after the notes sent a reply with the CLEAR line back).
 def result_text: (.content // "")
@@ -545,6 +555,48 @@ Detail note $(detail_path "$NH_F"): missing sections: ${dm}. Write it before the
 ${dm# }"
     fi
     start_dump "$NH_F"
+}
+
+# PostToolBatch: work ran after the last write of the handoff, or in a turn that started after
+# it. Say so while the turn still runs (HNOTE), once for each write and turn: the notes are then
+# current before the answer, and the Stop hook does not have to send the answer back.
+# <state>/<session>.early holds the time that the work is counted from, and the time of the
+# note. Uses the globals of main.
+early_note() {
+    local since p base seen n what leave
+    [ -z "$HNOTE" ] && [ ! -f "$STATE_DIR/$session.long" ] || return 0
+    since=$(cat "$pending" 2>/dev/null)
+    [[ $since =~ $re_num ]] || return 0
+    newest_handoff "$proj" "$session"
+    [ "$NH_T" -gt 0 ] && [ "$NH_T" -ge "$since" ] || return 0
+    p=$(cat "$STATE_DIR/$session.turn" 2>/dev/null)
+    [[ $p =~ $re_num ]] || p=0
+    base="$NH_T"
+    what=", and this turn did work after it."
+    leave=" If the work changed nothing that the notes should say, leave the notes as they are."
+    if [ "$p" -gt "$NH_T" ]; then
+        base="$p"
+        what=", before this turn started, and this turn did work."
+        leave=""
+    fi
+    read -r seen n <<<"$(cat "$STATE_DIR/$session.early" 2>/dev/null)"
+    [ "$seen" = "$base" ] && return 0
+    n=$(work_calls "$transcript" "$base" 0)
+    [[ $n =~ $re_num ]] && [ "$n" -gt 0 ] || return 0
+    printf '%s %s\n' "$base" "$(date +%s)" > "$STATE_DIR/$session.early" 2>/dev/null \
+        || { log "could not write the early note time of $(clean "$session" 60)"; return 0; }
+    log "batch: notes older than the work in $session, told before the answer"
+    HNOTE="Notes check: the handoff ${NH_F} was last written at $(tr_hhmm "$NH_T") Turkey time${what} Go on with the work. As the last step before the final answer, bring the detail note $(detail_path "$NH_F") and the handoff up to date with all work of this turn, and end the answer with the CLEAR or COMPACT line.${leave} A Stop hook sends an answer with older notes back, and then the user sees two answers."
+}
+
+# True when the early note named this write of the handoff and no work ran since: the model
+# left the notes as they are, and the line says that they are current.
+told_early() { # handoff mtime
+    local base at n
+    read -r base at <<<"$(cat "$STATE_DIR/$session.early" 2>/dev/null)"
+    [ "$base" = "$1" ] && [[ $at =~ $re_num ]] || return 1
+    n=$(work_calls "$transcript" "$at" 0)
+    [ "$n" = "0" ]
 }
 
 # The sentence about a detail note that is older than the handoff while work ran between
@@ -840,6 +892,11 @@ stop_check() {
     if [ -n "$hf" ]; then
         ds=$(detail_state "$(detail_path "$hf")")
         st=$(stale_notes_text "$hf" "$h")
+        # Told before the answer: only an old detail note is left to check.
+        if [ -n "$line" ] && [ -n "$st" ] && told_early "$h"; then
+            st=$(detail_age_text "$hf" "$h")
+            log "stop: notes left as they are after the early note in $session"
+        fi
     fi
 
     if [ "$active" != "true" ]; then
@@ -1268,6 +1325,7 @@ main() {
     if [ "$ev" = "PostToolBatch" ] && [ -e "$pending" ]; then
         mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null
         handoff_note
+        early_note
     fi
 
     threshold=$(pick_threshold "$session")
@@ -1334,7 +1392,7 @@ EOF
             return
         fi
         rm -f "$state" "$pending" "$pending.offered" "$STATE_DIR/$session.turn" \
-            "$STATE_DIR/$session.hnote" "$STATE_DIR/$session.nodump" \
+            "$STATE_DIR/$session.hnote" "$STATE_DIR/$session.early" "$STATE_DIR/$session.nodump" \
             "$STATE_DIR/$session.bulk" 2>/dev/null
         HNOTE=""
         return

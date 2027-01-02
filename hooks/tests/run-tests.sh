@@ -898,6 +898,93 @@ fresh_env 300 310; T=$(now)
 stop_run "$(tline "$HF")"
 t_eq "a call that failed is still work: block" "$(dec_of)" "block"
 
+# A read through a connector or the web is a read (2027-01-02: one slack_read_thread after the
+# notes sent a reply back, and the user saw two CLEAR lines). A call that writes is work.
+fresh_env 300 310; T=$(now)
+{ for n in mcp__00000000-1111-4222-8333-444444444444__slack_read_thread mcp__plugin_slack_slack__slack_search_public_and_private \
+           mcp__UUID__read mcp__ccd_pr__get_status mcp__plugin_aws-core_aws-mcp__aws___read_documentation mcp__sre__alertmanager_list_alerts \
+           mcp__sre__sre_describe_resource mcp__ccd_session_mgmt__search_session_transcripts WebSearch WebFetch; do turec $((T - 100)) "$n"; done; } >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "reads through connectors and the web: silent" "$OUT" ""
+for n in mcp__UUID__slack_send_message mcp__UUID__slack_create_list mcp__UUID__slack_update_list_record mcp__UUID__slack_add_list_comment \
+         mcp__dba__queryhub_write mcp__supabase__execute_sql mcp__pg__query mcp__ccd_session_mgmt__set_session_title mcp__read-ai__export; do
+    fresh_env 300 310; turec $(( $(now) - 100 )) "$n" >> "$TR"
+    stop_run "$(tline "$HF")"
+    t_has "a connector call that can write counts: $n" "$(reason_of)" "1 tool call(s) did work"
+done
+
+# Work after the notes is named while the turn still runs (2027-01-02), so that the notes are
+# current before the answer and the Stop hook has nothing to send back.
+early_env() { # handoff age_s, detail note age_s, turn start age_s
+    fresh_env "$1" "$2"; turn_at "$3"
+    printf '%s\n' $(( $(now) - 1000 )) > "$(marker_path)"
+    file_mt "$HF" > "$S/$SID.hnote"
+}
+early_env 300 310 900; T=$(now)
+turec $((T - 200)) mcp__UUID__slack_read_thread >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+t_eq "early note: only reads after the notes: silent" "$OUT" ""
+turec $((T - 100)) Bash '{"command":"git push"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+M=$(msg_of); HM=$(tr_hm "$(file_mt "$HF")")
+t_eq "early note: one JSON object" "$(printf '%s' "$OUT" | jq -s length 2>/dev/null)" "1"
+t_has "early note: the time and the file" "$M" "Notes check: the handoff $HF was last written at ${HM} Turkey time, and this turn did work after it."
+t_has "early note: the detail note too" "$M" "$DT"
+t_has "early note: the last step before the answer" "$M" "last step before the final answer"
+t_has "early note: a way out" "$M" "leave the notes as they are"
+t_has "early note: logged" "$(cat "$LOGF")" "notes older than the work in $SID, told before the answer"
+run context-pressure.sh "$(cp_batch_json)"
+t_eq "early note: once for a write of the handoff" "$OUT" ""
+stop_run "$(tline "$HF")"
+t_eq "early note, then the line with the notes left as they are: silent" "$OUT" ""
+t_true "early note, then the line: ready for a clear" test -e "$S/$SID.ready"
+turec $(( $(now) + 2 )) Bash '{"command":"make"}' >> "$TR"
+stop_run "$(tline "$HF")"
+t_eq "early note, then more work: block" "$(dec_of)" "block"
+set_mtime "$HF" $(( $(now) - 50 )); set_mtime "$DT" $(( $(now) - 51 )); file_mt "$HF" > "$S/$SID.hnote"
+run context-pressure.sh "$(cp_batch_json)"
+t_has "early note: again after a new write and new work" "$(msg_of)" "Notes check:"
+
+# The notes of an earlier turn: this turn must go into them, there is no way out.
+early_env 300 310 60; turec $(( $(now) - 30 )) Bash '{"command":"git push"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+M=$(msg_of)
+t_has "early note, notes of an earlier turn: said" "$M" "before this turn started"
+t_no "early note, notes of an earlier turn: no way out" "$M" "leave the notes as they are"
+stop_run "$(tline "$HF")"
+t_has "early note, notes of an earlier turn: the line is still checked" "$(reason_of)" "before this turn started at"
+early_env 300 310 60; turec $(( $(now) - 100 )) Bash '{"command":"git push"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+t_eq "early note: work of an earlier turn does not count" "$OUT" ""
+
+# An old detail note is no matter of the early note: it still sends the line back.
+early_env 300 500 900; T=$(now)
+{ turec $((T - 400)) Bash '{"command":"x"}'; turec $((T - 100)) Bash '{"command":"y"}'; } >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+stop_run "$(tline "$HF")"
+t_has "early note: an old detail note still blocks" "$(reason_of)" "before the handoff, and 1 tool call(s) did work between the two"
+
+# With a size note: one object. Not for a subagent, a long task or a handoff older than the request.
+early_env 300 310 900; rec 365000 >> "$TR"; turec $(( $(now) - 100 )) Bash '{"command":"x"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+t_eq "early note with the size note: one JSON object" "$(printf '%s' "$OUT" | jq -s length 2>/dev/null)" "1"
+t_has "early note with the size note: size" "$(msg_of)" "about 365000 tokens"
+t_has "early note with the size note: note" "$(msg_of)" "Notes check:"
+early_env 300 310 900; turec $(( $(now) - 100 )) Bash '{"command":"x"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json "" a1)"
+t_eq "early note: not for a subagent batch" "$OUT" ""
+printf '%s\non\n\n' "$P/.claude/list.md" > "$S/$SID.long"
+run context-pressure.sh "$(cp_batch_json)"
+t_no "early note: not in a long task" "$(msg_of)" "Notes check:"
+early_env 300 310 900; turec $(( $(now) - 100 )) Bash '{"command":"x"}' >> "$TR"; date +%s > "$(marker_path)"
+run context-pressure.sh "$(cp_batch_json)"
+t_eq "early note: a handoff older than the request: silent" "$OUT" ""
+early_env 300 310 900; turec $(( $(now) - 100 )) Bash '{"command":"x"}' >> "$TR"
+run context-pressure.sh "$(cp_batch_json)"
+t_true "early note: stored" test -e "$S/$SID.early"
+mk_tr 100000; cp_run
+t_false "early note: back under the threshold: removed" test -e "$S/$SID.early"
+
 # The detail note is older than the handoff and work ran between the two.
 fresh_env 100 500; T=$(now); { turec $((T - 700)) Bash '{"command":"x"}'; turec $((T - 300)) Bash '{"command":"psql -c drop"}'; } >> "$TR"
 stop_run "$(tline "$HF")"
@@ -1157,7 +1244,7 @@ new_env; mk_handoff "$ID_A" 600 >/dev/null; mk_ended "$ID_A" 20; TO="$E/tr/$ID_A
   urec $((T - 400)) "bu problem düzeldikten sonra mı PRlarıma onay isticez"; arec $((T - 390)) "c"
   urec $((T - 300)) "<ci-monitor-event>CI passed</ci-monitor-event>"; arec $((T - 290)) "d"
   urec $((T - 200)) "tamam. bu sırada yapılacak başka iş var mı"; arec $((T - 190)) "e"; } > "$TO"
-mkdir -p "$S"; echo 1 > "$S/$ID_A.turn"; echo 1 > "$S/$ID_A.hnote"
+mkdir -p "$S"; echo 1 > "$S/$ID_A.turn"; echo 1 > "$S/$ID_A.hnote"; echo 1 > "$S/$ID_A.early"
 ld_run startup
 C=$(ctx_of)
 t_has "fresh: warning" "$C" "WARNING: these notes are older than the end of that session."
@@ -1175,6 +1262,7 @@ t_has "fresh: notes still injected" "$C" "body of $ID_A"
 t_has "fresh: logged" "$(cat "$LOGF")" "handoff of $ID_A is older than 3 prompt(s) and 1 event(s) of that session"
 t_false "fresh: turn file of the loaded session removed" test -e "$S/$ID_A.turn"
 t_false "fresh: handoff time note of the loaded session removed" test -e "$S/$ID_A.hnote"
+t_false "fresh: early note of the loaded session removed" test -e "$S/$ID_A.early"
 
 new_env; mk_handoff "$ID_A" 600 >/dev/null; mk_ended "$ID_A" 20; T=$(now)
 { urec $((T - 900)) "eski"; arec $((T - 650)) "a"; } > "$E/tr/$ID_A.jsonl"

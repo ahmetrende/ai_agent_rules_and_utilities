@@ -152,6 +152,12 @@ file_mtime() {
 # record in epoch seconds, or nothing. Same text in context-pressure.sh.
 JQ_WORK='
 def at: (.timestamp // "") | if type == "string" and length >= 19 then (.[0:19] + "Z" | fromdateiso8601) else empty end;
+# is_read: a read through a connector or the web. A name that also holds a writing verb, and a
+# plain "query" (a db server can write with it), is work (2027-01-02: one slack_read_thread
+# after the notes sent a reply with the CLEAR line back).
+def is_read: test("^Web(Search|Fetch)$")
+    or (test("^mcp__.+_(read|search|list|get|describe)(_|$)")
+        and (test("_(add|create|update|delete|remove|set|send|move|edit|write|run|apply|execute)(_|$)") | not));
 def is_work:
     (.name // "" | tostring) as $n
     | ((try .input.file_path catch null) // "" | tostring) as $f
@@ -159,7 +165,7 @@ def is_work:
     | if ($n | test("^(Read|Glob|Grep|NotebookRead|ToolSearch|MarkChapter|SendUserFile)$|^mcp__ccd_(turn|view)__|^mcp__ccd_session__mark_chapter$|^mcp__ccd_session_mgmt__((get|list)_|clear_session$)")) then false
       elif $n == "Write" or $n == "Edit" then ($f | test("(^|[-/])handoff-[^/]*$|/memory/[^/]*$") | not)
       elif $n == "Bash" then ($c | test("(^|[-/])handoff-|^\\s*(TZ=\\S+ +)?date( [^;&|]*)?$") | not)
-      else true end;
+      else ($n | is_read | not) end;
 # denied: the result of a call that auto mode refused. That call never ran, so it is no work
 # (2026-12-30: one refused call after the notes sent a reply with the CLEAR line back).
 def result_text: (.content // "")
